@@ -1,0 +1,106 @@
+{
+  "manifest": "${KBAT_ROOT}/experiments/numina15_boundary_r2/guidance_learning_pilot/expanded_characterization/phase2_training_manifest.jsonl",
+  "sha256": "a0b820298058f892868e4d8368b144ae3b95a9e74e5613b21e23a0171afdb9ef",
+  "model": "${KBAT_MODEL}",
+  "model_config_sha256": "5beea1a4a34c62782bfb2f911c606741a3bab8f92d80a118fa053c28af12e8ba",
+  "tokenizer_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+  "model_weights": {
+    "model-00002-of-00003.safetensors": "0b48adbb1f60e901153d91907ba11ce63bd4b8b584482e730f48808d055dfba1",
+    "model-00003-of-00003.safetensors": "7dd39ccca5e4de123c74c14af44c9bf2eb75df33b4614382af0134528e060d5d",
+    "model-00001-of-00003.safetensors": "75311d91bb08cf0b882913da464a1e722a31fb44db35208663487efb7a3d8ed6"
+  },
+  "arm_order": [
+    "relation_opsd",
+    "full_solution_opsd",
+    "full_solution_sft"
+  ],
+  "training_seed": 42,
+  "global_question_batch": 8,
+  "epochs": 2,
+  "updates": 116,
+  "lr": [
+    5e-06,
+    5e-06,
+    5e-05
+  ],
+  "sft_lr_reason": "Historical Numina SFT used full-parameter optimization (lora_rank=0). Using the protocol LoRA default.",
+  "schedule": "constant",
+  "adamw_betas": [
+    0.9,
+    0.95
+  ],
+  "weight_decay": 0.01,
+  "eps": 1e-08,
+  "clip_norm": 1.0,
+  "lora": {
+    "rank": 64,
+    "alpha": 128,
+    "dropout": 0.0,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "prompt": "Phase 1C C0; teacher context uses Phase 1C guidance suffix.",
+  "sft_target": "Stored assistant solution verbatim, followed by template EOS and newline; no additional boxing.",
+  "precision": "BF16 backbone, FP32 trainable adapters and reduction",
+  "rollout": {
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "top_k": 20,
+    "max_new_tokens": 4096
+  },
+  "training_rollout_seeds": "100000 + 8 * zero-based update + slot",
+  "numina_eval_seeds": [
+    30000,
+    30001,
+    30002,
+    30003,
+    30004,
+    30005,
+    30006,
+    30007,
+    30008,
+    30009,
+    30010,
+    30011,
+    30012,
+    30013,
+    30014,
+    30015
+  ],
+  "omni_eval_seeds": [
+    31000,
+    31001,
+    31002,
+    31003,
+    31004,
+    31005,
+    31006,
+    31007
+  ],
+  "context_window": 262144,
+  "max_required_positions": {
+    "relation_opsd": 4984,
+    "full_solution_opsd": 6070,
+    "full_solution_sft": 1973
+  },
+  "packages": {
+    "torch": "2.6.0",
+    "transformers": "5.13.0",
+    "peft": "0.15.2",
+    "safetensors": "0.8.0",
+    "vllm": "0.8.4"
+  },
+  "numina_grader": {
+    "reward.py": "ea102387d2bbebbcbf37dfbe4956ccef575829c007e11675db17ddbed2f620e9",
+    "verify_worker.py": "6dabcf3b10474c92a5a16362e4f95598d2942548c68d757b86572a8de2155bda",
+    "dynamic_k8.py": "c9842713431498cedc6b9854626a484b55b7f363848b8d8c8a760554d4c39b66"
+  },
+  "omni_grader": "120e31a5d040b2364dbba368b401fa39c4eb069b9a154982b5586db9696e3a02"
+}

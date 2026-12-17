@@ -1,0 +1,1 @@
+{"rank":64,"alpha":128,"dropout":0,"epochs":3,"batch":8,"G":8,"lr":0.00001,"betas":[0.9,0.95],"eps":1e-8,"weight_decay":0.01,"clip":1,"lambda_opsd":1.0,"lambda_sft":1.0,"lambda_ret":1.0,"kl_coef":0.001,"temperature":0.7,"top_p":0.8,"top_k":20,"cap":4096,"seed":42,"periodic":50,"diag_every":25}
