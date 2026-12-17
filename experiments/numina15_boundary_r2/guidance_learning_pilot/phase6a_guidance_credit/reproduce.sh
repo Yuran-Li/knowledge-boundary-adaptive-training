@@ -3,8 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [[ "$(cd ../../../.. && pwd -P)" == "${KBAT_RUN_DIR:?prepare an isolated run worktree first}" ]] || exit 2
 mkdir -p logs
-[[ "$(cd ../../../.. && pwd -P)" == "${KBAT_RUN_DIR:?prepare an isolated run worktree first}" ]] || exit 2
-mkdir -p logs
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=${HF_HOME} PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
 py=${KBAT_PYTHON}
 case "${1:-full}" in

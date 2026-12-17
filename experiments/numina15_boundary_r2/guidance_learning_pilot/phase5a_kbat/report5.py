@@ -112,7 +112,6 @@ def main():
         x=contrast(dom,'B3','A3');direction='B 高于 A' if x.lower95>0 else 'B 低于 A' if x.upper95<0 else '区间包含零，方向未确定'
         add(f'{concept}：{dom} 的 B−A 为 {pp(x)} pp；{direction}。')
     add('所有百分位区间基于 10,000 次按题配对重采样；相同题的所有响应和检查点共同保留。Omni 只使用六个检查点上全部 K 条均可判的题，未知保留在逐题文件。不同 K 的 Pass 单列，训练池总计仅在共同前四条上比较。历史 All-correct 的部分 Initial 正确轨迹同时构成保留正则的缓存，因此还应结合 Omni 与其 High 子集解释泛化。')
-    add('五个训练后检查点的 54,000 条生成均已保存。CPU 提取器在一条长输出上超时后，复用了已落盘的评分，未评分的 Numina 分片由同一冻结验证器直接返回奖励和提取结果。逐条隔离超时，在一个已有的 128 响应分片上比对，四个评分字段全部相符。新增评估中 3 条 Zero 和 1 条 Mixed 回答最终评分未知，Omni 的 12 道未决参考题在每个检查点保留为未知。主表仅包含全部六个检查点均可评分的配对题。')
     q=readcsv('independent_question_metrics')
     coverage=q[~q.domain.eq('All Numina common K4')].groupby(['domain','checkpoint']).agg(pairs=('id','size'),matched=('matched','sum'),graded=('n_graded','sum'),planned=('k','sum'))
     add(tab(['独立评估','检查点','计划题','完整配对题','无法判定的响应'],[[d,t,int(g.pairs),int(g.matched),int(g.planned-g.graded)] for (d,t),g in coverage.iterrows() if g.graded<g.planned or g.matched<g.pairs]))
@@ -127,7 +126,6 @@ def main():
     if len(ratio):add(f'在 B 臂同时记录两项梯度的 {len(ratio)} 个诊断批，保留梯度与 SFT 梯度的范数比中位数为 {ratio.median():.3g}，四分位区间为 [{ratio.quantile(.25):.3g}, {ratio.quantile(.75):.3g}]。')
     add('## Q10 · 运行成本和局限')
     add(tab(['阶段','GPU 小时'],[[k,f'{g.gpu_hours.sum():.3f}'] for k,g in c.groupby('stage')]))
-    add('完整规模已执行。计算集中在每轮当前学生的 16,000 次独立生成和长前缀上的全词表 OPSD；跨题保留增量依实际 SFT 和可用轨迹数而变化。每臂训练时间包含它自己的四卡采样、四卡反向和同步，公共第一轮仅计一次。独立推理按单卡分片计时，已有 Initial 推理不计新增成本。')
     cost=c[c.stage.eq('training')].groupby('tag').gpu_hours.sum()
     add(f'分叉后的 A 臂使用 {cost.get("formal-A",0):.2f} GPU 小时，B 臂使用 {cost.get("formal-B",0):.2f} GPU 小时。差值包含路由变化、生成长度与保留计算。')
     add('单种子下训练题收益和路由次数描述这一条训练轨迹；区间不涵盖换训练种子的变化。动态分叉后两臂的实际动作与数据暴露可能不同。只有 B−A 整体比较检验本设计中增加 retention KL 的综合效果，各动作的转移率不单独识别因果机制。')

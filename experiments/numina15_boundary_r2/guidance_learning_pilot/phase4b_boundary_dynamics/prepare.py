@@ -47,6 +47,8 @@ def main():
         'data.val_files':str(OUT/'training/inactive_validation.parquet'),'trainer.rollout_data_dir':str(OUT/'training/rollouts')}
     args=[x.split('=')[0]+'='+replacements[x.split('=')[0]] if x.split('=')[0] in replacements else x for x in orig_cmd]
     assert args[:3]==[_kbat_os.environ['KBAT_CURE_PYTHON'],'-m','verl.trainer.main_ppo']
+    if any(a.endswith('.py') and not Path(a.split('=',1)[-1]).resolve().is_relative_to(ROOT) for a in args):
+        raise ValueError('Archived command refers to external Python source')
     dump(OUT/'training/command.json',args)
     tok=AutoTokenizer.from_pretrained(MODEL,local_files_only=True)
     zero={r['id']:r for r in obs if region(r)=='zero'};cache={}

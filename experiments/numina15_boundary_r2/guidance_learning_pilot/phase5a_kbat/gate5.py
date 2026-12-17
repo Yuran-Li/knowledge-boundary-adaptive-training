@@ -44,7 +44,7 @@ def main():
         upper_training_wall_hours=1250*wall_hi/3600,upper_training_gpu_hours=1250*wall_hi*8/3600,
         model_state_gib=common.stat().st_size/2**30,estimated_storage_gib=(common.stat().st_size*35+raw_size*250)/2**30+20)
     prev=json.loads((P4/'experiment_config.yaml').read_text());import csv
-    old=[r for r in csv.DictReader((P4/'compute_costs.csv').open()) if r['stage']=='evaluation']
+    old=[r for r in csv.DictReader((ARCHIVE/'phase4b_boundary_dynamics/compute_costs.csv').open()) if r['stage']=='evaluation']
     eval_gh=sum(float(r['gpu_hours']) for r in old)/sum(float(r['responses']) for r in old)*54000
     estimates.update(independent_new_draws=54000,estimated_evaluation_gpu_hours=eval_gh,estimated_evaluation_wall_hours_at_8_gpus=eval_gh/8)
     assert shutil.disk_usage(OUT).free/2**30>estimates['estimated_storage_gib']

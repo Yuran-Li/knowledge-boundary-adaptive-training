@@ -1,0 +1,44 @@
+# Knowledge Boundary Adaptive Training
+
+研究模型在无提示采样下的能力边界，以及何时使用可验证奖励、完整解答蒸馏或监督模仿。主线在 NuminaMath-1.5 上训练，以独立解题评估跟踪获取与保持。这里只维护训练项目和必要的共享数学工具。
+
+## 现状
+
+- 已提取训练入口、按题路由、LoRA 与优化器恢复、采样 worker、独立评分、主要分析和必要的共享测试。各阶段保留自己的文件层次。参见 [实验与证据](docs/experiments.md) 和 [环境](docs/environment.md)。
+- CPU 可检查模块来源、路径、公式、训练组路由和合成评分。GPU、分布式恢复和完整历史报告未在该副本上实测。D2 是在开发中的实现。
+- 接管标签 `snapshot/pre-management` 仅标识本地源码快照。部分旧报告模板含硬编码历史叙述，发布前须在本地审计目录核对历史风险。不要推送现有历史。
+
+## 本机自检
+
+在仓库根运行以下命令。它不加载模型权重，不请求网络服务，也不提交任何作业。
+
+```bash
+bash tools/check_cpu.sh
+```
+
+新克隆可以把受信任的本地 env 文件路径作为第一个参数。移交到另一台机器时，在仓库外准备资源，并依照 `configs/paths.example.env` 填写未跟踪的 `configs/paths.local.env`。仅在受信任的 shell 配置上执行 source。脚本会清空 PYTHONPATH，使用离线模式、独立解释器和本地 tokenizer。它检查冻结清单的摘要，读取一条记录做原有模板单测，不打印题目。Numina 的合成评分预检原样保留了一个已知不匹配，检查器核对该不匹配集合并显式报告。
+
+## 目录与调用边界
+
+`experiments/numina15_boundary_r2/` 下的 `scripts/` 和 `configs/` 为上游候选抽样、K8、标准训练和验证器接口。其下 `guidance_learning_pilot/` 保存各阶段代码，`guidance_extension_v2/` 保存配对提示生成工具。共享的生成、数字答案类型、取框与判分在 `src/`，合成测试在 `tests/`。没有合并旧的同名脚本。
+
+### 运行记录与工作树
+
+仅在获得运行授权并完成资源校验后使用以下准备示例。命令只记录元数据并创建独立的工作树，不执行末尾的命令参数。记录工具拒绝重复 ID、旧目录内的输出及带未提交修改的工作树创建请求。仅记账时，未提交修改会触发警告。第一步在干净开发仓库执行。
+
+```bash
+source configs/paths.local.env
+unset PYTHONPATH PYTHONHOME
+export RUN_ID=example-d2-001
+"$KBAT_PYTHON" -IB tools/record_run.py --cpu --worktree --arm D2 --run-id "$RUN_ID" \
+  --parent-sha256 e813f2d545a4337bb1d6c24461b6c9e14636da5df8cb179311e467dddcc3d38d -- bash reproduce.sh full
+export KBAT_RUN_DIR="$KBAT_RUNS/$RUN_ID/workspace"
+export KBAT_ROOT="$KBAT_RUN_DIR"
+cd "$KBAT_RUN_DIR/experiments/numina15_boundary_r2/guidance_learning_pilot/phase6a_guidance_credit"
+```
+
+`--cpu` 跳过硬件 GPU 清单。正式记录时移除此参数，工具只查询可见设备清单，实际分配仍以调度日志为准。记录中的命令用白名单脱敏。配置捕获范围为所选主臂的 config.yaml，父断点标识取调用者提供的已验证摘要。工作树内的路径模板会展开成本机路径，这些本地差异绝不能回提交。保留原运行工作树和记录用于断点恢复，不要在其中另起新实验。
+
+### 恢复条件
+
+Shared R1 需要完整 round1.pt、匹配的初始化和分叉记录、各 rank 的 RNG、优化器、题目历史、池和顺序。仅有 LoRA 不能恢复。还需要冻结 2,000 题、编码及 bank、模型和 tokenizer、Phase 2 初始适配器核验、Validation 花名册及两套评分资源。D2 还要 R1 训练日志、隔离测试样例、C2 适配器、独立评估缓存及对应历史记录。脚本会照常校验，缺失时停止。运行命令及未迁移条件见实验文档。不要将已启动的旧作业切换到本目录。

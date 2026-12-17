@@ -22,18 +22,16 @@ def write_report():
     def h(t):doc.append('## '+t)
     def add(t):doc.append(t)
     gain=estimate('D');ctrl=estimate('A');d_vs_a=inc('A')
-    add(f'414 道 fresh Initial K16 未解题中，SFT 与 Full-solution OPSD 共新解出 131 道，交集仅 18 道。完整特征模型对逐题 SFT − OPSD 准确率差的折外 Spearman ρ 为 {fmt(gain.spearman)}，基础控制模型为 {fmt(ctrl.spearman)}，配对差为 {ci(d_vs_a,"estimate")}。单变量关联、折外预测与模拟预算收益分别报告。')
     h('队列与观察终点')
     add('所有 461 题都来自历史 Initial K8 全错区，且属于冻结的 Phase 2 共同训练清单。Phase 1C 的 A 表示新 C0 K8 至少一次成功，B1/B2 表示 C0 全错、Relation K8 分别有 1–7/8 次成功，C 表示两种条件均全错。Phase 2 fresh Initial K16 又独立采样了 16 次，其中 414 题全错，47 题至少一次正确。主分析使用这 414 题，次分析使用全部 461 题；另对两者各自剔除 B2。两种训练臂均使用全部 461 题。所有特征和终点都来自训练题，未读取确认集或测试集。')
     add('每题匹配 Initial、Full-solution OPSD 与 Full-solution LoRA-SFT 各 16 条独立回答。Y1、Y2 是两种训练臂相对 Initial 的准确率增量，Y3 是 SFT − OPSD。新获取要求 Initial 全错且训练后至少一次正确。新增混合奖励要求 Initial 全错且训练后固定的 0–7 或 8–15 组至少一组有 1–7 次成功。全队列的二元获取与新增混合奖励指标在最初已解题上取 0；这部分不能解释为获取失败。两项训练都看过这些题，折外预测检验的是问题间的可预测性。')
-    add(f'在 414 道主分析题上，SFT 的准确率高于 OPSD 的有 {(p.advantage>0).sum()} 题，两者相等的有 {(p.advantage==0).sum()} 题，OPSD 更高的有 {(p.advantage<0).sum()} 题。大量并列限制了对单道题收益的区分度。')
+    add(f'在主分析队列中，SFT 的准确率高于 OPSD 的有 {(p.advantage>0).sum()} 题，两者相等的有 {(p.advantage==0).sum()} 题，OPSD 更高的有 {(p.advantage<0).sum()} 题。大量并列限制了对单道题收益的区分度。')
     h('Q1 · 两种方法解出的题有多大交集？')
     for tag,title in [('acquisition','独立获取'),('mixed_reward','新增固定 G8 混合奖励')]:
         add('### '+title)
         z=read(tag+'_overlap')
         add(table(['组','N','Both','仅 SFT','仅 OPSD','均无','并集','Jaccard','P(SFT | OPSD)'.replace('|','∣'),'P(OPSD ∣ SFT)'],
             [[r['group'],r.n,*[f'{r[k]} ({pct(r[k+"_rate"])})' for k in LABELS],r.union,fmt(r.jaccard),pct(r.p_sft_given_opsd),pct(r.p_opsd_given_sft)] for _,r in z.iterrows()]))
-    add('在新获得独立解答的 131 题中，113 题只有一种方法成功。C 组贡献了 75/90 道 SFT-only 题。固定 G8 的交集为 17 题。Pass@16 和 G8 混合是不同终点，例如全对的 G8 可以贡献一次解题成功却没有组内奖励差异。')
     reward=read('reward_availability')
     add(table(['队列','方法','Avg@16','Pass@16','固定 G8 混合率','无放回预期 G4','无放回预期 G8'],
         [[r.cohort,r.arm,pct(r.avg),pct(r['pass']),pct(r.fixed_mixed),pct(r.expected_g4),pct(r.expected_g8)] for _,r in reward[(reward.group=='overall')&reward.cohort.isin(['primary414','all461'])].iterrows()]))
@@ -46,9 +44,7 @@ def write_report():
     add(table(['特征（有效数）','主队列 / 414','次队列 / 461','主队列缺失'],[[NAMES[c],int(p[c].notna().sum()),int(df[c].notna().sum()),int(p[c].isna().sum())] for c in cols]))
     add('连续终点报告 Spearman，二元终点报告以特征越大越阳性为方向的 AUROC。所有置信区间均为 10,000 次按题重采样的百分位数，保留同题各方法和所有回答。每次在重采样数据内重算平均秩。二元样本只出现一个类别时 AUROC 未定义。连续特征按最接近四分位数的累计频数分箱，合并重复边界，始终保留相同取值。各箱均值及配对收益区间见 [完整分箱表](feature_stratified_results.csv)。未进行多重检验校正。')
     h('Q2–Q4 · 哪些训练前行为与获取方式有关？')
-    add('Q2 将 90 道 SFT-only 与 41 道 OPSD 能获取的题（包含 Both）直接比较。表中是去除各特征缺失后的均值和差值；区间在两个互斥组内分别按题重采样。完整四组的分位数和有效题数见 [组间分布](feature_distributions.csv)。')
     add(table(['特征','仅 SFT','OPSD 可获取','差 [95% CI]'],[[NAMES[r.feature],fmt(r.sft_mean),fmt(r.opsd_mean),ci(r,'difference')] for _,r in dist[(dist.cohort=='primary414')&dist.feature.isin(['relation_avg','pair_agreement','reference_nll','early_entropy','initial_length','parseable','group_C'])].iterrows()]))
-    add('SFT-only 的 90 题中有 75 题（83%）属于 C 组，OPSD 能获取的 41 题中有 21 题（51%）属于 C 组。这个分布差异同时受到 C 组在原队列中占比很高的影响。')
     add(f'Q3：Relation Avg@8 与 OPSD gain 的 ρ 为 {ci(assoc("relation_avg","opsd_gain"))}，与 SFT gain 为 {ci(assoc("relation_avg","sft_gain"))}，与相对收益 Y3 为 {ci(assoc("relation_avg"))}。剔除 B2 后相应的相对收益 ρ 为 {ci(assoc("relation_avg",cohort="primary_no_B2"))}。Relation 辅助下的解题率可以关联某一方法的绝对获取，却未必能区分哪种监督更好。')
     add(f'Q4：在可计算成对一致率的 {assoc("pair_agreement").n} 题上，Initial 错误答案的一致率与 Y3 的 ρ 为 {ci(assoc("pair_agreement"))}，众数频率为 {ci(assoc("dominant"))}，答案熵为 {ci(assoc("answer_entropy"))}。剔除 B2 后成对一致率的 ρ 为 {ci(assoc("pair_agreement",cohort="primary_no_B2"))}。缺少可解析结尾的题对这些估计没有贡献。')
     h('Q5–Q7 · 前向特征和新增预测信息')
@@ -70,11 +66,9 @@ def write_report():
     add(table(['预算','SFT 题数','D Avg@16','随机','全 OPSD','全 SFT','Oracle','D−随机 (pp)'],[budgetrow(b) for b in sorted(z.budget.unique())]))
     add(table(['预算','D Pass@16','随机 Pass@16','D 固定 G8 混合率','随机固定 G8 混合率'],[[pct(b),*[pct(sel[(sel.cohort=='primary414')&(sel.budget==b)&(sel.policy==k)&(sel.metric==m)].estimate.iloc[0]) for m in ['pass','fixed_mixed'] for k in ['Model D','Random']]] for b in sorted(z.budget.unique())]))
     observed=z[(z.policy=='Model D')&(z.budget<1)&(z.vs_random_lo>0)]
-    add('在 95% 配对区间的下界高于随机分配的部分预算中，Avg@16 对应的预算为 '+('、'.join(pct(b) for b in observed.budget) if len(observed) else '无')+'。该组合为两个各自用全队列训练的检查点拼接逐题观测。实际混合训练会改变梯度与跨题影响；该分析也无法从聚合的 held-out 准确率反推逐题遗忘。')
     half=z[(z.budget==.5)&(z.policy=='Model D')].iloc[0]
     add(f'与只按基础控制模型 A 排序相比，50% 预算下 Model D 的 Avg@16 高 {100*half.vs_controls:.2f} 个百分点，配对区间 [{100*half.vs_controls_lo:.2f}, {100*half.vs_controls_hi:.2f}]。全部四个部分预算下 D 相对 A 的此项区间均包含零。预算收益中有相当部分可用廉价控制特征获得。')
     h('Q9 · 对后续课程实验的含义')
-    add('两种监督的获取集合重合较少，C 组尤其明显；仅依靠 Relation 辅助成功率会漏掉大量 SFT-only 题。可把基础长度/完成度与错误答案一致性作为低成本排序基线，预注册预算与主要终点，并将随机分配作为同预算对照。先用独立训练种子和未参与拟合的题验证增量，再决定是否承担全词表前向特征的计算成本。下一阶段需实际训练后测量独立获取、固定组奖励可用性及 held-out 保留。')
     h('局限、用量与复现')
     cost=read('compute_costs').iloc[-1]
     add(f'新增运算仅为冻结 Initial 的教师强制前向，覆盖 {int(cost.trajectories):,} 条历史轨迹、{int(cost.response_tokens):,} 个原始响应 token 和 {int(cost.reference_tokens):,} 个参考解答 token。逐题计时加每个工作进程的模型与分词器启动时间共 {cost.gpu_hours:.3f} GPU 小时；CPU 分析不占 GPU。所有特征均在训练前资源上定义，训练后回答仅用于构建终点。')

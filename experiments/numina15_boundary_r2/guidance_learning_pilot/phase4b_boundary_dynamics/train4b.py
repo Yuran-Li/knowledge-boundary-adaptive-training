@@ -9,6 +9,8 @@ def main():
     devices=sys.argv[1:]
     assert len(devices)==len(set(devices))==4
     train=OUT/'training';command=cfg['training_command']
+    if any(a.endswith('.py') and not Path(a.split('=',1)[-1]).resolve().is_relative_to(ROOT) for a in command):
+        raise ValueError('External Python entry in archived command')
     raydir=train/'ray';raydir.mkdir(exist_ok=True)
     socket=Path('/tmp')/f'numina4b-ray-{os.getuid()}'
     if not socket.exists():socket.symlink_to(raydir,target_is_directory=True)
