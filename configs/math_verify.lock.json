@@ -1,0 +1,38 @@
+{
+  "0.8.0": {
+    "files": {
+      "math_verify-0.8.0.dist-info/METADATA": "3e0e97485e1ea6b7f0408a65bb5c59f283b4713e1919330b4143fecc5b696b83",
+      "math_verify-0.8.0.dist-info/WHEEL": "ff309ddcdd65ebd02bc724dbf2bcc4a0ff53a5b61792a44548d383e4ebb19d3b",
+      "math_verify-0.8.0.dist-info/licenses/LICENCE": "7625cd605224aba59452e3b2915e0afe8597c5f0bdf3cb670c9ac1852789f00b",
+      "math_verify-0.8.0.dist-info/top_level.txt": "ec6546a614a9a5677bb300d6ee99f3ea10a65b92fd6753b6e74883e5e1f43125",
+      "math_verify/__init__.py": "b98dfd79aa33cbb6ee36476a717aca4546b56704af6343b9eb790dca9960c706",
+      "math_verify/errors.py": "9f2a6839452d578e13ed733c4226e31b5f5b353fb7321a0c4bde2b13d18e9fc8",
+      "math_verify/few_shots.py": "5dd832b0b54f26b30d2c53190f7ac154d87e36e29325ff8d0d284bd870be1bb1",
+      "math_verify/grader.py": "ba0c46b6b3b5da72c41c4f795f3cdc4e67d0cbb77a8680c9305e6dbb058a002b",
+      "math_verify/metric.py": "c0d180b032ff28a220c13a1d157e59a3d28e924703d44c85a5d442d183e24396",
+      "math_verify/parser.py": "c8713776788882544f52d9e2a2e21b19d2f0a361ba6ee7e1f8848dd98489b507",
+      "math_verify/tasks.py": "6fe980beec136539ba43498372c2301b0f652ee2c9f6819b54ad489848af2392",
+      "math_verify/utils.py": "1e063890e13d78b7489b5f10808f4d345836acfeb7e74c91d3106baf32fb17e8"
+    },
+    "server_record_sha256": "771e5a3e1798100c7ee97a3677b6fa32a757f97a239d1336320ca7276ba97c62",
+    "wheel_sha256": "31ca651296d817a9bb3fd58ca1fd0d192dcea709b1e5ecf2d0a4514c16f89087"
+  },
+  "0.9.0": {
+    "files": {
+      "math_verify-0.9.0.dist-info/METADATA": "b26446cb88004aed0140885b0de51d811ffb155b735b300ead0e40461c5b2c6b",
+      "math_verify-0.9.0.dist-info/WHEEL": "ff309ddcdd65ebd02bc724dbf2bcc4a0ff53a5b61792a44548d383e4ebb19d3b",
+      "math_verify-0.9.0.dist-info/licenses/LICENCE": "7625cd605224aba59452e3b2915e0afe8597c5f0bdf3cb670c9ac1852789f00b",
+      "math_verify-0.9.0.dist-info/top_level.txt": "ec6546a614a9a5677bb300d6ee99f3ea10a65b92fd6753b6e74883e5e1f43125",
+      "math_verify/__init__.py": "b98dfd79aa33cbb6ee36476a717aca4546b56704af6343b9eb790dca9960c706",
+      "math_verify/errors.py": "9f2a6839452d578e13ed733c4226e31b5f5b353fb7321a0c4bde2b13d18e9fc8",
+      "math_verify/few_shots.py": "5dd832b0b54f26b30d2c53190f7ac154d87e36e29325ff8d0d284bd870be1bb1",
+      "math_verify/grader.py": "8a789b7a1706333039cb9e3154c651d1dab4fc5d62c16aae0792f546a42a888a",
+      "math_verify/metric.py": "957a81ee8d0328e9e069b57f29454f3255adc9031028d78e8ce3c989317d9814",
+      "math_verify/parser.py": "ea527a5a2403d97109a616bc92b7cc153320d6cecf4f823c070c727f5b77b5d0",
+      "math_verify/tasks.py": "a1c20f3837b9e9fb1da6fce4c7f51be297927ab96d0fa5a33d2bfa98a8d96505",
+      "math_verify/utils.py": "1e063890e13d78b7489b5f10808f4d345836acfeb7e74c91d3106baf32fb17e8"
+    },
+    "server_record_sha256": "9279833d167af15fccdb17ad2d6c105de5de522e176c11699aa79ebf660efc03",
+    "wheel_sha256": "3703e7c4885354027fa84409d762a596a2906d1fd4deb78361876bd905a76194"
+  }
+}

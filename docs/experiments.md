@@ -35,7 +35,7 @@ A/B/C 的父断点摘要均记录为 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8
 仅在独立工作树根已按 README 配置后，进入表中对应目录。表内 full 均会执行 GPU 工作，必须另有授权。A/B 是同一入口中的两个分支，不能用它只跑某个分支。C 的 full 包括 C3。原有 `latest.pt` 恢复逻辑只在对应运行目录内生效。不得在旧工作目录覆盖运行。
 
 - 5A 准备需原始训练清单、Phase 1C 的 C0、Phase 2 和 Phase 4B 的 Initial 缓存。先准备 logs、cache 和 engineering 目录，原入口依赖 `python -B data5.py` 及 `python -B tests/test_kbat.py >logs/unit-tests.log 2>&1` 的成功记录。保留工程门禁和原始资源核验。
-- 5B/6A 恢复依赖显式指定的 Shared R1、5A 的 freeze、缓存、历史批次和 Phase 2 的 smoke_verified 记录。C2 控制模型路径指向历史只读资源，C 数值对照的 Python 实现只从新仓库加载。D2 的本机后台恢复服务未迁移，原目录的在岗进程与这个项目互不相连。
+- 5B/6A 恢复依赖显式指定的 Shared R1、5A 的 freeze、缓存、历史批次和 Phase 2 的 smoke_verified 记录。C2 控制模型路径指向历史只读资源，C 数值对照的 Python 实现只从新仓库加载。D2 恢复工具已按运行工作树隔离，见 [恢复说明](recovery.md)。既有服务未迁移或接管。C 的 compare.py 直接读取 R1_INPUTS 下已核验的 cache/order.json，原目录中的同名软链接指向该文件。
 - 早期入口包括 Phase 2 的 `launch_train.sh`、Phase 3 的 `run_training.sh`、Phase 4B 的 `prepare.py` 和 `train4b.py`、上一级 `scripts/train.sh`。前两者保留自己的 sampler 和 settings。旧路径哈希、历史输入布局、Hydra 展开结果、CURE 补丁与训练命令需单独核验，不应直接运行。Phase 4B 发现旧命令引用外部 Python 文件时拒绝执行。
 - Phase 1 的两个同内容模板核对为 `5392946815`，副本按已有文件名读取。没有调用教师。历史独立推理面板依赖结果目录里的动态 Python 模块，未迁移该面板、确认集或一键旧研究调度器。5A SFT 审计、5D 的旧文本报告及部分旧图表因嵌入结论而缺失。相应脚本在缺失的报告阶段明确停止。历史诊断有的需要旧目录布局或专用回执，只能作为开发参考。
-- 所有历史报告函数均须重新核对文字和数据的对应关系。接管快照仍含旧报告模板里的固定汇总叙述，尤其是 Phase 4A。不得将其用于新实验结论，也不得直接发布含该快照的历史。
+- 所有历史报告函数均须重新核对文字和数据的对应关系。接管快照仍含旧报告模板里的固定汇总叙述，尤其是 Phase 4A。这些历史文字获准留在本人私有科研仓库。不得据此推断新实验结果或将其公开。

@@ -39,6 +39,15 @@ def stage(name):
     import evaluation5
     import torch
     import trainer5
+    import run5
+    import dynamic_k8
+    assert Path(run5.__file__).resolve() == d / "run5.py"
+    assert Path(dynamic_k8.__file__).resolve() == EXP / "scripts/dynamic_k8.py"
+    assert (d / "grade_numina5.py").is_file() and (d / "launch_eval.sh").is_file()
+    seal = json.loads((data.R1_INPUTS / "freeze.json").read_text())
+    assert data.base.digest(d / "config.yaml") == seal["config"]
+    assert data.base.digest(data.R1_INPUTS / "cache/order.json") == seal["order"]
+    assert data.base.digest(Path(os.environ["KBAT_DATA"])) == seal["manifest"]
     expected = {"routing": d, "objectives": d, "trainer5": d, "generate5": d,
                 "checkpoint5": d, "evaluation5": d, "data5": d,
                 "train": data.P2, "settings": data.P2, "common": P, "reward": EXP / "scripts",
@@ -67,6 +76,20 @@ def stage(name):
         assert Path(sys.modules["analysis5"].__file__).resolve() == P / FOLDERS[0] / "analysis5.py"
     if name == FOLDERS[2]:
         import check6
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        import io
+        import training_audit
+        import gpu_test
+        for m in (training_audit, gpu_test, check6):
+            assert Path(m.__file__).resolve().parent == d
+        assert evaluation5.adapter("C2").joinpath("adapter_model.safetensors").is_file()
+        assert evaluation5.adapter("D2").is_relative_to(d)
+        queue = runpy.run_path(str(d / "tests/test_queue.py"))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run5, "OUT", Path(tmp)), \
+                patch.object(run5.time, "sleep"), redirect_stdout(io.StringIO()):
+            queue["tests"](Path(tmp))
+        print("D2 mock queue and contention checks OK")
         assert Path(check6.old.__file__).resolve() == P / FOLDERS[1] / "objectives.py"
         assert check6.d is objectives and check6.old is not objectives
         print("D2", check6.checks(), check6.tiny_test())
@@ -152,6 +175,7 @@ if __name__ == "__main__":
         stage(sys.argv[1])
     else:
         static()
+        execute(sys.executable, "-IB", str(ROOT / "tools/verify_distributions.py"))
         record_test()
         check_tests(ROOT / "tests")
         check_grader()

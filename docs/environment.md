@@ -18,7 +18,7 @@
 
 ## 第三方工作树
 
-两个次级环境均有 editable 的 verl。评分解释器指向 Policy-As-GenVerifier（HEAD `a3a9282de62f38b27609871e9f44606ddc25a6e9`），旧训练环境指向 CURE（HEAD `a8e6f0be9dab7ceaaec67a41d84239365eef65c2`）。两者各有六处受跟踪修改，均有 Apache-2.0 许可文件。没有复制工作树或其本地差异，具体文件与哈希见私有审计。
+两个次级环境均有 editable 的 verl。评分解释器指向 Policy-As-GenVerifier（HEAD `a3a9282de62f38b27609871e9f44606ddc25a6e9`），旧训练环境指向 CURE（HEAD `a8e6f0be9dab7ceaaec67a41d84239365eef65c2`）。两者各有六处受跟踪修改，均有 Apache-2.0 许可文件。没有复制外部框架工作树或其本地修改，具体文件与哈希见私有审计。派生配置、补丁生成器和许可见 [第三方说明](dependencies.md)。
 
 CURE 的工作区变动涉及 recipe/cure 的奖励、评估及运行脚本，另有 ray_trainer_cure.py、cure_utils.py。Phase 4B 还从该外部树建立私有 runtime，修改末批保留、成员断言和微批拆分。已核验两组历史前后摘要，ray_trainer_cure.py 为 `0e40829d0c3e` → `0ed6020655a1`，dp_actor.py 为 `e815f8e6cb4c` → `2ecd954563d2`。只保留项目原有的补丁生成脚本，未验证外部源码的再分发权或在新路径重建出的哈希。不可用上游干净版本静默替换。
 

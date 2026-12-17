@@ -13,7 +13,7 @@ def audit():
     for arm in 'AB':
         old=json.loads((D/f'formal/{arm}/fork.json').read_text())
         assert all(fork[k]==old[k] for k in ['adapter','sha','updates'])
-    order=json.loads((OUT/'cache/order.json').read_text())
+    order=json.loads((R1_INPUTS/'cache/order.json').read_text())
     by={r['id']:region(r) for r in manifest()}
     hist={};cost=[];summary=[];rows=[]
     for arm in ['shared','A','B','C']:

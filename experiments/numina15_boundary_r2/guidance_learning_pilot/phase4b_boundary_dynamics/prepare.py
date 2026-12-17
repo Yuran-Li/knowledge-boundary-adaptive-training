@@ -1,3 +1,5 @@
+# KBAT patch generator for external verl/CURE. Context fragments under Apache-2.0.
+# See LICENSES/CURE-NOTICE.txt and LICENSES/Apache-2.0.txt.
 import os as _kbat_os
 from common4b import *
 import shlex,shutil,subprocess

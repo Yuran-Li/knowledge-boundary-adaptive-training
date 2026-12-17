@@ -6,7 +6,33 @@
 
 - 已提取训练入口、按题路由、LoRA 与优化器恢复、采样 worker、独立评分、主要分析和必要的共享测试。各阶段保留自己的文件层次。参见 [实验与证据](docs/experiments.md) 和 [环境](docs/environment.md)。
 - CPU 可检查模块来源、路径、公式、训练组路由和合成评分。GPU、分布式恢复和完整历史报告未在该副本上实测。D2 是在开发中的实现。
-- 接管标签 `snapshot/pre-management` 仅标识本地源码快照。部分旧报告模板含硬编码历史叙述，发布前须在本地审计目录核对历史风险。不要推送现有历史。
+- 接管标签 `snapshot/pre-management` 仅标识本地源码快照。历史报告模板里的固定统计与结论仅供本人私有科研使用。不得公开，也不能把模板文字当作新实验的结果。
+
+## 跨服务器开发
+
+使用有私有仓库权限的 GitHub 账号登录。在新服务器上用 GitHub CLI 克隆。首次发布只同步 main，本机接管标签留在原服务器。
+
+```bash
+gh auth login --hostname github.com --git-protocol https --web
+gh repo clone Yuran-Li/knowledge-boundary-adaptive-training
+cd knowledge-boundary-adaptive-training
+git status --short --branch
+git rev-parse HEAD
+```
+
+仅在未运行实验的开发工作树内同步。先检查工作区，有本地改动时先妥善保存。以下命令中的新分支名可按任务替换。
+
+```bash
+git switch main
+git fetch origin main
+git merge --ff-only origin/main
+git switch -c exp/guidance-weighted-grpo
+```
+
+每次记录基线 commit、数据版本、父断点和运行 ID。只提交任务文件，跨机器协作前核对目标仓库仍为私有。数据、凭据、模型及历史运行文件通过获授权的独立渠道准备。无权访问旧资源的机器只能做源码级开发。不要在正在运行的工作树中拉取代码或切换分支。
+
+- [第三方来源及恢复](docs/dependencies.md) 列出许可、外部框架和评分器锁定方式。
+- [D2 异常恢复](docs/recovery.md) 说明如何检查运行身份。普通训练、克隆和自检不会启动守护服务。
 
 ## 本机自检
 

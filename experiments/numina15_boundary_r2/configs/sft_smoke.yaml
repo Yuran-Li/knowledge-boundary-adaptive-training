@@ -1,3 +1,5 @@
+# Derived from verl/CURE (Apache-2.0). KBAT changed run settings and parameterized paths.
+# See LICENSES/CURE-NOTICE.txt and LICENSES/Apache-2.0.txt.
 data:
   train_batch_size: 4
   micro_batch_size: null
