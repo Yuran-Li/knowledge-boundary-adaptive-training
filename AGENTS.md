@@ -1,6 +1,10 @@
 # 协作约定
 
 - 每次任务先运行 `git rev-parse --show-toplevel`、`git branch --show-current`、`git rev-parse HEAD`、`git status --short --branch`。确认正在操作预期工作树。保护用户改动，只处理本任务文件。
+- 每次新研究任务开始前依次阅读 [README.md](README.md)、[docs/experiments.md](docs/experiments.md)、[docs/environment.md](docs/environment.md)。研究进度以 `docs/experiments.md` 为唯一权威文档。查询运行状态时按 [docs/recovery.md](docs/recovery.md) 只读核对对应运行的日志和回执，标明核实时间。
+- 分开记录历史事实、实验结果、研究判断、待验证假设和未来计划。证据不足写 `unknown`。报告生成脚本中的固定文字、分支名和示例命令都不能证明实验已执行或已获授权。
+- 每个新实验明确父 checkpoint 及摘要、主对照、唯一预期改变的因素、评价指标和样本口径。记录代码 Git commit、数据版本、run_id 和实际运行环境（解释器、框架、评分器、硬件与分配）。计划阶段未确定的项标为待定，正式运行时按实际记录补齐。
+- 区分历史 K8 分层、训练 G8 路由和独立评估，分开报告训练题获取与留出表现。每次正式实验完成后同步更新 `docs/experiments.md` 的进度、关键发现、研究判断和证据位置，包括负结果、缺失评分和影响解释的偏差。只写必要汇总与相对位置，不提交私有绝对路径或运行产物。
 - 按方法或修复使用短分支，如 `exp/guidance-weighted-grpo`、`exp/eaft`、`perf/rollout`。每次实验只改一个因素。保留同名脚本的阶段边界。
 - 以 CPU 合成测试为默认验证方式。测试通过后，只显式暂存任务文件，检查差异和敏感内容，独立提交并报告 SHA、验证范围及未验证项。
 - 未经明确要求，不改基线、采样、评分器、训练语义或历史产物。不要触碰他人的作业，不发起正式训练、外部发布、远程推送、强推或历史重写。

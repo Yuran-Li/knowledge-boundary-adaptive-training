@@ -1,10 +1,77 @@
-# 实验链与来源
+# KBAT 研究进度与实验证据
+
+本文是唯一权威研究进度文档。状态与结果以对应运行的日志、回执和原始报告为依据。每次正式实验结束后在此更新进度、关键发现、研究判断、局限和证据位置。历史记录不授予新实验执行权限。
+
+## 当前方向与进度
+
+Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方法名称、最终算法和技术贡献尚未确定。我们研究模型自主解题行为和对外部数学指导的响应，关注数学推理 post-training 的三个目标。
+
+|目标|要回答的问题|可观测证据|
+|---|---|---|
+|Capability Acquisition 获取|原先未解的题能否独立解出？|相对 fresh Initial 或 R1 的新增成功、Pass@K 与 Avg@K|
+|Capability Consolidation 巩固|首次成功后能否重复独立成功？|同一检查点的重复成功率、Avg@K，以及跨轮持续成功。三者分开报告|
+|Capability Retention 保留|已会的题和留出能力是否退化？|已解题回退、历史 All-correct 表现和 Omni Validation 表现|
+
+当前工作研究问题可随证据调整。
+
+1. **RQ1.** Do problems with similar autonomous success rates exhibit different responses to external guidance?
+2. **RQ2.** How do different forms of supervision affect capability acquisition and retention?
+3. **RQ3.** Can knowledge-boundary information guide the allocation and strength of supervision to improve independent reasoning performance?
+
+|阶段|状态|本轮决策|
+|---|---|---|
+|5A–5D|COMPLETED|保留 A/B/C 对照和机制分析，区分首次成功、重复成功与保留|
+|6A · D2 · Guidance-weighted GRPO|RUNNING，原项目|检验巩固机制，主对照 C2。保持既有作业和判断标准|
+|6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|PLANNED，下一项优先实验|检验直接监督强度，主对照 A2，辅助对照 C2、B2。尚未实现|
+|6C · F2 · Finetuning with Sampling|PROPOSED|等 6B 结果后决定是否开展|
+|7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
+
+**D2 状态快照（2026-12-17 19:22 EST，多伦多）**。原项目正式训练于 16:12:03 启动，日志已推进到累计 365/500 批，其中本轮 115/250 批。尚未见 R2 末断点、训练审计和分析完成回执，最终结果为 `unknown`。依据为原项目 `G/phase6a_guidance_credit/` 下的 `logs/driver.log`、`logs/formal-D.log` 和 `formal/D/fork.json`。最新状态按 [只读状态定位](recovery.md#只读状态定位) 查询。
+
+## 研究演进与证据
+
+下文用 `E` 代表 `experiments/numina15_boundary_r2`，`G` 代表其下的 `guidance_learning_pilot`。历史报告、回执和评估文件从 `KBAT_HISTORY` 下读取，代码路径从当前仓库读取。阶段目录和资源映射见 [环境说明](environment.md#资源映射)。历史结果摘自已有报告，没有重新运行实验或重新评分。
+
+**上游标准训练另有一套 Phase 0–3 编号。** 原项目 `E/RESEARCH_PLAN.md` 第 1 节从自主恢复、外部辅助恢复、训练后边界变化与定向干预提出早期问题。后续已完成数据冻结与冒烟、标准 SFT/RLVR、能力诊断、实证分析，并补充 SFT + forward KL 0.1。探索性 Test 的 256 道可评分题上，标准 SFT 和 RLVR 相对 Initial 的单次准确率变化分别为 −23.7 和 +1.5 个百分点。见 `E/AUTHORIZATION_PHASE0_3.md`、`E/POST_TRAINING_STATUS.md` 末条、`E/POST_TRAINING_ANALYSIS.md` 的 Independent performance 及 `E/SFT_KL_0P1_REPORT.md`。以下使用 Guidance Learning 主线编号。
+
+|已完成阶段|已有结果与证据范围|原项目证据，相对 G|
+|---|---|---|
+|1 Pilot、1C|先诊断 100 道历史 Zero，再扩展至 500 题。461 道共同题上，提供 Relation 后准确率从 1.14% 升至 8.35%，Pass@8 从 7.38% 升至 17.79%。这是提示下表现，尚未训练| `GUIDANCE_LEARNING_PILOT_REPORT.md` 表 1，`expanded_characterization/PHASE1C_EXPANDED_REPORT.md` 表 1–2|
+|2|461 题、两轮。Initial、Relation OPSD、Full-solution OPSD、Full-solution SFT 的训练题 Avg@16 依次为 1.03%、1.74%、2.59%、6.81%，Omni Validation Avg@8 为 45.17%、45.88%、47.87%、23.15%。OPSD 与 SFT 学习率分别为 5e-6、5e-5| `phase2_learning_comparison_461/PHASE2_LEARNING_COMPARISON_REPORT.md` 第 5–16、49–54 行及同目录配置|
+|3|Primitive OPSD 训练 452 题。共同训练题中的 407 道 fresh Initial 失败题上，Primitive、Relation、Full-solution OPSD 分别获取 25、33、41 题。后两臂原训练集多 9 题| `phase3_primitive_opsd/PHASE3_PRIMITIVE_OPSD_REPORT.md` 第 3–11 行|
+|4A|414 道 fresh Initial K16 未解题中，SFT 与 Full OPSD 共获取 131 题，交集 18 题。预测逐题收益差的折外 Spearman ρ 为 0.323，基础控制模型为 0.218。仅为训练题离线分析| `phase4a_supervision_predictability/PHASE4A_SUPERVISION_PREDICTABILITY_REPORT.md` 第 3–11 行|
+|4B|只训练 1,000 道历史 Mixed 题，G4，全参数 GRPO。500 道未参与优化的历史 Zero 题上 Avg@8 变化 +0.05 pp，95% 区间 [−0.43, +0.53]| `phase4b_boundary_dynamics/PHASE4B_BOUNDARY_DYNAMICS_REPORT.md` 第 3–9 行|
+|5A、5B|Shared R1 和 A/B/C 各两轮续训完成，见下方统一对照。5A 还完成离线升级分析和 SFT 审计| `phase5a_kbat/{completion.json,offline_escalation/REPORT.md,sft_audit/SFT_AUDIT_REPORT.md}`、`phase5b_no_sft/completion.json`|
+|5C|7 个有效历史批次、6 个不同前态。SFT 系数 1 相对 0 有 5/7 批出现示范拟合改善且正确自主轨迹 NLL 相对上升。相比更新前，两条件平均 NLL 均下降| `phase5c_sft_mechanism/PHASE5C_SFT_MECHANISM_REPORT.md` 第 3–11 行、`interpretation.md` 第 3–11 行|
+|5D|324 道可分析题上，错误持续性与 A3−C3 Avg@8 差的 ρ 为 0.013 [−0.093, 0.115]。稀疏成功限制了对小效应的识别| `phase5d_error_consistency/PHASE5D_ERROR_CONSISTENCY_REPORT.md` 第 3–17 行|
+|6A Diagnostic|402 道持续失败题中，A/C 在 R2 分别有 34/15 题进入 RLVR，在 R3 分别有 49/29 题进入 RLVR。R3 独立完整配对 401 题中，A/C 至少成功一次各 44/32 题，总正确次数 73/74，Avg@8 为 2.28%/2.31%| `phase6a_transition_diagnostic/main_table.csv` 第 2–5、12–16、44–53 行|
+|6-Efficiency 离线分析|七轮共 46.66 小时，373.28 GPU·h。按日志重建的生成窗口占 76.27%。12 批隔离计时仅有计划，实际补测结果 unknown| `phase6_efficiency/TRAINING_EFFICIENCY_REPORT.md` 第 3–13 行、`profiling_plan.md`|
+
+### 研究判断与取舍
+
+- **2–3**。Full-solution OPSD 在现有实验中兼顾获取与保留。Primitive OPSD 未显示额外优势，暂不优先投入新成本提取 Primitive。
+- **4A、5D**。训练前行为特征有一定离线预测价值。动态训练中的错误一致性与持续性尚未显示可靠的增量预测能力，暂不扩大这类特征搜索。
+- **5A–5B**。SFT escalation 增加了部分历史 Zero 题的成功覆盖，Avg@8 优势不明确，已有能力出现明显退化。Retention KL 部分缓解退化，可能牺牲获取。Continued Full-solution OPSD 是当前重要强对照。
+- **5C**。单步重放提供局部优化干扰的证据，样本小且存在复现误差。梯度冲突是否为长期遗忘的主要原因仍为 `unknown`。
+- **6A Diagnostic**。SFT 升级策略可增加后续获得 Mixed 奖励的训练机会，但这些机会尚未稳定转化为更高的独立准确率。6A 研究成功后的巩固，6B 研究持续失败时的直接监督，分别做对照。
+
+## 知识边界与测量
+
+经验知识边界取决于模型、上下文、采样参数、生成预算和评分器。0/8 只说明本次预算内未采到成功。相似的自主成功率下仍可能出现不同的指导响应，需配对测量。
+
+|口径|定义与用途|当前源码，相对 G|
+|---|---|---|
+|历史 K8|冻结 Initial 无提示采样，0/8、1–7/8、8/8 分别选取 500 Zero、1,000 Mixed、500 All-correct。用于分层和初始保留池| `../configs/protocol.json`、`phase5a_kbat/data5.py` 的 region、prepare|
+|训练 G8|每轮每题用当前学生无提示生成 8 条，按本次二元奖励和已提交动作历史路由。8/8 跳过直接更新，下轮仍重新判断。1–7/8 用普通 GRPO，D2 仅在指定条件下加权。0/8 按分支决定监督| 各阶段 `routing.py` 的 action、plan、commit 和 `trainer5.py`|
+|独立评估|无提示，按题和种子配对。成功数 s 对应 Avg@K = s/K、Pass@K = 1[s>0]。缺失评分保留 unknown，比较取指标所需的完整配对。训练题的独立采样与留出泛化分开解释| `phase5a_kbat/analysis5.py`、`phase5b_no_sft/compare.py`、`phase6a_guidance_credit/analysis6.py`|
+
+早期 Omni 诊断的 K32 分层、上游 GRPO 的 G4 和当前训练 G8 不可混用。Phase 1C 的 A/B1/B2/C/U 是提示响应组，Phase 5D 表中的 C1/C2 也可能表示队列编号，均需结合表头区分训练臂。
 
 ## 可核实的分叉
 
 混合源树检查时的 HEAD 为 `efc85d03adc4ef92e905cb0242d55456f85d209d`。实验目录在该树里未跟踪。以下历史运行的源码 commit 均为 **unknown**。短哈希为接管时源文件的 SHA-256 前缀，路径适配后的文件另有私有映射。它们不能证明当年运行使用的完整源码版本。
 
-下表的目录均相对于 `experiments/numina15_boundary_r2/guidance_learning_pilot/`。各目录的入口读取本目录的 `config.yaml`，经 `run5.py` 用 torch.distributed.run 启动本目录的 `trainer5.py`。四个训练 rank 配四个生成 worker。历史正式训练的路由均使用当轮无提示 G8。组内全对跳过，混合奖励用 RLVR。R1 全错时使用 Full-solution OPSD。
+下表的目录均相对于 G。5A、5B、6A 的入口读取本目录的 `config.yaml`，经 `run5.py` 用 torch.distributed.run 启动本目录的 `trainer5.py`。四个训练 rank 配四个生成 worker。历史正式训练的路由均使用当轮无提示 G8。组内全对跳过，混合奖励用 RLVR。R1 全错时使用 Full-solution OPSD。
 
 |对象|目录及入口|分叉与预期方法差异|本地证据|
 |---|---|---|---|
@@ -12,9 +79,12 @@
 |A2/A3|同上，同次 full 调用|已经接受过 OPSD 的题再次全错则升级 SFT，不加 RET|两轮完整断点和适配器存在|
 |B2/B3|同上|与 A 的预期差异是 SFT 批附加 Retention KL，抽样数为 SFT 题数的一半向上取整|两轮完整断点和适配器存在|
 |C2/C3|phase5b_no_sft，`bash launch_train.sh full`|相对 A 取消持续全错时的 SFT，继续完整解答 OPSD，无 RET|C 的两轮断点、适配器和完成回执存在|
-|D2|phase6a_guidance_credit，`bash reproduce.sh full`|从 Shared R1 单独跑 R2，相对 C2 仅加历史门控的正确推理 token 加权|有实现、旧目录 CPU 和 GPU 冒烟回执。接管时未见正式 D2 批次或完成回执，未验证端到端|
+|D2|phase6a_guidance_credit，`bash reproduce.sh full`|从 Shared R1 单独跑 R2，相对 C2 仅加历史门控的正确推理 token 加权|原项目有 CPU、GPU 冒烟回执及正式分叉记录，进度见页首|
+|E2（计划）|尚无入口|从 Shared R1 单独跑 R2，相对 A2 只替换 SFT token CE|设计见下文，尚无训练产物|
 
-A/B/C 的父断点摘要均记录为 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8cb179311e467dddcc3d38d`，更新数 250，adapter 指纹相同。D2 的协议也固定该摘要。本次只查回执及文件存在性，没有重算大型权重或复核成绩。
+数字是累计轮次。Initial 使用冻结 Qwen3-4B-Instruct-2507 和经 Phase 2 指纹核验的初始 LoRA。Shared R1 只训练一次，843 题 RLVR、570 题 OPSD、587 题 SKIP、0 题 SFT。A2、B2、C2、D2 均从该完整状态分叉，A3、B3、C3 分别延续各自 R2 状态。训练器优先恢复本次运行的 `latest.pt`。5A 入口会在本工作树生成 shared，不能直接用于从归档分叉的新臂。
+
+原项目 5A 的 `formal/{A,B}/fork.json`、5B 的 `formal/C/fork.json` 和 6A 的 `formal/D/fork.json` 均记录父断点 SHA-256 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8cb179311e467dddcc3d38d`，更新数 250，adapter 指纹相同。2026-12-17 本机 CPU 复核了完整文件摘要、优化器步数、四个 rank 的 RNG、题目历史、池、游标和顺序。见 `phase5a_kbat/checkpoint5.py`、`trainer5.py` 及原项目 `PHASE5A_KBAT_PILOT_REPORT.md` 第 7–25 行。
 
 |接管时的源目录|run5.py|trainer5.py|routing.py|objectives.py|
 |---|---|---|---|---|
@@ -22,13 +92,72 @@ A/B/C 的父断点摘要均记录为 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8
 |5B|63ff269f72|47549f293e|8d3c400911|dd90492abc|
 |6A|1001d25c47|79d74609ba|4a9d1843b7|c9e349ba6f|
 
-三份配置指纹均为 `1e4e8cd2731d`。C 的源配置链接已复制为普通文件。共同设置为 2,000 题，每批 8 题，每题 8 条，rank 64，AdamW，学习率 1e-5，KL 系数 0.001，生成上限 4096。每轮 250 批。C 的 R3 不能当作 D2 的主对照。D2 虽复用三轮配置，其训练器明确停在第二轮。
+三份配置指纹均为 `1e4e8cd2731d`。C 的源配置链接已复制为普通文件。主线共 2,000 题，每批 8 题，每题 8 条，每轮 250 批、16,000 条回答。BF16 骨干、FP32 LoRA（rank 64、alpha 128、dropout 0），AdamW 学习率 1e-5、betas (0.9, 0.95)、梯度裁剪 1。采样温度 0.7、top-p 0.8、top-k 20、上限 4,096 tokens。按 seed 42 起逐轮洗牌，训练种子由轮次、批次和 slot 决定。详见各 `config.yaml`、`phase5a_kbat/data5.py` 的 schedule、seed 和 `phase2_learning_comparison_461/train.py` 的 setup。
 
-## D2 的独立实现
+GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。OPSD 对同一学生轨迹用完整解答上下文的冻结 Initial 做全词表 reverse KL。SFT 监督参考解答响应 token。A/B 只检查历史是否曾执行 OPSD，不要求连续全错。B 有 SFT 且保留池可用时，抽取 Initial 正确自主轨迹做 forward KL，按 SFT 题占活跃题的比例缩放。见 `phase5a_kbat/{routing,objectives,trainer5}.py`。
+
+## 八个检查点的统一比较
+
+以下均为百分比，来自原项目 `G/phase5b_no_sft/PHASE5B_NO_SFT_REPORT.md` 第 38–105 行及同目录 `summary.csv`。每列采用八个检查点共同完整评分的题，括号为题数。Numina 汇总使用各题前四条独立回答。Omni 为 100 题 Validation 中的 88 道完整题。
+
+|检查点|Zero Avg@8 (497)|Zero Pass@8 (497)|Mixed Avg@4 (999)|All-correct Avg@4 (500)|Numina Avg@4 (1,997)|Omni Avg@8 (88)|
+|---|---:|---:|---:|---:|---:|---:|
+|Initial|1.06|6.84|50.35|98.10|50.01|45.17|
+|Shared R1|3.45|13.48|56.78|96.45|53.42|46.73|
+|A2|5.38|19.52|50.85|88.60|48.89|44.60|
+|A3|5.61|20.32|52.25|90.70|50.35|42.19|
+|B2|4.38|15.90|53.43|94.90|51.65|46.16|
+|B3|4.48|14.29|56.28|95.40|53.13|44.32|
+|C2|5.43|16.70|56.33|95.20|53.48|46.88|
+|C3|5.96|17.10|57.86|95.35|54.37|46.59|
+
+同轮 A−C 只改变持续失败时的 SFT 升级，B−A 只增加 RET。B−C 同时改变两项。以下为 Avg 差值（pp，百分点）和按题配对的 95% bootstrap 区间，采用 5B 统一报告第 3–13、184–217 行和 `paired_bootstrap.csv`。
+
+|比较|Zero Avg@8|All-correct Avg@4|Omni Avg@8|
+|---|---:|---:|---:|
+|A3−C3|−0.35 [−1.71, +0.96]|−4.65 [−6.45, −2.90]|−4.40 [−7.53, −1.56]|
+|B3−A3|−1.13 [−2.11, −0.15]|+4.70 [+3.20, +6.25]|+2.13 [−0.71, +4.97]|
+
+单训练种子，区间只反映题目抽样不确定性。相同起点、题序和种子仍可能产生不同回答，第 251 批 A/B/C 的全错题数分别为 2/3/4。比较涵盖后续路由反馈，不能识别单题监督的因果效应。新实验需按实际配对重算分母，不直接相减不同报告的均值。
+
+## Phase 6A · D2 · Guidance-weighted GRPO
+
+目标是改善曾接受 OPSD 后进入 Mixed 的问题的巩固和重复自主成功。唯一主对照为 C2，C3 多一轮训练。D2 虽复用三轮配置，`phase6a_guidance_credit/trainer5.py` 限定累计批次 251–500，仅执行 R2。
 
 `protocol.py` 校验完整 Shared R1 和训练动作。清单只按 R1 实际 OPSD 且训练 0/8 固定。C2 资料只用于既有对照核验和配对分析。`credit.py` 用冻结 Initial 的两种上下文对同一段采样 token 计分。只有清单题本轮混合组中的正确回答才可加权。推理段的权重先按正 logp 差截断至 1 nat 后加 1，再在有效位置内归一化。答案段保持原权重，边界不可靠时回退。仅乘 clipped policy loss，KL 独立。CPU 数值测试显式加载 C 的 objectives.py 作比较，训练器仍导入自己的 objectives.py。
 
 `launch_eval.sh` 启动独立的 evaluation5.py 及评分进程。历史 Zero 和 Omni Validation 用 K8，Mixed 和 All-correct 用 K4。D2 主清单另按原协议补齐非 Zero 的四条。实际代码按题和种子验证。主清单 570 题，P/R 是离线分层。外置资源还包括历史 C2、Phase 5D 和诊断的逐题证据。没有重新划分题目或新建数据集。
+
+主终点是 570 题清单上 D2−C2 的配对 Avg@8。历史 Zero 447 题，历史 Mixed 123 题，后者每臂补四条。P 组 402 题同时满足历史 Zero、fresh Initial 和 R1 独立评估均 0/8，R 为其余 168 题。C2 中进入 Mixed 的两组分别有 15、84 题。99/570 仅是 C2 的历史机会数。D2 实际触发和非恒定加权覆盖须等训练审计。见原项目 `reporting/STRATA_CHECK.md` 第 5–21 行。
+
+工程筛选要求同时满足主 Avg@8 差 ≥ +1 pp、重复成功差 ≥ 0 pp、Omni Avg@8 和 All-correct Avg@4 差各 ≥ −1 pp。重复成功取逐题 s(s−1)/56 的均值。按题配对 bootstrap 10,000 次，seed 42。达标后建议独立验证，可在相同门控、同一回答内打乱权重位置。未达标时按原规则不建议追加该臂训练。这些是预设规则，结果待定。见 `protocol.py` 第 51–56 行、`analysis6.py` 第 104–125 行。
+
+## Phase 6B · E2 · Entropy-Adaptive Fine-Tuning
+
+**PLANNED，下一项优先实验。** EAFT 能否缓解已有能力退化，同时保留持续失败问题上的知识获取能力？参考 [Entropy-Adaptive Fine-Tuning: Resolving Confident Conflicts to Mitigate Forgetting](https://arxiv.org/abs/2601.02151)。论文提供候选机制，KBAT 上的效果待检验。
+
+|设计项|约定|
+|---|---|
+|父状态与预算|完整 Shared R1，使用与 A2 相同的冻结清单、R2 题序、历史状态和训练设置。完整访问 2,000 题一次，累计批次 251–500，止于 R2|
+|主对照|Phase 5A A2。**唯一预期改变是将普通 SFT token CE 替换为 EAFT entropy-weighted CE**。保留 A2 的参考解答、掩码、其他目标和评分口径|
+|逐题动作|无 OPSD 历史的首次 Zero 用 Full-solution OPSD，有 OPSD 历史且再次 Zero 才用 EAFT。Mixed 用普通 GRPO，8/8 跳过。无 Retention KL，不组合 Guidance-weighted GRPO|
+|辅助对照|C2 检视相对持续 OPSD 的权衡，B2 检视相对 SFT + RET 的权衡。两者均不能单独隔离 EAFT 的效果|
+|评估准备|沿用 A2 独立评估缓存和匹配种子。关注历史 Zero Avg@8、Pass@8 和持续失败题获取，以及 Mixed、All-correct Avg@4 和 Omni Validation Avg@8。正式主终点、持续失败队列定义和阈值待定，不沿用 D2 的工程门槛|
+|开发边界|从 `phase5a_kbat/routing.py`、`trainer5.py`、`objectives.py` 对照 A2 语义。现有 5A full 会训练共享轮和 A/B 两臂，`tools/record_run.py` 尚无 E2 选项。E2 实现、运行 commit、实际环境和 run_id 均待定|
+
+## Phase 6C · F2 · Finetuning with Sampling
+
+**PROPOSED，待 6B 结果后决定。** 研究改变监督推理轨迹与学生分布的匹配程度，能否改善获取与保留的权衡。参考 [Finetuning with Sampling: SFT Learns Better Than You Think](https://arxiv.org/abs/2610.02140)。目前仅记录研究方向，具体父断点、主对照、采样方案、预算和终点待定。
+
+## Phase 7 · Proposed Method
+
+等待 6A–6C 的实际证据，再围绕暴露的局限形成统一技术动机。以下均为**待验证假设**。
+
+- 高置信度预测可能同时包含应保护的已有能力和需纠正的错误认知。
+- 外部数学指导带来的条件概率变化可能提供额外的知识需求信息。
+- 同时考虑直接知识获取、自主能力巩固和已有能力保留，可能改善监督分配。
+
+最终算法尚未确定，不默认组合已有方法。
 
 ## 恢复与限制
 
