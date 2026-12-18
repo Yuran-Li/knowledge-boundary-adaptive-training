@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = Path("experiments/numina15_boundary_r2")
 PILOT = BASE / "guidance_learning_pilot"
 ARMS = {"shared": "phase5a_kbat", "A": "phase5a_kbat", "B": "phase5a_kbat",
-        "C": "phase5b_no_sft", "D2": "phase6a_guidance_credit"}
+        "C": "phase5b_no_sft", "D2": "phase6a_guidance_credit", "E2": "phase6b_eaft"}
 RUN_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}")
 CONFIG_KEYS = {"rank", "alpha", "dropout", "epochs", "batch", "G", "lr", "betas",
                "eps", "weight_decay", "clip", "lambda_opsd", "lambda_sft", "lambda_ret",
@@ -48,7 +48,7 @@ def environment(cpu):
 
 def command_summary(argv):
     # Do not store free-form payloads, environment values or positional parameters.
-    literal = {"bash", "python", "python3", "launch_train.sh", "reproduce.sh",
+    literal = {"bash", "python", "python3", "launch_train.sh", "reproduce.sh", "tools/e2.sh",
                "run5.py", "full", "cpu", "analysis", "-B", "-Bu"}
     return [s if s in literal else "[redacted]" for s in argv]
 

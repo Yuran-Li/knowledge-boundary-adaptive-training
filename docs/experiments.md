@@ -22,11 +22,11 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |---|---|---|
 |5A–5D|COMPLETED|保留 A/B/C 对照和机制分析，区分首次成功、重复成功与保留|
 |6A · D2 · Guidance-weighted GRPO|RUNNING，原项目|检验巩固机制，主对照 C2。保持既有作业和判断标准|
-|6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|PLANNED，下一项优先实验|检验直接监督强度，主对照 A2，辅助对照 C2、B2。尚未实现|
+|6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|CPU 验收通过，待 GPU 授权|主对照 A2，辅助对照 C2、B2。尚无 E2 训练或评估结果|
 |6C · F2 · Finetuning with Sampling|PROPOSED|等 6B 结果后决定是否开展|
 |7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
 
-**D2 状态快照（2026-12-17 19:22 EST，多伦多）**。原项目正式训练于 16:12:03 启动，日志已推进到累计 365/500 批，其中本轮 115/250 批。尚未见 R2 末断点、训练审计和分析完成回执，最终结果为 `unknown`。依据为原项目 `G/phase6a_guidance_credit/` 下的 `logs/driver.log`、`logs/formal-D.log` 和 `formal/D/fork.json`。最新状态按 [只读状态定位](recovery.md#只读状态定位) 查询。
+**D2 状态快照（2026-12-17 19:42 EST，多伦多）**。原项目正式训练于 16:12:03 启动，日志已推进到累计 376/500 批，其中本轮 126/250 批。尚未见 R2 末断点、训练审计和分析完成回执，最终结果为 `unknown`。依据为原项目 `G/phase6a_guidance_credit/` 下的 `logs/driver.log`、`logs/formal-D.log` 和 `formal/D/fork.json`。最新状态按 [只读状态定位](recovery.md#只读状态定位) 查询。
 
 ## 研究演进与证据
 
@@ -80,7 +80,7 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |B2/B3|同上|与 A 的预期差异是 SFT 批附加 Retention KL，抽样数为 SFT 题数的一半向上取整|两轮完整断点和适配器存在|
 |C2/C3|phase5b_no_sft，`bash launch_train.sh full`|相对 A 取消持续全错时的 SFT，继续完整解答 OPSD，无 RET|C 的两轮断点、适配器和完成回执存在|
 |D2|phase6a_guidance_credit，`bash reproduce.sh full`|从 Shared R1 单独跑 R2，相对 C2 仅加历史门控的正确推理 token 加权|原项目有 CPU、GPU 冒烟回执及正式分叉记录，进度见页首|
-|E2（计划）|尚无入口|从 Shared R1 单独跑 R2，相对 A2 只替换 SFT token CE|设计见下文，尚无训练产物|
+|E2|phase6b_eaft，仓库根 tools/e2.sh|从 Shared R1 单独跑 R2，相对 A2 只替换 SFT token CE|设计见下文，尚无训练产物|
 
 数字是累计轮次。Initial 使用冻结 Qwen3-4B-Instruct-2507 和经 Phase 2 指纹核验的初始 LoRA。Shared R1 只训练一次，843 题 RLVR、570 题 OPSD、587 题 SKIP、0 题 SFT。A2、B2、C2、D2 均从该完整状态分叉，A3、B3、C3 分别延续各自 R2 状态。训练器优先恢复本次运行的 `latest.pt`。5A 入口会在本工作树生成 shared，不能直接用于从归档分叉的新臂。
 
@@ -134,7 +134,7 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 
 ## Phase 6B · E2 · Entropy-Adaptive Fine-Tuning
 
-**PLANNED，下一项优先实验。** EAFT 能否缓解已有能力退化，同时保留持续失败问题上的知识获取能力？参考 [Entropy-Adaptive Fine-Tuning: Resolving Confident Conflicts to Mitigate Forgetting](https://arxiv.org/abs/2601.02151)。论文提供候选机制，KBAT 上的效果待检验。
+**CPU 验收通过。GPU 冒烟、训练、评估均待授权，实验结果为 unknown。** EAFT 能否缓解已有能力退化，同时保留持续失败问题上的知识获取能力？参考 [Entropy-Adaptive Fine-Tuning: Resolving Confident Conflicts to Mitigate Forgetting](https://arxiv.org/abs/2601.02151)。论文提供候选机制，KBAT 上的效果待检验。
 
 |设计项|约定|
 |---|---|
@@ -142,8 +142,28 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 |主对照|Phase 5A A2。**唯一预期改变是将普通 SFT token CE 替换为 EAFT entropy-weighted CE**。保留 A2 的参考解答、掩码、其他目标和评分口径|
 |逐题动作|无 OPSD 历史的首次 Zero 用 Full-solution OPSD，有 OPSD 历史且再次 Zero 才用 EAFT。Mixed 用普通 GRPO，8/8 跳过。无 Retention KL，不组合 Guidance-weighted GRPO|
 |辅助对照|C2 检视相对持续 OPSD 的权衡，B2 检视相对 SFT + RET 的权衡。两者均不能单独隔离 EAFT 的效果|
-|评估准备|沿用 A2 独立评估缓存和匹配种子。关注历史 Zero Avg@8、Pass@8 和持续失败题获取，以及 Mixed、All-correct Avg@4 和 Omni Validation Avg@8。正式主终点、持续失败队列定义和阈值待定，不沿用 D2 的工程门槛|
-|开发边界|从 `phase5a_kbat/routing.py`、`trainer5.py`、`objectives.py` 对照 A2 语义。现有 5A full 会训练共享轮和 A/B 两臂，`tools/record_run.py` 尚无 E2 选项。E2 实现、运行 commit、实际环境和 run_id 均待定|
+|预算与终点|保留父配置 epochs=3 和原配置摘要，子配置单列 E2。4 个训练 rank、4 个生成 worker，每批 8 题 × G8，共 16,000 条新回答。全跳过批也计批次，单独记录实际 optimizer 更新。无 R3|
+|实现|见 `G/phase6b_eaft/{config.yaml,eaft.py,train_e2.py}`。直接调用 5A 的 routing.plan(A)、trainer5.examples、非 SFT 的 objectives.backward 和 SUM 梯度聚合。每批由学生裸题新采样决定动作，内部 SFT 标签在 E2 表示 EAFT。保留池和游标随状态恢复，RET 采样为空|
+
+### 直接监督的数值定义
+
+依据[论文公式 (2)–(3)](https://arxiv.org/html/2601.02151v1)、[作者代码](https://github.com/PRIS-CV/EAFT)及 [LLaMA-Factory 的 _eaft_cross_entropy](https://github.com/hiyouga/LlamaFactory/blob/main/src/llamafactory/train/trainer_utils.py#L723-L746)。使用同一可训练学生以裸题和原金标前缀作 teacher forcing。5A 的 `objectives.hidden` 已从 prompt 最后一位开始取预测，保留 `settings.encoded` 的原解答、EOS 和换行，不再移位。每 128 个有效位置一块，原始 logits 转 FP32，top-20 内重新 softmax，以自然对数计算熵，权重为停梯度的 H/3，指数 1。完整词表 CE 含 top-20 外的目标。每题累加加权 CE，除以该题全部有效示范 token 数。外层仍按 A2 活跃题数归一化并联合更新。
+
+每题保存有效长度、普通与加权 CE、均值、极值和 [0,1] 十等分权重直方图。汇总路由计数与按 token 加权的分布。权重同时改变监督位置的相对贡献与总强度，无法单独归因。触发率和权重仅作机制描述，不能据此认定模型具有错误知识。
+
+### 预先固定的独立评估与判读
+
+- 复用 5A evaluation5 的顺序、解码、原始提示及评分，历史 Zero 500 题 K8（2042–2049），Mixed 1,000 题和 All-correct 500 题 K4（32000–32003），Omni Validation 100 题 K8（31000–31007），共 10,800 条。Numina 为训练题独立评估，用 Math-Verify 0.8.0。Omni 为外部验证，固定 0.9.0。禁止访问确认集或补采 D2 的额外种子。
+- 两项并列主指标为 E2−A2 的历史 All-correct Avg@4 保留差、P 组 Avg@8 平均获取差。P 组在分叉前冻结，要求历史 Zero、fresh Initial 独立 0/8、R1 训练 0/8 且实际 OPSD、R1 独立 0/8。由父历史与 5A independent_question_metrics.csv 重建，须与 6A strata_manifest.csv 的 402 个 ID 完全相同。不按 R2 实际动作二次筛选，不使用 D2 成绩。
+- 辅助报告 P 组 Pass@8、至少两次正确比例、s(s−1)/56（s 为 8 次中正确数），全部 Zero Avg@8 和 Pass@8、Mixed Avg@4、Omni Validation Avg@8。按相同方法另列 E2−R1、E2−C2、E2−B2。分别检查能否达到 C2 的保留点估计和 A2 的 P 组覆盖点估计。
+- 每项只使用该对照双方同题同种子且评分完整的配对。保留未知评分及原因，报告排除、分母、双方均值及百分点差。按题配对 bootstrap 10,000 次，seed 42，给出差值的 2.5% 和 97.5% 分位数。单训练种子的区间不含重训不确定性。
+- 两主指标点估计都不降且至少一项上升为值得进一步验证，方向相反记录取舍，两项均不升为未见共同改善。区间含零标为方向不确定。分列平均获取、覆盖、保留与泛化，不宣称等效、非劣或必然遗忘。没有 R3，无法观察 EAFT 后下一轮是否转入 RLVR。
+
+### 验收与证据
+
+本机 run_id 为 `e2-eaft-r2-20261217`。代码 SHA、父 SHA、数据版本和 CPU 环境以外置 `run.json` 为准。`outputs/protocol.json` 保存可执行配置、A2 差异、父指纹、输入摘要、P 清单、模块来源、评估设计及 CPU 日志摘要。见 [E2 工作树和接续](recovery.md#e2-工作树和接续)。运行环境和 GPU 小时待实测。
+
+`test_cpu.py` 用独立双精度参考和解析梯度验证停梯度、掩码、分块、不同长度和位移。强制 w=1 时检查混合目标、各分片及总梯度、一次 AdamW 更新，容差 atol=2e-6、rtol=2e-5。覆盖 256 种 G8 向量与 4 种历史、无直接监督、全跳过、恢复和配对统计。两套评分器保留原检查，Numina 合成例外仅有 `wrong_alternatives_unboxed`。这些验收不证明真实多卡可用或方法有效。
 
 ## Phase 6C · F2 · Finetuning with Sampling
 
