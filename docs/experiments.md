@@ -190,6 +190,16 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 
 **证据。** `$KBAT_RUNS/phase6ab-joint-20261218/` 下的 `PHASE6AB_JOINT_ANALYSIS_REPORT.md`、`EXECUTIVE_SUMMARY.md`、`paired_comparisons.csv`、`transition_analysis.csv` 及机制表。仓库 [CPU 复现脚本](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase6ab_joint/reproduce.sh) 默认写新目录，只读历史缓存。
 
+## Phase 6B · EAFT 机制诊断（探索性）
+
+2026-12-18，基于现有 E2 逐题日志与冻结的 A2、C2、R1 独立评估做 CPU 分析。没有新训练或评分。原 6B 判读不变。
+
+- **权重与损失。** 在同一 E2 前向的 456 题上，按题平均的普通 CE、题均权乘普通 CE、实际 EAFT 分别为 0.7336、0.1525、0.2957。题内协方差均值 +0.1432 [0.1334, 0.1521]，454 题为正。按活跃题分母计算，逐题均匀代理与 EAFT 分别保留普通 CE 的 20.74% 和 40.25%。两者匹配每题权重总量，不能据此推断梯度或实际训练效果。十档直方图无法精确还原 token 权重标准差及低于 0.01、0.05 的比例。
+- **获取。** P 组 400 道三臂完整题里，30 题 A2 成功而 E2 未成功，23 题 C2 也未成功。其中 A2 实际 SFT 17 题，两臂均直接监督 15 题，这 15 题有 14 题 A2 只成功一次。限定 E2 接受 EAFT 且 A2/E2 完整的 377 道 P 题，A2 独有与 E2 独有组题均权差 −0.0063 [−0.0810, +0.0628]。分组取决于训练后行为，不能因果归因或由 K8 未成功认定知识缺失。
+- **保留。** 同题同种子的 A2→E2 直接配对中，All-correct 净增 104 次正确，可解析错误、不可解析路径分别净增 49、55 次。Mixed 净增 190 次，分别为 141、49 次。两域全对比例提升 13.0、7.2 pp，截断均未减少。错误状态之间也会转移，以上分项与分别对 R1 作差的口径不同。
+- **建议，未实现或启动。** 本次优先建议逐题动态均权 SFT 作为唯一候选对照。沿用 A2 路由与完整 Shared R1 单轮 R2，在当前学生金标前缀上求整题停梯度均权，移除题内位置差异，主比 E2 的 P Avg@8 和 All-correct Avg@4。上节 0.4025 常数方案匹配的是历史损失量级，回答不同问题，暂不并行开展。
+- **证据。** `$KBAT_RUNS/phase6b-mechanism-20261218/` 下 `REPORT.md`、`eaft_weights.csv`、`joint_routes.csv`、`feature_contrasts.csv`、`forgetting.csv`。区间以题为单位重抽 10,000 次，seed 42，互斥组内分别抽题。[离线复现入口](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase6b_mechanism/reproduce.sh)。
+
 ## Phase 6C · F2 · Finetuning with Sampling
 
 **PROPOSED，联合分析建议暂缓。** 研究改变监督推理轨迹与学生分布的匹配程度，能否改善获取与保留的权衡。参考 [Finetuning with Sampling: SFT Learns Better Than You Think](https://arxiv.org/abs/2610.02140)。目前仅记录研究方向，具体父断点、主对照、采样方案、预算和终点待定。
