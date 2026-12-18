@@ -21,12 +21,12 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |阶段|状态|本轮决策|
 |---|---|---|
 |5A–5D|COMPLETED|保留 A/B/C 对照和机制分析，区分首次成功、重复成功与保留|
-|6A · D2 · Guidance-weighted GRPO|RUNNING，原项目|检验巩固机制，主对照 C2。保持既有作业和判断标准|
-|6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|CPU 验收通过，待 GPU 授权|主对照 A2，辅助对照 C2、B2。尚无 E2 训练或评估结果|
-|6C · F2 · Finetuning with Sampling|PROPOSED|等 6B 结果后决定是否开展|
+|6A · D2 · Guidance-weighted GRPO|COMPLETED|相对 C2 未过冻结巩固门槛，不追加该臂|
+|6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|COMPLETED|相对 A2 保留改善、P 组获取下降，存在取舍|
+|6C · F2 · Finetuning with Sampling|PROPOSED|联合分析建议暂缓，尚未开展|
 |7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
 
-**D2 状态快照（2026-12-17 19:42 EST，多伦多）**。原项目正式训练于 16:12:03 启动，日志已推进到累计 376/500 批，其中本轮 126/250 批。尚未见 R2 末断点、训练审计和分析完成回执，最终结果为 `unknown`。依据为原项目 `G/phase6a_guidance_credit/` 下的 `logs/driver.log`、`logs/formal-D.log` 和 `formal/D/fork.json`。最新状态按 [只读状态定位](recovery.md#只读状态定位) 查询。
+**2026-12-18 多伦多时间**，两项正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。后续建议尚未执行。
 
 ## 研究演进与证据
 
@@ -69,7 +69,7 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 
 ## 可核实的分叉
 
-混合源树检查时的 HEAD 为 `efc85d03adc4ef92e905cb0242d55456f85d209d`。实验目录在该树里未跟踪。以下历史运行的源码 commit 均为 **unknown**。短哈希为接管时源文件的 SHA-256 前缀，路径适配后的文件另有私有映射。它们不能证明当年运行使用的完整源码版本。
+混合源树检查时的 HEAD 为 `efc85d03adc4ef92e905cb0242d55456f85d209d`。实验目录在该树里未跟踪。以下原项目历史运行的源码 commit 均为 **unknown**。短哈希为接管时源文件的 SHA-256 前缀，路径适配后的文件另有私有映射。它们不能证明当年运行使用的完整源码版本。
 
 下表的目录均相对于 G。5A、5B、6A 的入口读取本目录的 `config.yaml`，经 `run5.py` 用 torch.distributed.run 启动本目录的 `trainer5.py`。四个训练 rank 配四个生成 worker。历史正式训练的路由均使用当轮无提示 G8。组内全对跳过，混合奖励用 RLVR。R1 全错时使用 Full-solution OPSD。
 
@@ -79,10 +79,10 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |A2/A3|同上，同次 full 调用|已经接受过 OPSD 的题再次全错则升级 SFT，不加 RET|两轮完整断点和适配器存在|
 |B2/B3|同上|与 A 的预期差异是 SFT 批附加 Retention KL，抽样数为 SFT 题数的一半向上取整|两轮完整断点和适配器存在|
 |C2/C3|phase5b_no_sft，`bash launch_train.sh full`|相对 A 取消持续全错时的 SFT，继续完整解答 OPSD，无 RET|C 的两轮断点、适配器和完成回执存在|
-|D2|phase6a_guidance_credit，`bash reproduce.sh full`|从 Shared R1 单独跑 R2，相对 C2 仅加历史门控的正确推理 token 加权|原项目有 CPU、GPU 冒烟回执及正式分叉记录，进度见页首|
-|E2|phase6b_eaft，仓库根 tools/e2.sh|从 Shared R1 单独跑 R2，相对 A2 只替换 SFT token CE|设计见下文，尚无训练产物|
+|D2|phase6a_guidance_credit，`bash reproduce.sh full`|从 Shared R1 单独跑 R2，相对 C2 仅加历史门控的正确推理 token 加权|原项目 completion.json、REPORT.md 和 formal/D/fork.json|
+|E2|phase6b_eaft，仓库根 tools/e2.sh|从 Shared R1 单独跑 R2，相对 A2 只替换 SFT token CE|外置 outputs 下的 completion.json、REPORT.md 和 formal/E/fork.json|
 
-数字是累计轮次。Initial 使用冻结 Qwen3-4B-Instruct-2507 和经 Phase 2 指纹核验的初始 LoRA。Shared R1 只训练一次，843 题 RLVR、570 题 OPSD、587 题 SKIP、0 题 SFT。A2、B2、C2、D2 均从该完整状态分叉，A3、B3、C3 分别延续各自 R2 状态。训练器优先恢复本次运行的 `latest.pt`。5A 入口会在本工作树生成 shared，不能直接用于从归档分叉的新臂。
+数字是累计轮次。Initial 使用冻结 Qwen3-4B-Instruct-2507 和经 Phase 2 指纹核验的初始 LoRA。Shared R1 只训练一次，843 题 RLVR、570 题 OPSD、587 题 SKIP、0 题 SFT。A2、B2、C2、D2、E2 均从该完整状态分叉，A3、B3、C3 分别延续各自 R2 状态。训练器优先恢复本次运行的 `latest.pt`。5A 入口会在本工作树生成 shared，不能直接用于从归档分叉的新臂。
 
 原项目 5A 的 `formal/{A,B}/fork.json`、5B 的 `formal/C/fork.json` 和 6A 的 `formal/D/fork.json` 均记录父断点 SHA-256 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8cb179311e467dddcc3d38d`，更新数 250，adapter 指纹相同。2026-12-17 本机 CPU 复核了完整文件摘要、优化器步数、四个 rank 的 RNG、题目历史、池、游标和顺序。见 `phase5a_kbat/checkpoint5.py`、`trainer5.py` 及原项目 `PHASE5A_KBAT_PILOT_REPORT.md` 第 7–25 行。
 
@@ -128,13 +128,13 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 
 `launch_eval.sh` 启动独立的 evaluation5.py 及评分进程。历史 Zero 和 Omni Validation 用 K8，Mixed 和 All-correct 用 K4。D2 主清单另按原协议补齐非 Zero 的四条。实际代码按题和种子验证。主清单 570 题，P/R 是离线分层。外置资源还包括历史 C2、Phase 5D 和诊断的逐题证据。没有重新划分题目或新建数据集。
 
-主终点是 570 题清单上 D2−C2 的配对 Avg@8。历史 Zero 447 题，历史 Mixed 123 题，后者每臂补四条。P 组 402 题同时满足历史 Zero、fresh Initial 和 R1 独立评估均 0/8，R 为其余 168 题。C2 中进入 Mixed 的两组分别有 15、84 题。99/570 仅是 C2 的历史机会数。D2 实际触发和非恒定加权覆盖须等训练审计。见原项目 `reporting/STRATA_CHECK.md` 第 5–21 行。
+主终点是 570 题清单上 D2−C2 的配对 Avg@8。历史 Zero 447 题，历史 Mixed 123 题，后者每臂补四条。P 组 402 题同时满足历史 Zero、fresh Initial 和 R1 独立评估均 0/8，R 为其余 168 题。C2 中进入 Mixed 的两组分别有 15、84 题。99/570 仅是 C2 的历史机会数。D2 实际触发 110 题，其中 106 题产生非恒定加权。分组定义见原项目 `reporting/STRATA_CHECK.md` 第 5–21 行。
 
-工程筛选要求同时满足主 Avg@8 差 ≥ +1 pp、重复成功差 ≥ 0 pp、Omni Avg@8 和 All-correct Avg@4 差各 ≥ −1 pp。重复成功取逐题 s(s−1)/56 的均值。按题配对 bootstrap 10,000 次，seed 42。达标后建议独立验证，可在相同门控、同一回答内打乱权重位置。未达标时按原规则不建议追加该臂训练。这些是预设规则，结果待定。见 `protocol.py` 第 51–56 行、`analysis6.py` 第 104–125 行。
+工程筛选要求同时满足主 Avg@8 差 ≥ +1 pp、重复成功差 ≥ 0 pp、Omni Avg@8 和 All-correct Avg@4 差各 ≥ −1 pp。重复成功取逐题 s(s−1)/56 的均值。按题配对 bootstrap 10,000 次，seed 42。达标后建议独立验证，可在相同门控、同一回答内打乱权重位置。未达标时按原规则不建议追加该臂训练。本次未达标。见 `protocol.py` 第 51–56 行、`analysis6.py` 第 104–125 行。
 
 ## Phase 6B · E2 · Entropy-Adaptive Fine-Tuning
 
-**CPU 验收通过。GPU 冒烟、训练、评估均待授权，实验结果为 unknown。** EAFT 能否缓解已有能力退化，同时保留持续失败问题上的知识获取能力？参考 [Entropy-Adaptive Fine-Tuning: Resolving Confident Conflicts to Mitigate Forgetting](https://arxiv.org/abs/2601.02151)。论文提供候选机制，KBAT 上的效果待检验。
+**已完成。** EAFT 能否缓解已有能力退化，同时保留持续失败问题上的知识获取能力？参考 [Entropy-Adaptive Fine-Tuning: Resolving Confident Conflicts to Mitigate Forgetting](https://arxiv.org/abs/2601.02151)。KBAT 上的正式结果见下方联合分析。
 
 |设计项|约定|
 |---|---|
@@ -161,13 +161,38 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 
 ### 验收与证据
 
-本机 run_id 为 `e2-eaft-r2-20261217`。代码 SHA、父 SHA、数据版本和 CPU 环境以外置 `run.json` 为准。`outputs/protocol.json` 保存可执行配置、A2 差异、父指纹、输入摘要、P 清单、模块来源、评估设计及 CPU 日志摘要。见 [E2 工作树和接续](recovery.md#e2-工作树和接续)。运行环境和 GPU 小时待实测。
+本机 run_id 为 `e2-eaft-r2-20261217`。代码 SHA、父 SHA、数据版本和 CPU 环境以外置 `run.json` 为准。`outputs/protocol.json` 保存可执行配置、A2 差异、父指纹、输入摘要、P 清单、模块来源、评估设计及 CPU 日志摘要。见 [E2 工作树和接续](recovery.md#e2-工作树和接续)。训练代码为 `f5c7dbc5ed5ba9a304d5d867fa5bdbd501995a21`。实际环境为 Python 3.12.9、torch 2.6.0、vLLM 0.8.4 和 8 张 RTX 6000 Ada。训练 51.147 GPU·h，含测试和评估为 56.430 GPU·h。
 
 `test_cpu.py` 用独立双精度参考和解析梯度验证停梯度、掩码、分块、不同长度和位移。强制 w=1 时检查混合目标、各分片及总梯度、一次 AdamW 更新，容差 atol=2e-6、rtol=2e-5。覆盖 256 种 G8 向量与 4 种历史、无直接监督、全跳过、恢复和配对统计。两套评分器保留原检查，Numina 合成例外仅有 `wrong_alternatives_unboxed`。这些验收不证明真实多卡可用或方法有效。
 
+## Phase 6A–6B 联合分析
+
+**正式结果。** 两次分叉的 fork.json 和冻结协议记录相同的完整 Shared R1 摘要，见上方分叉说明。两臂各 250 批、250 次更新和 16,000 条自主回答，止于累计第 500 批。D2 训练 7.03 小时（56.26 GPU·h），E2 训练 6.39 小时。D2 首次 GPU 冒烟因设备可用性检查退出，随后通过。正式评估均完成。D2 在原项目运行，代码 Git SHA 为 unknown，见 `G/phase6a_guidance_credit/{frozen_code.json,protocol.json,costs.csv,completion.json,REPORT.md}`。E2 见 `$KBAT_RUNS/e2-eaft-r2-20261217/outputs/{protocol.json,training.json,paired.json,completion.json,REPORT.md}`。
+
+- D2−C2 的 570 题 Avg@8 为 −0.417 pp [−1.469, +0.680]，双中概率为 −0.439 pp [−1.397, +0.520]。123 道历史 Mixed 已按协议两臂各补 492 条，主清单完整。P、R 实际非均匀覆盖分别为 16/402、90/168。两组 Avg 收益之差 +2.68 pp [−0.29, +5.71]，未证实分组收益不同。
+- E2−A2 的 All-correct Avg@4 为 +5.20 pp [+3.55, +6.90]，P Avg@8 为 −0.8125 pp [−1.50, −0.156]，P Pass@8 为 −4.00 pp [−7.25, −0.75]。E2−C2 的 All-correct 为 −1.40 pp [−2.70, −0.15]。与 B2 相比，E2 的 Mixed 更好，其他指标方向不一。六组指定对照的 Omni Avg 差区间均含零。
+
+**共同完整题的独立评估（%）。** 历史 Zero 498 题、P 400 题、Mixed 1,000 题、All-correct 500 题。Numina 为训练题前四抽 1,998 题，Omni 为外部验证 88 题。A2 两题缺评且均在 P，Omni 12 题参考不可评分，未知不记错。最大有效配对集见正式结果和联合分析附表。
+
+|模型|Zero Avg@8|Zero Pass@8|P Avg@8|P Pass@8|Mixed Avg@4|All-correct Avg@4|Numina Avg@4|Omni Avg@8|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Initial | 1.054 | 6.827 | 0.000 | 0.000 | 50.375 | 98.100 | 50.025 | 45.170 |
+| R1 | 3.439 | 13.454 | 0.000 | 0.000 | 56.825 | 96.450 | 53.441 | 46.733 |
+| A2 | 5.371 | 19.478 | 1.844 | 9.250 | 50.875 | 88.600 | 48.899 | 44.602 |
+| B2 | 4.367 | 15.863 | 1.375 | 6.250 | 53.475 | 94.900 | 51.677 | 46.165 |
+| C2 | 5.422 | 16.667 | 1.500 | 6.500 | 56.325 | 95.200 | 53.478 | 46.875 |
+| D2 | 5.572 | 15.462 | 1.875 | 6.750 | 56.475 | 94.350 | 53.228 | 46.449 |
+| E2 | 4.945 | 14.458 | 1.031 | 5.250 | 55.625 | 93.800 | 52.528 | 46.023 |
+
+**研究判断。** D2 的权重有数值区分，覆盖稀疏无法单独解释负结果。E2 直接监督 456 题，248,558 个有效 token，63.75% 权重低于 0.1。同一学生前向上，按活跃题分母累计的加权 CE 只占普通 CE 的 40.25%。没有同位置熵和目标概率的联合记录，不能确认高置信错误。现有 Relation 分组能描述成功难度，增量决策价值仍待验证。按题配对区间只覆盖单训练种子下的题间变异。
+
+**待验证建议。** 优先考虑一个从完整 Shared R1 跑单轮 R2 的均匀减权对照。仅将 A2 直接监督 CE 乘 0.4025，主比 E2 的 P Avg@8 和 All-correct Avg@4。该系数按历史损失量级校准，不能保证实际梯度匹配。尚未冻结或启动。
+
+**证据。** `$KBAT_RUNS/phase6ab-joint-20261218/` 下的 `PHASE6AB_JOINT_ANALYSIS_REPORT.md`、`EXECUTIVE_SUMMARY.md`、`paired_comparisons.csv`、`transition_analysis.csv` 及机制表。仓库 [CPU 复现脚本](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase6ab_joint/reproduce.sh) 默认写新目录，只读历史缓存。
+
 ## Phase 6C · F2 · Finetuning with Sampling
 
-**PROPOSED，待 6B 结果后决定。** 研究改变监督推理轨迹与学生分布的匹配程度，能否改善获取与保留的权衡。参考 [Finetuning with Sampling: SFT Learns Better Than You Think](https://arxiv.org/abs/2610.02140)。目前仅记录研究方向，具体父断点、主对照、采样方案、预算和终点待定。
+**PROPOSED，联合分析建议暂缓。** 研究改变监督推理轨迹与学生分布的匹配程度，能否改善获取与保留的权衡。参考 [Finetuning with Sampling: SFT Learns Better Than You Think](https://arxiv.org/abs/2610.02140)。目前仅记录研究方向，具体父断点、主对照、采样方案、预算和终点待定。
 
 ## Phase 7 · Proposed Method
 
