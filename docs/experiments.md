@@ -24,9 +24,10 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |6A · D2 · Guidance-weighted GRPO|COMPLETED|相对 C2 未过冻结巩固门槛，不追加该臂|
 |6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|COMPLETED|相对 A2 保留改善、P 组获取下降，存在取舍|
 |6C · F2 · Finetuning with Sampling|PROPOSED|联合分析建议暂缓，尚未开展|
+|7A · G2 · Auxiliary SFT with Continued OPSD|已校准，正式未启动|以 C2 为主对照，当前只做校准和工程验收，未授权正式训练|
 |7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
 
-**2026-12-18 多伦多时间**，两项正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。后续建议尚未执行。
+**2026-12-18 多伦多时间**，两项正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。当前优先检验 G2，见下文。
 
 ## 研究演进与证据
 
@@ -203,6 +204,28 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 ## Phase 6C · F2 · Finetuning with Sampling
 
 **PROPOSED，联合分析建议暂缓。** 研究改变监督推理轨迹与学生分布的匹配程度，能否改善获取与保留的权衡。参考 [Finetuning with Sampling: SFT Learns Better Than You Think](https://arxiv.org/abs/2610.02140)。目前仅记录研究方向，具体父断点、主对照、采样方案、预算和终点待定。
+
+## Phase 7A · G2 · Auxiliary SFT with Continued OPSD
+
+**问题与定位。** Does auxiliary supervised learning improve capability acquisition beyond continued on-policy self-distillation without substantially compromising retention? A2 的 SFT 和 E2 的 EAFT 均替换持续 Zero 的 OPSD。G2 保留 C2 的完整 OPSD，检验额外弱监督的增量价值，作为未来自适应方法的固定权重对照。没有严格复现 RSTG 的主张。本节取代此前均权对照的优先级，最终方法仍待决定。
+
+**校准。** 独立运行 `g2-cal-r1-20261218`，提交 `89cb90703f26f0a6da1f256281826e7978c0fab8`。从 Shared R1 训练中实际 0/8 且执行 OPSD 的 570 题中，按冻结 R2 顺序取前 64。复用 C2 首批同适配器、同种子的 3 题，余下 61 题用单卡、原种子与采样配置合并请求，生成 488 条。只在当前仍全错的题上计算同一冻结学生、裁剪前的 FP32 LoRA 梯度。按原批号单独平均符合条件题的向量，不含同批其他任务。批范数比中位数 r 用于计算 0.1/r。10% 是工程启发式，不保证全批梯度比、实际参数位移或能力收益。
+
+**校准结果与判断。** 55 题仍全错，24 个有效批，单卡 RTX 6000 Ada 生成加测量 0.421 GPU 小时，0 次参数更新。r=6.70868，批 bootstrap 95% 区间 [4.63442, 9.99761]，固定 **λ=0.014906067461295556**。批贡献中位 10%，P10–P90 为 3.78%–18.50%，最大 57.72%。区间上界超过下界两倍，触发复核。单题最小 OPSD 范数 2.33e−5，导致其题级比值达 27.1 万，所在批聚合比值为 10.13。各批分母均 ≥0.252。逐批留一 r 为 6.585–6.832，前后半段中位分别 6.998、6.267，去掉小分母题所在批和最大比值批后 r=6.267。主估计不排除它们。基于这些检查保留原候选，作为固定弱监督对照。不能保证每题贡献微弱，无正式结果。
+
+**训练协议。** 从完整 Shared R1 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8cb179311e467dddcc3d38d` 恢复 LoRA、AdamW、4 rank RNG、顺序、题史、池与游标。父配置保留，单列 G2 差异。NuminaMath-1.5 数据版本 `1b05109f9e5c1ad06c0663519502416c30b300f8`。仅 R2，累计 251–500，250 批 × 8 题 × G8，共 16,000 条自主回答。沿用 C2 的 Qwen3-4B-Instruct-2507、bf16、LoRA r64/α128、7 个投影、dropout 0、固定学习率 1e-5、AdamW、裁剪 1、4 训练 rank 和 4 生成 worker。采样温度 0.7、top-p 0.8、top-k 20、上限 4096，顺序、模板和每槽种子沿用 C2。
+
+- 8/8 跳过，1–7/8 普通 GRPO，0/8 全部做 OPSD。唯一变化为 A2 原历史条件成立时，即本次 0/8 且此前执行过 OPSD，额外加入一份普通 SFT。无 RET、EAFT、credit、调度或额外 rollout，评估分组不参与路由。
+- `phase7a_auxiliary/g2.py` 调用 5B 的 C 路由、5A 的历史动作判断和原始目标。5A 与 5B 的 `objectives.py` 相同。OPSD 在学生自主前缀上算完整词表 KL(裸题学生‖带完整参考解答的冻结 Initial)，未变温。逐轨迹有效 token 平均，再均分 8 条。SFT 用裸题、金标前缀、原始参考解答加 EOS 和换行，完整词表 CE。逐题各加 λ × CE，所有项只除一次全局活跃题数，分卡梯度 SUM 后统一裁剪、单次更新。全跳过只推进批次。按批记录路由、各题损失与长度、分母、峰值、全局范数、裁剪和更新，沿用原诊断频率。
+- 历史 R2 目标触发批内均值的 P10/中位/P90 为 C2 OPSD 0.07265/0.13933/0.28633（234 批），A2 SFT 0.25907/0.61550/1.16952（218 批）。A2 仅 1 批同时有两个目标的范数，涉及不同题，无法作为同题配对校准。历史损失仅作量级参照。
+
+**独立评估预注册。** 主比 G2−C2，另比 A2、E2、Shared R1。只生成 G2，复用 E2 的种子、顺序、采样和两套评分器。历史 Zero 500×8、Mixed 1,000×4、All-correct 500×4、Omni Validation 100×8，共 10,800 条。Numina 为训练题独立评估，Math-Verify 0.8.0。外部验证固定 0.9.0。未知保留，逐指标按共同完整题配对，报告排除原因、实际分母和差值。按题 bootstrap 10,000 次，seed 42，95% 百分位区间只覆盖单次训练下的题间变异。
+
+- 双主指标为分叉前冻结 P 组 402 题 Avg@8、历史 All-correct Avg@4。另报 P Pass@8、至少两次、s(s−1)/56，Zero Avg/Pass@8、Mixed Avg@4、All-correct 四次皆对、Numina 前四次 Avg@4、Omni Avg/Pass@8、Omni High Avg@8，以及解析率、截断率和输出长度。
+- 工程筛选要求相对 C2 的 P Avg@8 至少 +0.30 pp、P Pass@8 至少 +1.00 pp，All-correct、Mixed 和 Omni 各自均值至多降 1.00 pp，五项同时满足。独立于显著性判断，无等效性或非劣性主张。
+- 探索性分层用 Phase 1C `expanded_characterization/recoverability_groups.csv`。P 内 Relation 0/8、1–7/8、8/8、缺失分别 325、39、6、32 题。A（C0 成功）0，B1 39，B2 6，C 325，U 32。分层四项获取指标同时给四臂共同完整和逐对完整结果。核心差为 0/8 组的 G2−C2 减 1–8/8 组的 G2−C2，两组独立按题重采样。另列 C 对 B1+B2。不得事后按实际触发筛主队列或解释为单题监督因果效应。
+
+**证据与入口。** 校准运行下 `calibration/` 保存 selection.json、逐题和批次记录、questions.csv、batches.csv、coefficients.csv、summary.json 和 REPORT.md。可在开发仓库加载本机配置后用 `"$KBAT_PYTHON" experiments/numina15_boundary_r2/guidance_learning_pilot/phase7a_auxiliary/summary.py "$KBAT_RUNS/g2-cal-r1-20261218/calibration"` 重算汇总，无需模型。正式候选使用独立目录 `g2-aux-opsd-r2-20261218`。提交与环境见 run.json，协议与验收见 outputs/protocol.json、cpu.log 和 smoke.json。具体启动和停止命令见 [G2 恢复说明](recovery.md#g2-工作树和恢复)。正式训练和评估须另行授权。
 
 ## Phase 7 · Proposed Method
 

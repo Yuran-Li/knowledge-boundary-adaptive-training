@@ -70,3 +70,14 @@ bash tools/e2.sh "$RUN_ID" freeze
 - 等待原 D2 训练审计及正常分析完成回执，核对适配器与评估产物摘要。发现恢复异常、待重启或 PAUSE 即停止。按 5A 空闲判据每 30 秒轮询，间隔 5 秒二次确认。临时目录重放历史 A2 第 251 批回答，核验四 rank、父指纹、真实损失、梯度、更新和重载，保留 smoke.json。正式训练另起进程从完整 R1 恢复，禁止使用重放回答或冒烟断点。
 - 在 `outputs/formal/E/` 核对 fork.json、latest.pt、周期硬链接和批次指标。latest.pt 原子替换后才提交该批指标。异常后保留全部文件，经核查再用同一 full 命令恢复。已有原回答按适配器摘要、顺序和种子校验后复用，训练判分异常停机。断点回退、身份不符、已提交记录缺失或损坏时停止，禁止清空重跑。
 - `outputs/training.json` 核对 250 批、2,000 题、16,000 条、路由、权重及更新。独立回答、评分及回执在 evaluation/E2 下。按题数据见 questions.json，配对结果见 results.csv 和 paired.json，中文摘要见 REPORT.md，GPU 进程分配时长和环境见 logs 下 cost、environment 文件，最终核对 completion.json。完成后按实际结果更新研究文档。
+
+## G2 工作树和恢复
+
+从开发仓库根执行，使用本机配置和本次独立的 G2 运行目录。校准与正式任务各自有独立的 worktree 和回执。不要在校准目录调用正式入口。已有运行禁止重新登记。若未来获准使用新的运行 ID，先从干净提交用与 E2 相同的 `tools/record_run.py --cpu --worktree` 流程登记，指定 `--arm G2`、完整父摘要及 `g2-aux-` 前缀，再只执行一次 `bash tools/g2.sh "$RUN_ID" freeze`。
+
+- 只读核验用 `bash tools/g2.sh "$RUN_ID" check`。核对 run.json、工作树提交、代码来源、父状态、子配置、CPU 测试、冻结分组、历史缓存清单与环境。以 `outputs/protocol.json` 为准。训练进程只接收清单、训练历史和冻结参数，独立评估分组不参与路由。
+- `bash tools/g2.sh "$RUN_ID" smoke 0,1,2,3` 临时重放 A2 首批，在四个 rank 从 R1 恢复，做一次临时联合更新并重载断点，留下 `outputs/smoke.json`。通过即退出。重复调用核对已有回执。正式阶段另起进程从原始 R1 或本运行最新断点加载。
+- 正式授权和共享预约满足后，前台用 `bash tools/g2.sh "$RUN_ID" full 0,1,2,3,4,5,6,7`，或后台用 `bash tools/g2_service.sh "$RUN_ID" start`，二选一。后台使用 systemd 用户临时服务，需用户总线正常且启用 linger 才能退出登录后持续运行。不会跨机器重启自动登记。可用同组八卡参数单独执行 `train` 或 `eval`，后者要求完整训练。已有全部独立回答后 `bash tools/g2.sh "$RUN_ID" analysis` 仅补缺失的 G2 评分与统计。不会重训对照。
+- 进度用 `bash tools/g2_service.sh "$RUN_ID" status`、`journalctl --user -u "kbat-$RUN_ID.service" -n 30` 和 `outputs/logs/` 查询。后台安全停止用 `bash tools/g2_service.sh "$RUN_ID" stop`，先设运行根目录 PAUSE，再只停本运行服务进程组。避免删除任何断点或作答。状态文件记录最后阶段，判断是否活跃还要看服务、进程和锁。
+- 同一运行持排他锁。资源不足时等待，按角色检查可用显存和利用率，两次确认间隔 5 秒。仅对识别出的通信或设备争用暂态错误在 60、120 秒后各重试一次，重验协议。评分、身份、文件和数值异常停机排查。训练评分超时沿用冻结回退，无法解决时保留原回答。确认服务已停止、资源仍获准且问题消除后，手工移走本次 PAUSE，再用同一启动命令续跑。禁止更换协议或重建目录绕过错误。
+- `outputs/formal/G/latest.pt` 原子替换是批次提交点，恢复时补齐 pending 指标或复用与当前适配器、顺序、种子一致的已保存回答。结束后核对 training.json、evaluation/G2、questions.json、results.csv、relation.csv、delta.csv、REPORT.md 和 completion.json。日志 cost 文件按子进程占卡时间计费，被强制中止的未结算时段须另核算。

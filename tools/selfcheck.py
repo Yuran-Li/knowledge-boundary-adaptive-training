@@ -180,6 +180,7 @@ if __name__ == "__main__":
         check_tests(ROOT / "tests")
         check_grader()
         execute(sys.executable, "-B", str(P / "phase6b_eaft/test_cpu.py"))
+        execute(sys.executable, "-B", str(P / "phase7a_auxiliary/test_g2.py"))
         for name in FOLDERS:
             execute(sys.executable, "-IB", str(Path(__file__).resolve()), name)
         print("CPU checks complete. GPU and full runs untested.")
