@@ -24,7 +24,7 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |6A · D2 · Guidance-weighted GRPO|COMPLETED|相对 C2 未过冻结巩固门槛，不追加该臂|
 |6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|COMPLETED|相对 A2 保留改善、P 组获取下降，存在取舍|
 |6C · F2 · Finetuning with Sampling|PROPOSED|联合分析建议暂缓，尚未开展|
-|7A · G2 · Auxiliary SFT with Continued OPSD|已校准，正式未启动|以 C2 为主对照，当前只做校准和工程验收，未授权正式训练|
+|7A · G2 · Auxiliary SFT with Continued OPSD|校准及冒烟通过，正式未启动|以 C2 为主对照，等待独立正式授权|
 |7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
 
 **2026-12-18 多伦多时间**，两项正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。当前优先检验 G2，见下文。
@@ -226,6 +226,8 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 - 探索性分层用 Phase 1C `expanded_characterization/recoverability_groups.csv`。P 内 Relation 0/8、1–7/8、8/8、缺失分别 325、39、6、32 题。A（C0 成功）0，B1 39，B2 6，C 325，U 32。分层四项获取指标同时给四臂共同完整和逐对完整结果。核心差为 0/8 组的 G2−C2 减 1–8/8 组的 G2−C2，两组独立按题重采样。另列 C 对 B1+B2。不得事后按实际触发筛主队列或解释为单题监督因果效应。
 
 **证据与入口。** 校准运行下 `calibration/` 保存 selection.json、逐题和批次记录、questions.csv、batches.csv、coefficients.csv、summary.json 和 REPORT.md。可在开发仓库加载本机配置后用 `"$KBAT_PYTHON" experiments/numina15_boundary_r2/guidance_learning_pilot/phase7a_auxiliary/summary.py "$KBAT_RUNS/g2-cal-r1-20261218/calibration"` 重算汇总，无需模型。正式候选使用独立目录 `g2-aux-opsd-r2-20261218`。提交与环境见 run.json，协议与验收见 outputs/protocol.json、cpu.log 和 smoke.json。具体启动和停止命令见 [G2 恢复说明](recovery.md#g2-工作树和恢复)。正式训练和评估须另行授权。
+
+**工程验收（2026-12-18，多伦多时间）。** 正式候选代码为 `990e8cfe0ff54a47661003cef75a1fc3672c6eb9`，协议 SHA-256 为 `3fa2b9313be5002b5839ca8e25f0dbc1d112e9b231c54f007c8d857455beeebd`。独立工作树通过完整 CPU 验收，含 9 组 G2 回归，两套 grader 校验通过，保留已知 wrong_alternatives_unboxed 例外。Python 3.12.9、PyTorch 2.6.0、PEFT 0.15.2、vLLM 0.8.4。四张 RTX 6000 Ada（0–3）临时回放 A2 第 251 批，2 题触发辅助监督，联合损失 0.132468，裁剪前全局梯度范数 1.08685，峰值分配 12.23 GiB。秩间父指纹与更新后指纹各自一致，临时断点重载成功。44.12 秒，0.049 GPU 小时。冒烟目录已清理，正式训练、独立评估和后台服务均未启动。正式生成 worker、完整评估与跨进程故障恢复尚未实跑。此记录仅补充验收结果，不改变已冻结的工作树。
 
 ## Phase 7 · Proposed Method
 
