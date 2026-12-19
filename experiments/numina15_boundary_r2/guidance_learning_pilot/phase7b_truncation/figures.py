@@ -111,7 +111,8 @@ def endpoints(stats):
                 ax.annotate(
                     f"{val:.2f}",
                     (j, val),
-                    xytext=(0, 8 if higher else -14),
+                    xytext=(-5 if j == 0 else 5, 9 if higher else -15),
+                    bbox=dict(facecolor="white", edgecolor="none", pad=0.4, alpha=0.94),
                     textcoords="offset points",
                     ha="center",
                     color=c,

@@ -8,7 +8,13 @@ from analyze import TARGET, ENDS, groups, K
 
 def table(name):
     with (TARGET / (name + ".csv")).open() as f:
-        yield from csv.DictReader(f)
+        for row in csv.DictReader(f):
+            if name == "per_response":
+                # Omni records boolean scores, Numina records floats.
+                value = row["reward"]
+                assert value in ("", "False", "True", "0", "1", "0.0", "1.0")
+                row["reward"] = {"True": "1.0", "False": "0.0"}.get(value, value)
+            yield row
 
 
 def close(x, y):

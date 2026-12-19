@@ -100,7 +100,69 @@ def main():
                     if b == 8192:
                         d.update({a + "_min": lo, a + "_max": hi})
             bounds.append(dict(d, **interval(cells)))
+    # Outcome partition only. Keep all paired responses in the denominator.
+    from analyze import contrasts, np
+
+    endings = []
+    split = []
+    for label, ids in groups().items():
+        k = K[label]
+        complete = [
+            q
+            for q in ids
+            if all(
+                data[a, q, j][b]["reward"] is not None
+                for b in ENDS
+                for a in ARMS
+                for j in range(k)
+            )
+        ]
+        for mode in ("eos", "truncated"):
+            x = np.array(
+                [
+                    [
+                        100
+                        * sum(
+                            data[a, q, j][b]["reward"] == 1 and data[a, q, j][b][mode]
+                            for j in range(k)
+                        )
+                        / k
+                        for b in ENDS
+                        for a in ARMS
+                    ]
+                    for q in complete
+                ],
+                dtype=float,
+            )
+            split.append(
+                dict(
+                    group=label, N=len(complete), K=k, termination=mode, **contrasts(x)
+                )
+            )
+        for a in ARMS:
+            for b in ENDS:
+                rs = [data[a, q, j][b] for q in complete for j in range(k)]
+                correct = [r for r in rs if r["reward"] == 1]
+                caps = [r for r in correct if r["truncated"]]
+                stops = sum(r["eos"] for r in correct)
+                assert len(correct) == len(caps) + stops
+                endings.append(
+                    dict(
+                        group=label,
+                        arm=a,
+                        budget=b,
+                        N=len(complete),
+                        K=k,
+                        total=len(rs),
+                        correct=len(correct),
+                        correct_eos=stops,
+                        correct_cap=len(caps),
+                        correct_cap_tail=sum(r["tail128"] for r in caps),
+                    )
+                )
     for name, rs in [
+        ("correct_by_termination", endings),
+        ("termination_bootstrap", split),
         ("missing_bounds", bounds),
         ("missing_audit", reasons),
         ("transitions_original_cohort", paired),
