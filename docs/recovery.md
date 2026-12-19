@@ -81,3 +81,11 @@ bash tools/e2.sh "$RUN_ID" freeze
 - 进度用 `bash tools/g2_service.sh "$RUN_ID" status`、`journalctl --user -u "kbat-$RUN_ID.service" -n 30` 和 `outputs/logs/` 查询。后台安全停止用 `bash tools/g2_service.sh "$RUN_ID" stop`，先设运行根目录 PAUSE，再只停本运行服务进程组。避免删除任何断点或作答。状态文件记录最后阶段，判断是否活跃还要看服务、进程和锁。
 - 同一运行持排他锁。资源不足时等待，按角色检查可用显存和利用率，两次确认间隔 5 秒。仅对识别出的通信或设备争用暂态错误在 60、120 秒后各重试一次，重验协议。评分、身份、文件和数值异常停机排查。训练评分超时沿用冻结回退，无法解决时保留原回答。确认服务已停止、资源仍获准且问题消除后，手工移走本次 PAUSE，再用同一启动命令续跑。禁止更换协议或重建目录绕过错误。
 - `outputs/formal/G/latest.pt` 原子替换是批次提交点，恢复时补齐 pending 指标或复用与当前适配器、顺序、种子一致的已保存回答。结束后核对 training.json、evaluation/G2、questions.json、results.csv、relation.csv、delta.csv、REPORT.md 和 completion.json。日志 cost 文件按子进程占卡时间计费，被强制中止的未结算时段须另核算。
+
+## Phase 7B 固定前缀续写诊断
+
+- 固定运行目录为 `$KBAT_RUNS/phase7b-truncation-recovery-20261218`。在开发仓库执行 `bash tools/phase7b.sh status` 只读查询，或加载本机配置后查看该目录的 `service.log`、`gpu-*.log`、`score.log`、`post.log`。按完成分片估算的时间会受题组、并行度及最后几个长回答影响，不能作为完成依据。服务名依次为 `kbat-phase7b-20261218`、`kbat-phase7b-score-20261218`、`kbat-phase7b-post-20261218`。systemd 用户瞬态服务可跨断连，退出后自动回收，不能跨重启。
+- 只读核对 `preflight.json` 和 `gpu_protocol_index.json`，后者封存实际推理提交及清单摘要。旧 `gpu_protocol.json` 属于设备编号不兼容、未生成回答的首次启动。推理在独立的 `index-workspace`（8ed01f7）运行，评分在 `score-workspace`（dd0c278）运行，初始后处理在 `analysis-workspace`（ecec812）运行。冻结环境通过 `KBAT_LOCAL_ENV` 指向开发仓库受保护的配置文件。不同工作树不互相更新。
+- `inputs/` 固化每个前缀、题号、原样本索引和续写种子。`smoke.json` 是八条真实冒烟的校验回执。正式执行直接复用冒烟输出。每个分片的提交点是 `suffix/<分片>.json`，按分片锁和原子禁止覆盖写入。`graded/<分片>.json` 关联续写摘要，保存各唯一长度的完整前缀评分。评分器用尽原有重试后标为未知，不可记错或自行放宽超时。推理和评分完成分别以 `inference.json`、`scoring.json` 的分片摘要集合为准。
+- 若中断，先核实对应服务、进程、锁、工作树提交和文件摘要。只在仍获授权且相应回执缺失时，用原工作树、原配置、同一服务名接续对应的 `bash tools/phase7b.sh run` 或 `bash tools/phase7b.sh score`。推理按卡检查空闲显存至少为总量的 82% 加 4 GiB，设备编号用 PCI 顺序。不要删除分片、重建前缀、重复采样或改用最新提交绕过身份检查。非正常退出若留下没有结束时间的 `cost/` 记录，须先按日志核对实际占用，不能把估算当成已核实成本。
+- 完成后的 CPU 检查为 `bash tools/phase7b.sh test` 和 `bash tools/phase7b.sh verify`。四条件统计、读回检查、作图及缺失敏感性依次对应 `analyze`、`verify`、`figures`、`sensitivity`，仅依赖已有响应与评分。主表已有回执时保留原文件。检查 `results/analysis.json`、`results/verified.json`、`results/figures/` 和最终交付清单。不得据诊断结果自动启动任何训练。

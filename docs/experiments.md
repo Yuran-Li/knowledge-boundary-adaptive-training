@@ -25,9 +25,10 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|COMPLETED|相对 A2 保留改善、P 组获取下降，存在取舍|
 |6C · F2 · Finetuning with Sampling|PROPOSED|联合分析建议暂缓，尚未开展|
 |7A · G2 · Auxiliary SFT with Continued OPSD|COMPLETED|较 C2 提高 P 组平均获取，保留与外部验证未过门槛。维持 C2 为主对照|
+|7B · Truncation Recovery Diagnostic|COMPLETED|在共同评分题上，延长预算部分缩小 Numina 差距。G2 仍有终止问题和保留损失，维持 C2 主对照|
 |7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
 
-**2026-12-18 多伦多时间**，D2、E2 和 G2 的正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。G2 已完成，见下文 Phase 7A。
+**2026-12-18 多伦多时间**，D2、E2 和 G2 的正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。G2 与固定前缀续写诊断已完成，见下文 Phase 7A、7B。
 
 ## 研究演进与证据
 
@@ -254,6 +255,30 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 - **判断。** 保留 C2 作为综合表现的主对照，G2 作为固定弱监督对照。优先检查输出结束、答案可提取性和跨题影响，暂不据此选择 Relation 门控或更高系数。未启动后续实验。
 
 **复核入口。** 本次运行 `outputs/` 下的 `training.json`、`questions.json`、`results.csv`、`relation.csv`、`delta.csv`、`REPORT.md`、`completion.json` 和 `figures/verified.json`。独立 CPU 复核在 `$KBAT_RUNS/g2-review-20261218/`，加载本机路径配置后运行 `"$KBAT_PYTHON" -IB "$KBAT_RUNS/g2-review-20261218/review.py" "$KBAT_RUNS/g2-aux-opsd-r2-20261218/outputs"`。使用缓存评分，输出逐组配对、五臂共同分母、转移、分层与种子敏感性表。正式回执和训练工作树不变。
+
+## Phase 7B · Truncation Recovery Diagnostic
+
+**COMPLETED · 2026-12-18。** 运行 `phase7b-truncation-recovery-20261218` 从 7A 研究记录 `6e8e48a` 分支。只改变 C2、G2 既有独立评估的回答上限，4,096 → 8,192。C2 主对照为 Continued Full-solution OPSD，G2 在其上加固定辅助 SFT。两臂 round2.pt 的 SHA-256 分别为 `cb6c20cab91373c65661f160c1e55b8c5fad106fdf4281d02f1bc67198011db0`、`d45f034fe7353ae441b37d25fb3546a0af6559b5a67d80cbb45ddfade0a19e59`，与各自 adapter 逐张量核对。沿用 G2 冻结协议 `3fa2b9313be5002b5839ca8e25f0dbc1d112e9b231c54f007c8d857455beeebd` 和两套历史评分器。无训练、补样或重新生成原回答。
+
+- 原始提示按冻结 tokenizer 无损还原，拼接原回答 ID，不加消息或指导。vLLM 0.8.4 在 EOS 和上限同时触发时先报 length。C2 两条、G2 三条末位 EOS 继承原回答及评分。其余真实截断 C2 3,437 条、G2 3,787 条全部续写，双方共同截断 2,432 对。等题号、等回答索引用相同预定续写种子。不能视为单次 8,192 生成的逐位复现。
+- 推理 `8ed01f7`、评分 `dd0c278`、主分析 `ecec812`、校验与补充分解 `a91e1c2`。8 张 RTX 6000 Ada，torch 2.6.0、Transformers 5.13.0、bf16。冒烟 8 条直接复用，78 分片共新增 13,407,474 个 token，进程计时 10.45 GPU 小时。首次设备 UUID 不兼容在生成前失败，改用 PCI 顺序数字卡号。推理 22:52、评分 22:53 结束。校验脚本显式读取 Omni 布尔评分后通过，原评分和主表未变。
+- Numina 训练题只取前四抽汇总，分层 Zero K8、Mixed 和 All-correct K4。Omni 仅 Validation，原 12 道参考未知。8,192 时 C2 和 G2 各有 84、91 条 Numina 评分超时，全部再次触顶，174 条存在大段重复。未知不作错答。以下每行取四条件同题全 K 完整评分，故原预算列不同于 7A 全队列。Δ 为 G2−C2，恢复量为 Δ8192−Δ4096，单位 pp。按题配对 bootstrap 10,000 次，seed 42。
+
+|指标|N|Δ4096|Δ8192 [95% CI]|恢复量 [95% CI]|
+|---|---:|---:|---:|---:|
+|P Avg@8|366/402|+1.059|+1.298 [+0.307, +2.425]|+0.239 [−0.239, +0.717]|
+|All-correct Avg@4|473/500|−1.321|−1.163 [−2.378, −0.053]|+0.159 [−0.634, +0.951]|
+|Mixed Avg@4|940/1,000|−1.569|−0.372 [−1.968, +1.250]|+1.197 [+0.053, +2.367]|
+|Numina Avg@4|1,889/2,000|−1.244|−0.463 [−1.376, +0.450]|+0.781 [+0.119, +1.443]|
+|Omni Avg@8|88/100|−1.989|−2.131 [−4.972, +0.568]|−0.142 [−2.273, +1.989]|
+
+**观察。** 共同题上 Numina 净差 −94 → −35 次，收回 59/94（62.8%），其中 45 次来自 Mixed。原始 2,000 题上，C2 对而 G2 截断错的 456 条中 G2 恢复 201 条，反向 374 条中 C2 恢复 166 条。原先正确后转错的情况也存在。全部续写中 C2、G2 再次触顶率为 25.84%、35.09%，其中 84.35%、89.24% 的最后 1,024 个 token 含至少三份互不重叠的同一 128-token 片段。P 至少两次成功率仍高 +3.005 pp，Pass@8 差 +2.732 pp 的区间跨零。
+
+**探索性敏感性与机制。** 全 2,000 题若允许未知取任意二元结果，Numina 恢复量界限为 [−0.063, +1.663] pp，不能把 62.8% 外推为确定比例。完整配对的正确数按终止方式分解，正确且自然结束的 G2−C2 从 −110 到 −132，正确但触顶从 +16 到 +97。8,192 下 G2 触顶判对的 207 条中 198 条命中严格尾部重复，C2 为 99/110。两项都用全部配对回答为分母，保留冻结评分。总分回升没有伴随正常完成方面的相对改善。
+
+**研究判断。** 支持训练题中部分预算敏感性，P 平均优势与 All-correct 损失并存。P 优势是否扩大、外部泛化变化及具体监督干扰机制仍不确定。单种子、单次条件续写不支持完全保留或永久遗忘的判断。保留 C2 主对照，后续可分开考察终止效率和跨题监督干扰，未启动其他实验。
+
+**证据。** 外置运行的 `results/REPORT.md`、`EXECUTIVE_SUMMARY.md`、`overall_performance.csv`、`paired_comparisons.csv`、`transitions_original_cohort.csv`、`paired_flows.csv`、`correct_by_termination.csv`、`termination_bootstrap.csv`、`missing_bounds.csv`、`budget_curves.csv`、`figures/` 和 `verified.json`。代码见 `phase7b_truncation/`，入口和身份回执见 [恢复说明](recovery.md#phase-7b-固定前缀续写诊断)。
 
 ## Phase 7 · Proposed Method
 
