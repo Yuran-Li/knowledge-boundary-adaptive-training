@@ -12,6 +12,12 @@ def reject(fn, *args):
 
 
 def main():
+    from score import budgets
+
+    assert list(budgets({"ids": [7] * 2050}).values()) == [1024, 2048, 2050, 2050]
+    assert list(budgets({"ids": [7] * 4096}).values()) == [1024, 2048, 3072, 4096]
+    assert list(budgets({"ids": [151645]}).values()) == [1] * 4
+
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / "response.json"
         with (
