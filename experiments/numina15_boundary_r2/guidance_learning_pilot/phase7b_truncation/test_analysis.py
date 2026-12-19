@@ -5,6 +5,12 @@ from records import repeat
 
 
 def main():
+    from sensitivity import interval
+
+    d = interval([(11, 11), (9, 9), (12, 14), (10, 13)])
+    assert (d["gap4096"], d["gap8192_min"], d["gap8192_max"]) == (-2, -4, 1)
+    assert (d["recovery_min"], d["recovery_max"]) == (-2, 3)
+
     a = np.tile([10, 7, 20, 19], (4, 1))
     c = contrasts(a)
     assert (

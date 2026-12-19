@@ -15,14 +15,14 @@ case "$1" in
     until [[ -f $run/inference.json && -f $run/scoring.json ]]; do
       sleep 20
     done
-    for step in analyze verify figures; do
+    for step in analyze verify figures sensitivity; do
       echo "$(date -Is) $step"
       "$KBAT_PYTHON" -u "$dir/$step.py"
     done
     echo "$(date -Is) postprocessing complete"
     exit 0;;
 
-  prepare|test|run|status|score|analyze|verify|figures) script=$1; shift;;
+  prepare|test|run|status|score|analyze|verify|figures|sensitivity) script=$1; shift;;
   *) exit 2;;
 esac
 exec "$KBAT_PYTHON" -u "$dir/$script.py" "$@"
