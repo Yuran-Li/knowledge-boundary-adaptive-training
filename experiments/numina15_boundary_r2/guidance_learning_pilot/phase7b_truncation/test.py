@@ -12,6 +12,9 @@ def reject(fn, *args):
 
 
 def main():
+    import test_analysis
+
+    test_analysis.main()
     from score import budgets
 
     assert list(budgets({"ids": [7] * 2050}).values()) == [1024, 2048, 2050, 2050]

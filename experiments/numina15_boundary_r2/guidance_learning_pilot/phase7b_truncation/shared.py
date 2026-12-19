@@ -20,7 +20,11 @@ DOMAINS = {"Zero": 500, "Mixed": 1000, "All-correct": 500, "Omni": 100}
 SAMPLE = dict(temperature=0.7, top_p=0.8, top_k=20, max_tokens=4096)
 EOS = {151645, 151643}
 BUDGETS = (4096, 5120, 6144, 7168, 8192)
-sys.path[:0] = [str(PILOT / "phase2_learning_comparison_461"), str(PILOT.parents[2])]
+sys.path[:0] = [
+    str(HERE),
+    str(PILOT / "phase2_learning_comparison_461"),
+    str(PILOT.parents[2]),
+]
 
 
 def read(p):
