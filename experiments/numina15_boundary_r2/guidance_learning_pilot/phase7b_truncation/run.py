@@ -184,10 +184,11 @@ def main():
         ["git", "status", "--porcelain", "--untracked-files=no"]
     )
     signature = dict(commit=git, plan=sha(ROOT / "preflight.json"))
-    seal = ROOT / "gpu_protocol.json"
+    seal = ROOT / "gpu_protocol_index.json"
     if seal.exists():
         assert read(seal) == signature
     else:
+        assert not list((ROOT / "suffix").glob("*.json"))
         save(seal, signature)
     if (ROOT / "inference.json").exists():
         return
@@ -224,7 +225,8 @@ def main():
                 tag = f"{i}-{time.time_ns()}"
                 env = dict(
                     os.environ,
-                    CUDA_VISIBLE_DEVICES=uuid,
+                    CUDA_VISIBLE_DEVICES=i,
+                    CUDA_DEVICE_ORDER="PCI_BUS_ID",
                     VLLM_WORKER_MULTIPROC_METHOD="fork",
                 )
                 info = dict(
