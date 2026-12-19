@@ -24,10 +24,10 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |6A · D2 · Guidance-weighted GRPO|COMPLETED|相对 C2 未过冻结巩固门槛，不追加该臂|
 |6B · E2 · Entropy-Adaptive Fine-Tuning（EAFT）|COMPLETED|相对 A2 保留改善、P 组获取下降，存在取舍|
 |6C · F2 · Finetuning with Sampling|PROPOSED|联合分析建议暂缓，尚未开展|
-|7A · G2 · Auxiliary SFT with Continued OPSD|校准及冒烟通过，正式未启动|以 C2 为主对照，等待独立正式授权|
+|7A · G2 · Auxiliary SFT with Continued OPSD|COMPLETED|较 C2 提高 P 组平均获取，保留与外部验证未过门槛。维持 C2 为主对照|
 |7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
 
-**2026-12-18 多伦多时间**，两项正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。当前优先检验 G2，见下文。
+**2026-12-18 多伦多时间**，D2、E2 和 G2 的正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。G2 已完成，见下文 Phase 7A。
 
 ## 研究演进与证据
 
@@ -82,8 +82,9 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |C2/C3|phase5b_no_sft，`bash launch_train.sh full`|相对 A 取消持续全错时的 SFT，继续完整解答 OPSD，无 RET|C 的两轮断点、适配器和完成回执存在|
 |D2|phase6a_guidance_credit，`bash reproduce.sh full`|从 Shared R1 单独跑 R2，相对 C2 仅加历史门控的正确推理 token 加权|原项目 completion.json、REPORT.md 和 formal/D/fork.json|
 |E2|phase6b_eaft，仓库根 tools/e2.sh|从 Shared R1 单独跑 R2，相对 A2 只替换 SFT token CE|外置 outputs 下的 completion.json、REPORT.md 和 formal/E/fork.json|
+|G2|phase7a_auxiliary，仓库根 tools/g2.sh|从 Shared R1 单跑 R2，保留 C2 全部 OPSD，在 A2 历史升级条件下叠加固定弱 SFT|外置 outputs 下的 completion.json、formal/G/fork.json 和 figures/verified.json|
 
-数字是累计轮次。Initial 使用冻结 Qwen3-4B-Instruct-2507 和经 Phase 2 指纹核验的初始 LoRA。Shared R1 只训练一次，843 题 RLVR、570 题 OPSD、587 题 SKIP、0 题 SFT。A2、B2、C2、D2、E2 均从该完整状态分叉，A3、B3、C3 分别延续各自 R2 状态。训练器优先恢复本次运行的 `latest.pt`。5A 入口会在本工作树生成 shared，不能直接用于从归档分叉的新臂。
+数字是累计轮次。Initial 使用冻结 Qwen3-4B-Instruct-2507 和经 Phase 2 指纹核验的初始 LoRA。Shared R1 只训练一次，843 题 RLVR、570 题 OPSD、587 题 SKIP、0 题 SFT。A2、B2、C2、D2、E2、G2 均从该完整状态分叉，A3、B3、C3 分别延续各自 R2 状态。训练器优先恢复本次运行的 `latest.pt`。5A 入口会在本工作树生成 shared，不能直接用于从归档分叉的新臂。
 
 原项目 5A 的 `formal/{A,B}/fork.json`、5B 的 `formal/C/fork.json` 和 6A 的 `formal/D/fork.json` 均记录父断点 SHA-256 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8cb179311e467dddcc3d38d`，更新数 250，adapter 指纹相同。2026-12-17 本机 CPU 复核了完整文件摘要、优化器步数、四个 rank 的 RNG、题目历史、池、游标和顺序。见 `phase5a_kbat/checkpoint5.py`、`trainer5.py` 及原项目 `PHASE5A_KBAT_PILOT_REPORT.md` 第 7–25 行。
 
@@ -211,7 +212,7 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 
 **校准。** 独立运行 `g2-cal-r1-20261218`，提交 `89cb90703f26f0a6da1f256281826e7978c0fab8`。从 Shared R1 训练中实际 0/8 且执行 OPSD 的 570 题中，按冻结 R2 顺序取前 64。复用 C2 首批同适配器、同种子的 3 题，余下 61 题用单卡、原种子与采样配置合并请求，生成 488 条。只在当前仍全错的题上计算同一冻结学生、裁剪前的 FP32 LoRA 梯度。按原批号单独平均符合条件题的向量，不含同批其他任务。批范数比中位数 r 用于计算 0.1/r。10% 是工程启发式，不保证全批梯度比、实际参数位移或能力收益。
 
-**校准结果与判断。** 55 题仍全错，24 个有效批，单卡 RTX 6000 Ada 生成加测量 0.421 GPU 小时，0 次参数更新。r=6.70868，批 bootstrap 95% 区间 [4.63442, 9.99761]，固定 **λ=0.014906067461295556**。批贡献中位 10%，P10–P90 为 3.78%–18.50%，最大 57.72%。区间上界超过下界两倍，触发复核。单题最小 OPSD 范数 2.33e−5，导致其题级比值达 27.1 万，所在批聚合比值为 10.13。各批分母均 ≥0.252。逐批留一 r 为 6.585–6.832，前后半段中位分别 6.998、6.267，去掉小分母题所在批和最大比值批后 r=6.267。主估计不排除它们。基于这些检查保留原候选，作为固定弱监督对照。不能保证每题贡献微弱，无正式结果。
+**校准结果与判断。** 55 题仍全错，24 个有效批，单卡 RTX 6000 Ada 生成加测量 0.421 GPU 小时，0 次参数更新。r=6.70868，批 bootstrap 95% 区间 [4.63442, 9.99761]，固定 **λ=0.014906067461295556**。批贡献中位 10%，P10–P90 为 3.78%–18.50%，最大 57.72%。区间上界超过下界两倍，触发复核。单题最小 OPSD 范数 2.33e−5，导致其题级比值达 27.1 万，所在批聚合比值为 10.13。各批分母均 ≥0.252。逐批留一 r 为 6.585–6.832，前后半段中位分别 6.998、6.267，去掉小分母题所在批和最大比值批后 r=6.267。主估计不排除它们。基于这些检查保留原候选，作为固定弱监督对照。不能保证每题贡献微弱。
 
 **训练协议。** 从完整 Shared R1 `e813f2d545a4337bb1d6c24461b6c9e14636da5df8cb179311e467dddcc3d38d` 恢复 LoRA、AdamW、4 rank RNG、顺序、题史、池与游标。父配置保留，单列 G2 差异。NuminaMath-1.5 数据版本 `1b05109f9e5c1ad06c0663519502416c30b300f8`。仅 R2，累计 251–500，250 批 × 8 题 × G8，共 16,000 条自主回答。沿用 C2 的 Qwen3-4B-Instruct-2507、bf16、LoRA r64/α128、7 个投影、dropout 0、固定学习率 1e-5、AdamW、裁剪 1、4 训练 rank 和 4 生成 worker。采样温度 0.7、top-p 0.8、top-k 20、上限 4096，顺序、模板和每槽种子沿用 C2。
 
@@ -225,9 +226,34 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 - 工程筛选要求相对 C2 的 P Avg@8 至少 +0.30 pp、P Pass@8 至少 +1.00 pp，All-correct、Mixed 和 Omni 各自均值至多降 1.00 pp，五项同时满足。独立于显著性判断，无等效性或非劣性主张。
 - 探索性分层用 Phase 1C `expanded_characterization/recoverability_groups.csv`。P 内 Relation 0/8、1–7/8、8/8、缺失分别 325、39、6、32 题。A（C0 成功）0，B1 39，B2 6，C 325，U 32。分层四项获取指标同时给四臂共同完整和逐对完整结果。核心差为 0/8 组的 G2−C2 减 1–8/8 组的 G2−C2，两组独立按题重采样。另列 C 对 B1+B2。不得事后按实际触发筛主队列或解释为单题监督因果效应。
 
-**证据与入口。** 校准运行下 `calibration/` 保存 selection.json、逐题和批次记录、questions.csv、batches.csv、coefficients.csv、summary.json 和 REPORT.md。可在开发仓库加载本机配置后用 `"$KBAT_PYTHON" experiments/numina15_boundary_r2/guidance_learning_pilot/phase7a_auxiliary/summary.py "$KBAT_RUNS/g2-cal-r1-20261218/calibration"` 重算汇总，无需模型。正式候选使用独立目录 `g2-aux-opsd-r2-20261218`。提交与环境见 run.json，协议与验收见 outputs/protocol.json、cpu.log 和 smoke.json。具体启动和停止命令见 [G2 恢复说明](recovery.md#g2-工作树和恢复)。正式训练和评估须另行授权。
+**证据与入口。** 校准运行下 `calibration/` 保存 selection.json、逐题和批次记录、questions.csv、batches.csv、coefficients.csv、summary.json 和 REPORT.md。可在开发仓库加载本机配置后用 `"$KBAT_PYTHON" experiments/numina15_boundary_r2/guidance_learning_pilot/phase7a_auxiliary/summary.py "$KBAT_RUNS/g2-cal-r1-20261218/calibration"` 重算汇总，无需模型。正式运行使用独立目录 `g2-aux-opsd-r2-20261218`。提交与环境见 run.json，协议与验收见 outputs/protocol.json、cpu.log 和 smoke.json。具体启动和停止命令见 [G2 恢复说明](recovery.md#g2-工作树和恢复)。本轮正式授权已执行完毕。
 
-**工程验收（2026-12-18，多伦多时间）。** 正式候选代码为 `990e8cfe0ff54a47661003cef75a1fc3672c6eb9`，协议 SHA-256 为 `3fa2b9313be5002b5839ca8e25f0dbc1d112e9b231c54f007c8d857455beeebd`。独立工作树通过完整 CPU 验收，含 9 组 G2 回归，两套 grader 校验通过，保留已知 wrong_alternatives_unboxed 例外。Python 3.12.9、PyTorch 2.6.0、PEFT 0.15.2、vLLM 0.8.4。四张 RTX 6000 Ada（0–3）临时回放 A2 第 251 批，2 题触发辅助监督，联合损失 0.132468，裁剪前全局梯度范数 1.08685，峰值分配 12.23 GiB。秩间父指纹与更新后指纹各自一致，临时断点重载成功。44.12 秒，0.049 GPU 小时。冒烟目录已清理，正式训练、独立评估和后台服务均未启动。正式生成 worker、完整评估与跨进程故障恢复尚未实跑。此记录仅补充验收结果，不改变已冻结的工作树。
+**工程验收（2026-12-18，多伦多时间）。** 正式候选代码为 `990e8cfe0ff54a47661003cef75a1fc3672c6eb9`，协议 SHA-256 为 `3fa2b9313be5002b5839ca8e25f0dbc1d112e9b231c54f007c8d857455beeebd`。独立工作树通过完整 CPU 验收，含 9 组 G2 回归，两套 grader 校验通过，保留已知 wrong_alternatives_unboxed 例外。Python 3.12.9、PyTorch 2.6.0、PEFT 0.15.2、vLLM 0.8.4。四张 RTX 6000 Ada（0–3）临时回放 A2 第 251 批，2 题触发辅助监督，联合损失 0.132468，裁剪前全局梯度范数 1.08685，峰值分配 12.23 GiB。秩间父指纹与更新后指纹各自一致，临时断点重载成功。44.12 秒，0.049 GPU 小时。冒烟目录已清理。此处只记录正式启动前的验收。此记录仅补充验收结果，不改变已冻结的工作树。
+
+### G2 正式结果（2026-12-18，多伦多时间）
+
+**完成与核验。** 运行 `g2-aux-opsd-r2-20261218` 沿用上述冻结提交、父状态和 λ。主服务 12:43 启动，19:41 完成训练核验，20:50 完成评分、分析和图表校验，两项服务均已退出。4 个训练 rank 和 4 个生成 worker 使用 RTX 6000 Ada。250 批全部更新，累计 500，16,000 条训练回答。474 题 OPSD + SFT，88 题单独 OPSD，836 题 GRPO，602 题跳过。227 批触发辅助损失，259,523 个示范 token，13 批触发梯度裁剪。训练约 6.95 小时，55.60 GPU·h。总计 62.10 GPU·h，含冒烟，不含独立校准。Numina 生成后，Omni 因设备利用率等待。按用户指令，仅本次 Omni 用显存准入，保留安全余量。首次接续因模块路径检查在生成前退出，修正外部启动脚本后续跑，无重复训练。评分和评估协议未改。共 10,800 个独立评分记录，Omni 12 道参考不可评分，96 条未知，取其余 88 题。与 A2 配对时另有 2 道 P 题评分不完整。未知均未作错答。
+
+**冻结工程筛选未通过（2/5）。** 下表为逐指标完整配对。差值与按题 bootstrap 95% 区间用百分点，工程门槛仅比较点估计。
+
+|指标|配对题|C2 %|G2 %|G2−C2 [95% CI]|门槛|
+|---|---:|---:|---:|---|---|
+|P Avg@8（主）|402|1.493|2.394|+0.902 [+0.062, +1.866]|通过|
+|P Pass@8|402|6.468|8.209|+1.741 [−0.995, +4.478]|通过|
+|All-correct Avg@4（主）|500|95.200|93.950|−1.250 [−2.500, 0.000]|未过|
+|Mixed Avg@4|1,000|56.325|54.675|−1.650 [−3.350, +0.050]|未过|
+|Omni Validation Avg@8|88|46.875|44.886|−1.989 [−4.688, +0.568]|未过|
+
+- P 组至少两次成功由 7 题增至 14 题，差 +1.741 pp [0, +3.483]，双中概率差 +0.471 pp [−0.169, +1.235]。全部 Zero Avg@8 +0.225 pp，Pass@8 −0.200 pp，两项区间均含零。Numina 前四抽 Avg@4 由 53.425% 降至 52.150%，差 −1.275 pp [−2.200, −0.350]。Omni Pass@8 +2.273 pp [−3.409, +9.091]，不足以确认泛化改善。
+- 相对 A2，G2 保留 +5.35 pp、Mixed +3.80 pp，两项区间均高于零。P 组共同 400 题 Avg@8 +0.531 pp、Pass@8 −1.250 pp，两项区间均含零。相对 E2，P Avg@8 +1.368 pp [+0.435, +2.457]，保留 +0.15 pp [−1.40, +1.70]。相对 R1，历史 All-correct −2.50 pp、Mixed −2.15 pp。单次训练的区间不含重训波动。
+- **预设探索分层。** Relation 0/8、1–8/8、缺失三组的正确回答数分别变化 +25、−1、+5。前两组 Avg@8 增益之差 +1.239 pp [−1.808, +4.355]，Pass@8 增益之差 +2.462 pp [−12.859, +18.017]。四项交互区间均含零，暂不能用 Relation 证明差异化路由有益。
+
+**追加探索（未预注册）。** P 内仅 G2 成功 20 题，仅 C2 成功 13 题，共同成功 13 题，均未成功 356 题。三道新增成功题合计贡献 20 次正确，其中一题在 G2 训练时已 8/8 跳过。P 总计净增 29 次正确、7 道覆盖，其余 98 道 Zero 净减 20 次正确、8 道覆盖。这 98 题并非原 R 组。P 与其余 Zero 的 Avg@8 增益差 +3.453 pp [+0.525, +6.449]，存在事后选择和多重比较风险。P 的前四抽两臂均正确 34 次，后四抽由 14 增至 43。冻结 K8 判读保持不变。
+
+- 统一前四抽，Numina 净少 102 次正确，其中 97 次来自分叉前未做 OPSD 的 1,430 题，差 −1.696 pp [−2.885, −0.472]。该组无辅助 SFT 资格。按相同题和采样序号配对，正确与不可解析之间的净转移贡献 −60 次，正确与可解析错误之间贡献 −42 次。截断率上升 2.50 pp，可解析率下降 2.588 pp。截断和解析失败有重叠。配对分解仅描述输出变化，不能确定遗忘原因。
+- **判断。** 保留 C2 作为综合表现的主对照，G2 作为固定弱监督对照。优先检查输出结束、答案可提取性和跨题影响，暂不据此选择 Relation 门控或更高系数。未启动后续实验。
+
+**复核入口。** 本次运行 `outputs/` 下的 `training.json`、`questions.json`、`results.csv`、`relation.csv`、`delta.csv`、`REPORT.md`、`completion.json` 和 `figures/verified.json`。独立 CPU 复核在 `$KBAT_RUNS/g2-review-20261218/`，加载本机路径配置后运行 `"$KBAT_PYTHON" -IB "$KBAT_RUNS/g2-review-20261218/review.py" "$KBAT_RUNS/g2-aux-opsd-r2-20261218/outputs"`。使用缓存评分，输出逐组配对、五臂共同分母、转移、分层与种子敏感性表。正式回执和训练工作树不变。
 
 ## Phase 7 · Proposed Method
 
