@@ -189,7 +189,18 @@ def proof(result):
     mapping = read(ROOT / "models/formal400/mapping.json")
     reviews = 0
     unknown = {}
-    for s, raw in zip(lines(slots), lines(bank / "original.jsonl"), strict=True):
+    original = {
+        (r["arm"], r["id"], r["draw"]): r for r in lines(bank / "original.jsonl")
+    }
+    check(len(original) == 63360, "original count")
+    sequence = list(lines(bank / "mapping.jsonl"))
+    for idx, s in enumerate(lines(slots)):
+        ref = sequence[idx % len(sequence)]
+        check(
+            all(s[k] == ref[k] for k in ("id", "draw", "bench")),
+            "historical slot order",
+        )
+        raw = original.pop((s["model"], s["id"], s["draw"]))
         a = s["model"]
         z = expected.pop((a, s["id"], s["draw"]))
         check(
@@ -409,7 +420,6 @@ def historical():
 
 
 def failures(refs, paths):
-    root = ROOT / "models/formal400"
     b1 = read(paths[1])
     b2 = read(paths[2])
 
@@ -424,6 +434,8 @@ def failures(refs, paths):
         "missing required file adapter_config.json",
     )
     bad("swapped", dict(adapter=b2["adapter"]), "adapter digest mismatch")
+    bad("wrong-step", dict(steps=99), "training provenance mismatch")
+    bad("wrong-config", dict(config_sha="a" * 64), "training provenance mismatch")
     bad("schema", dict(schema="kbat.model/100"), "unsupported schema")
     bad(
         "base",
@@ -501,7 +513,7 @@ def inputs():
             files[str(path.relative_to(ROOT))] = v
     for folder in ("data/train", "data/benchmarks", "cache/eval"):
         for f in sorted((ROOT / folder).rglob("*")):
-            if f.is_file() and "live.sqlite" not in f.name:
+            if f.is_file():
                 files[str(f.relative_to(ROOT))] = sha(f)
     return files
 
@@ -539,6 +551,9 @@ def execute():
             reused=False,
         )
     D["inputs"] = inputs()
+    for name in ("formal", "omni", "math"):
+        if not (ROOT / f"cache/eval/{name}/v1/seal.json").is_file():
+            raise Incomplete("missing bank " + name)
     D["versions"] = run("versions", "versions")
     D["training"] = run("audit", "audit")
     for a, n in [("B1", 800), ("B2", 0)]:
@@ -557,6 +572,8 @@ def execute():
             "training file isolation",
         )
     D["cpu"] = run("cpu", OUT / "cases", script=ROOT / "tests/offline_cases.py")
+    for k in ("seed", "prompt_token_ids", "cap", "scorer_change", "conflict"):
+        D["negatives"][k] = D["cpu"]["regression"][k]
     synthetic()
     historical()
     check(
@@ -566,6 +583,7 @@ def execute():
         "inputs or commit changed",
     )
     D["inputs_sha"] = digest(D["inputs"])
+    D["isolation_passed"] = True
     D["status"] = "CPU_PASS"
 
 

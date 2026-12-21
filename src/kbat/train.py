@@ -74,10 +74,19 @@ def plan(arm, delta=None):
         "new method_id and valid lr required",
     )
     check(bool(cfg["guidance"]) == (arm == "B1"), "guidance")
+    check(
+        type(cfg["lr"]) in (float, int) and isinstance(cfg["method_id"], str),
+        "method and learning rate types",
+    )
     policy = method(cfg)
     n = cfg["train_devices"]
     m = cfg["sample_devices"]
-    check(n in [1, 2, 4] and (m in [1, 2, 4] if policy.online else m == 0), "topology")
+    check(
+        type(n) == type(m) == int
+        and n in [1, 2, 4]
+        and (m in [1, 2, 4] if policy.online else m == 0),
+        "topology",
+    )
     rows, order, files = dataset(cfg)
     return dict(
         config=cfg,
@@ -153,9 +162,37 @@ def audit():
     )
 
 
+def diff_markdown(result):
+    rows = [
+        "# 训练配置对照",
+        f"基线 {result['source']}，提交 `{result['code']}`，数据 `{result['config']['manifest_sha']}`。",
+        "|字段|基线|解析值|类别|",
+        "|---|---|---|---|",
+    ]
+    for k, v in result["config"].items():
+        category = (
+            "硬件"
+            if k in result["hardware"]
+            else "主动干预" if k in result["logical"] else "一致"
+        )
+        before = (result["hardware"] | result["logical"]).get(k, [v])[0]
+        rows.append(f"|{k}|{before}|{v}|{category}|")
+    if "parent" in result:
+        rows.append(f"|分叉父模型|基座|{result['parent']}|初态改变|")
+    return "\n".join(rows) + "\n"
+
+
 def historical(arm, out):
     v = BASELINES[arm]
     d = HISTORY / arm
+    if arm == "O461":
+        return export(
+            out,
+            adapter=ROOT / "models/opsd461",
+            source="phase2/full_solution_opsd",
+            code="24bf1e2e198f1397f7c76a46fd964f07e0d4c9d85ce55370281df12b7e6d7333",
+            **{k: v[k] for k in ["run_id", "method_id", "steps", "config_sha"]},
+        )
     if arm != "B0":
         check(
             sha(d / "recipe.json") == v["config_sha"]

@@ -149,9 +149,28 @@ def export(
         files=files,
         weight_id=identity(files),
     )
+    doc["provenance_sha"] = provenance(doc)
     resolve(path, doc)
     write(path, doc, exclusive=True)
     return dict(path=str(path), manifest_sha=sha(path), **doc)
+
+
+def provenance(doc):
+    return digest(
+        {
+            k: doc[k]
+            for k in (
+                "schema",
+                "run_id",
+                "method_id",
+                "code",
+                "source",
+                "steps",
+                "config_sha",
+                "weight_id",
+            )
+        }
+    )
 
 
 def resolve(path, doc, expected=None):
@@ -189,6 +208,17 @@ def resolve(path, doc, expected=None):
             "base fields",
         )
     check(identity(doc["files"]) == doc.get("weight_id"), "weight_id")
+    check(provenance(doc) == doc.get("provenance_sha"), "training provenance mismatch")
+    if doc["source"] in ("verified-zero500-v1/formal400", "phase2/full_solution_opsd"):
+        matches = [
+            v
+            for v in read(ROOT / "configs/baselines.json").values()
+            if v["run_id"] == doc["run_id"]
+        ]
+        check(
+            len(matches) == 1 and all(doc[k] == v for k, v in matches[0].items()),
+            "sealed baseline mismatch",
+        )
     if expected is not None:
         for k, v in expected.items():
             check(doc[k] == v, "baseline mismatch " + k)

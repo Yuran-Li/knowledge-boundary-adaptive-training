@@ -9,7 +9,9 @@ class Cache:
         self.records = {}
         self.conflicts = set()
         self.seals = {}
-        self.path = (sandbox or ROOT / "cache/eval") / "live.sqlite"
+        self.path = local(
+            sandbox or ROOT, "live.sqlite" if sandbox else "cache/eval/live.sqlite"
+        )
         if sandbox:
             check(
                 (ROOT / "runs/integration") in sandbox.resolve().parents
@@ -156,7 +158,20 @@ class Cache:
         if sk == rec.get("score_key"):
             return "hit", rec
         if sk in self.scores:
-            return "hit", dict(rec, **self.scores[sk], score_key=sk)
+            base = {
+                k: v
+                for k, v in rec.items()
+                if k
+                not in (
+                    "review",
+                    "raw_correct",
+                    "status",
+                    "correct",
+                    "parsed",
+                    "score_key",
+                )
+            }
+            return "hit", dict(base, **self.scores[sk], score_key=sk)
         return "score_only", {
             k: v
             for k, v in rec.items()

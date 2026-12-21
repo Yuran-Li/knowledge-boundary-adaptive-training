@@ -76,3 +76,7 @@ cd "$KBAT_RUN_DIR/experiments/numina15_boundary_r2/guidance_learning_pilot/phase
 ### 恢复条件
 
 Shared R1 需要完整 round1.pt、匹配的初始化和分叉记录、各 rank 的 RNG、优化器、题目历史、池和顺序。仅有 LoRA 不能恢复。还需要冻结 2,000 题、编码及 bank、模型和 tokenizer、Phase 2 初始适配器核验、Validation 花名册及两套评分资源。D2 还要 R1 训练日志、隔离测试样例、C2 适配器、独立评估缓存及对应历史记录。脚本会照常校验，缺失时停止。运行命令及未迁移条件见实验文档。不要将已启动的旧作业切换到本目录。
+
+## Verified Zero 400 一体化入口
+
+本地集成分支的[训练交接](docs/training.md)和[评估及缓存](docs/evaluation.md)使用项目内受忽略的版本快照。准备好私有安装后运行 `bash scripts/verify_train_eval.sh --cpu`。此入口与上文历史 R2 自检分开，CPU 通过不代表 GPU 已验收。

@@ -1,0 +1,52 @@
+# KBAT 离线评估
+
+在本地集成工作树根执行。Python 环境与私有安装准备见下文。下列命令在 CPU 上运行，生成独立报告目录。将 MODEL 指向新训练产物的原文件即可复用相同的缺口预览。
+
+```bash
+python -IB scripts/kbat.py versions
+mkdir -p runs/integration
+D=$(mktemp -d "$PWD/runs/integration/review.XXXXXXXX")
+python -IB scripts/kbat.py export --out "$D/refs"
+MODEL="$D/refs/B1.json"
+python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode plan
+python -IB scripts/kbat.py eval --models "$D/refs/"{B0,B1,B2}.json --expect B0 B1 B2 --suite formal400 --mode verify
+python -IB scripts/kbat.py eval --models "$D/refs/"{B0,B1,B2}.json --expect B0 B1 B2 --suite formal400 --mode report
+python -IB scripts/kbat.py export --expect O461 --out "$D/legacy"
+python -IB scripts/kbat.py eval --models "$D/legacy/O461.json" --expect O461 --suite Legacy --mode report
+```
+
+从已封存资料增量导入。先按 [训练说明](training.md) 建立训练快照与模型引用。F 为 formal400，E 为 external-benchmarks-cpu-20261220T020650Z，M 和 O 分别为 math500-cross-461-v400-v1 与 omni-cross-461-v400-v1。BASE 和 VERIFIER 为本地冻结基座和 Math-Verify 0.8.0 第三方发行目录。只在显式迁移时读取历史来源。另一机器优先用 restore_private.py 恢复同版快照。
+
+```bash
+python -IB scripts/import_kbat.py benchmarks --formal "$F" --external "$E" --base "$BASE" --math "$M" --omni "$O"
+python -IB scripts/import_kbat.py dependencies --external "$E" --verifier "$VERIFIER"
+python -IB scripts/import_kbat.py formal --formal "$F"
+python -IB scripts/import_kbat.py math --math "$M"
+python -IB scripts/import_kbat.py omni --omni "$O"
+```
+
+最后两条可按来源分别重跑。每次查完成回执绑定的 CHECKSUMS.sha256 和实际文件，重建临时分片，与同版逐文件比较后复用或原子发布。重建需保留 MATH 协议记录的原始 test.jsonl、旧 461 终态和 Omni 原生分片。版本冲突保留双方，须单独核对和发布新版本。扩展程序未封存时不要导入活动目录。
+
+## 版本和解释
+
+- configs/eval 下 formal400 为历史 21,120 槽，external 为完整外评 17,920 槽，full 加再答后为 24,320 槽。可单选 Verified400、Omni、pilot、MATH500、AIME25、AIME26、Legacy。名册、种子、模板、原始主键和目标位于 data/benchmarks/各基准/v1，pins.json 绑定摘要。先导沿用原 ID、提示和种子，只是 500 题中的成员视图。T3 历史划分未更改。
+- Omni 1,500 已用于研究决策。训练再答独立报告。Legacy 100 题仅 88 题可判。AIME 按年分开，保留检索关联风险和原有标签、换行、无框终答处理。重叠、开发使用历史限制盲测解读。
+- formal400 原生槽 63,360，归档 math 新增 13,600，omni 新增 14,400（含两组旧 Validation 各 800 个归档引用）。三臂 MATH 复用先导 2,400，新增 9,600，另有 461 的 4,000。扩展视图中的 4K、8K 截断为前缀诊断。只运行完整套件计划不能证明扩展统计复现。
+- cache/eval 下不可变银行按来源版本封存，answers.zst 为分帧原始文本和 token，slots.jsonl 绑定偏移、摘要、模型和原判。formal 保留 original、ratings、adjudication 和封存对照表。math、omni 的 views 保存原生及前缀判分。新增回答和版本化评分只进入 live.sqlite。评分缺失、失败和未知均不触发重新生成。
+- 训练导出和评估读取共用 src/kbat/handoff.py 的 kbat.model/1。清单的 adapter 相对清单所在目录，基座从 models/location.json 恢复，configs/base.json 锁定精确 revision 和全部必要分片。复制时保留模型和清单相对关系。文件 SHA 与内容指纹独立，身份由基座与 LoRA 实际文件确定。显示名、套件、目标或裁决变化不改生成键。指定 --expect 还会核实已知基线。裸模型显式空训练元数据，不接受损坏的 LoRA。
+- eval_plan、stream_eval、score_eval、paired 分别对应 evaluation/protocol.py、runner.stream、score.py 与 metrics.py。保留单引擎 32 活动槽、FINAL_ONLY、裸提示和逐槽种子。生成键绑定权重、tokenizer、模板、提示 token、题目、抽次、种子、解码、停止和原生预算。判分键另含可见范围、原始输出、解码规则、目标和评分版本。裁决只用于同一回答和规则。
+- --mode plan 只读预览。verify 校验原生回答和终止状态并重聚合。report 复用已有评分。score 只对缺判槽运行本地评分器，可加 --limit 16。对原生 16K 单项加 --prefix 4096 或 8192 后先 score 再 report，使用 token 切片与 UTF-8 边界处理，真 EOS 优先。前缀单独计分。Verified400 需要复核的新答案标为 pending_review。
+- runs/eval 下每次保存配置、清单原文快照、模型解析、槽账本和 summary.json。清单快照用于核对字节，重新评估使用训练端原件。report.md、contributions.json 和 summary.json 给出共同完整题、两两完整题、逐题贡献和差值。Avg 为逐题正确率的均值，Pass 为有正确回答的题占比，自然终止指标只计正确且真 EOS 的回答。未知题从相应共同分母排除。按题配对 bootstrap 10,000 次、PCG64 seed 42、百分位 95% 区间。区间不包含重训波动。
+
+## 依赖和授权边界
+
+Python 3.12.9，torch 2.6.0，transformers 5.13.0，tokenizers 0.22.2，peft 0.15.2，safetensors 0.8.0，numpy 2.2.4，orjson 3.11.4，zstandard 0.23.0，vLLM 0.8.4，cachetools 6.2.2。用相同离线发行包恢复。验收需要 Linux libseccomp.so.2。评分器使用项目忽略的 third_party/mv080 和 mv090，分别校验 distribution.json；依赖版本见 [原冻结说明](dependencies.md)。仅复制独立发行包，不加载旧工程或虚拟环境私有模块。评分共享原始提取和等价规则，独立进程受资源限制。修订规则必须另建版本。
+
+下列命令仅为未来授权模板。分配一张明确可见的合规设备，跨工作树使用同一 KBAT_DEVICE_LOCKS 路径。单模型 plan 输出 missing.json 供审批，批准文件须明确 run、weight_id 和 keys，仅允许已批准且仍缺失的槽。使用计划 ID 可通过 resume 复核同一配置，独立新 ID 用 generate。不得用模板自动批准。未实跑 GPU。
+
+```bash
+python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode generate --run "$ID" --approval "$APPROVED" --approved-gpu
+python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode resume --run "$ID" --approval "$APPROVED" --approved-gpu
+```
+
+SQLite 主键原子领取，逐槽完成后持久化。重启只提交仍确认缺失的键。已领取未签收的槽保持 inflight，须对照原窗口与分片核清去向，禁止自动过期重发。证据冲突时先复核。首个批准请求要在后端核查真实 adapter 路径、活跃 LoRA ID 和实际加载文件摘要，记录底座 revision、tokenizer、运行版本和硬件。CPU 仅验证到后端请求构造和离线证据。

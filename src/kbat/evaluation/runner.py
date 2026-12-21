@@ -50,7 +50,8 @@ def generate(cache, model, jobs, owner):
     from ..devices import reserve, envgpu
     from ..engine import create
 
-    check(jobs, "no approved missing requests")
+    if not jobs:
+        return 0
     with reserve(1) as ids:
         os.environ.update(envgpu(ids[0]))
         cfg = jobs[0][1]
@@ -60,19 +61,30 @@ def generate(cache, model, jobs, owner):
             if model["adapter_path"]
             else None
         )
-        for batch in itertools.batched(jobs, 32):
-            claimed = [(k, x) for k, c, x in batch if cache.claim(k, owner)]
-            if not claimed:
-                continue
-            ys = llm.generate(
-                [{"prompt_token_ids": x["prompt_token_ids"]} for k, x in claimed],
-                [
-                    Params(**cfg["decoding"], max_tokens=x["cap"], seed=x["seed"])
-                    for k, x in claimed
-                ],
+        from vllm.sampling_params import RequestOutputKind
+
+        def submit(key, x):
+            param = Params(**cfg["decoding"], max_tokens=x["cap"], seed=x["seed"])
+            param.output_kind = RequestOutputKind.FINAL_ONLY
+            llm.llm_engine.add_request(
+                key,
+                dict(prompt_token_ids=x["prompt_token_ids"]),
+                param,
                 lora_request=adapter,
-                use_tqdm=False,
             )
+
+        def receive():
+            for out in llm.llm_engine.step():
+                check(out.finished and len(out.outputs) == 1, "backend completion")
+                y = out.outputs[0]
+                yield out.request_id, list(out.prompt_token_ids), dict(
+                    token_ids=list(y.token_ids),
+                    text=y.text,
+                    finish_reason=y.finish_reason,
+                    stop_reason=y.stop_reason,
+                )
+
+        def loaded():
             check(
                 set(llm.llm_engine.list_loras()) == ({1} if adapter else set()),
                 "loaded adapter id",
@@ -83,24 +95,38 @@ def generate(cache, model, jobs, owner):
                         sha(Path(model["adapter_path"]) / name) == v,
                         "loaded adapter digest",
                     )
-            for (k, x), out in zip(claimed, ys, strict=True):
-                check(
-                    list(out.prompt_token_ids) == x["prompt_token_ids"]
-                    and len(out.outputs) == 1,
-                    "backend prompt",
-                )
-                y = out.outputs[0]
-                cache.finish(
-                    k,
-                    owner,
-                    dict(
-                        token_ids=list(y.token_ids),
-                        text=y.text,
-                        finish_reason=y.finish_reason,
-                        stop_reason=y.stop_reason,
-                    ),
-                    x["cap"],
-                )
+
+        total = stream(cache, jobs, owner, submit, receive, loaded)
+        check(not llm.llm_engine.has_unfinished_requests(), "unfinished requests")
+        return total
+
+
+def stream(cache, jobs, owner, submit, receive, loaded):
+    """formal400 stream_eval.schedule with per-slot durable claims and commits."""
+    todo = iter(jobs)
+    live = {}
+    submitted = 0
+    checked = False
+    while True:
+        while len(live) < 32:
+            job = next(todo, None)
+            if job is None:
+                break
+            key, cfg, x = job
+            if not cache.claim(key, owner):
+                continue
+            live[key] = x
+            submit(key, x)
+            submitted += 1
+        if not live:
+            return submitted
+        for key, ids, y in receive():
+            if not checked:
+                loaded()
+                checked = True
+            x = live.pop(key)
+            check(ids == x["prompt_token_ids"], "backend prompt")
+            cache.finish(key, owner, y, x["cap"])
 
 
 def evaluate(a):
@@ -118,9 +144,18 @@ def evaluate(a):
     labels = a.expect or [m["weight_id"] for m in models]
     check(len(set(m["weight_id"] for m in models)) == len(labels), "duplicate model")
     cfg = config(a.suite)
+    if a.mode in ("generate", "resume"):
+        import importlib.metadata as meta
+
+        check(meta.version("vllm") == cfg["engine"]["vllm"], "engine version")
     if a.suite == "Legacy":
         cfg["engine"]["maxlen"] = 8192
     rows = list(select(cfg))
+    if "question_order" in cfg:
+        check(
+            digest([r["id"] for r in rows]) == cfg["question_order"],
+            "formal question order",
+        )
     check(
         not a.prefix or all(r["cap"] == 16384 for r in rows),
         "prefix requires native 16K",
@@ -258,6 +293,13 @@ def evaluate(a):
                         )
                     group[b][i][label] = records
                 result["counts"][label] = dict(counts, reasons=dict(reasons))
+        if len(models) == 1:
+            write(
+                dest / "missing.json",
+                dict(
+                    run=run, weight_id=models[0]["weight_id"], keys=[x[0] for x in jobs]
+                ),
+            )
         if a.mode in ("report", "verify"):
             result["benchmarks"] = summarize(group, labels)
             write(
@@ -287,9 +329,16 @@ def evaluate(a):
                 "approval scope",
             )
             allowed = set(approved["keys"])
+            check(
+                allowed and all(isinstance(k, str) and len(k) == 64 for k in allowed),
+                "approval keys",
+            )
             jobs = [x for x in jobs if x[0] in allowed]
-            generate(cache, models[0], jobs, run)
-            result["gpu_requests"] = len(jobs)
+            check(
+                set(cache.seals) == set(read(CONFIG / "banks.json")),
+                "unresolved historical banks",
+            )
+            result["gpu_requests"] = generate(cache, models[0], jobs, run)
         write(dest / "summary.json", result)
         return result
     finally:

@@ -16,7 +16,7 @@ from .handoff import validate_base, snapshot, consume, WEIGHT
 from .objectives import update_question, unpack, aggregate
 from .devices import envgpu, reserve
 from .methods import method
-from .train import save_model, dataset
+from .train import save_model, dataset, diff_markdown
 from .state import verify_state, trajectory_key
 
 model = snapshot()
@@ -362,6 +362,7 @@ def launch(plan, run, resume, parent=None):
     else:
         dest.mkdir(parents=True, exist_ok=False)
         write(dest / "plan.json", plan, True)
+        write(dest / "experiment_config_diff.md", diff_markdown(plan), True)
     with (dest / "run.lock").open("a") as lock, reserve(
         n + cfg["sample_devices"]
     ) as devices:
@@ -395,11 +396,14 @@ def loop(dest, plan, run, devices, workers, parent):
     net, params, probe, ref = setup()
     check(fingerprint(adapter(net)) == cfg["initial"], "initial LoRA")
     if parent:
+        from pathlib import Path
+
         pm = consume(parent)
         check(pm["kind"] == "lora" and pm["weight_id"] == plan["parent"], "fork")
-        set_peft_model_state_dict(
-            net, load_file(str(__import__("pathlib").Path(pm["adapter_path"]) / WEIGHT))
-        )
+        parent_state = load_file(str(Path(pm["adapter_path"]) / WEIGHT))
+        check(parent_state.keys() == adapter(net).keys(), "parent topology")
+        set_peft_model_state_dict(net, parent_state)
+        check(fingerprint(adapter(net)) == fingerprint(parent_state), "parent load")
     version = fingerprint(adapter(net))
     opt = torch.optim.AdamW(
         params,

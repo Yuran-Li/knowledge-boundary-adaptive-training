@@ -70,7 +70,10 @@ def reserve(n):
 
     with ExitStack() as stack:
         first = observe()
-        locks = ROOT / "runs/locks"
+        # A site can share this lock namespace across independent worktrees.
+        from pathlib import Path
+
+        locks = Path(os.environ.get("KBAT_DEVICE_LOCKS", ROOT / "runs/locks"))
         locks.mkdir(exist_ok=True, parents=True)
         for i in ids:
             for p in [locks / "gpu.lock", locks / f"gpu-{i}.lock"]:

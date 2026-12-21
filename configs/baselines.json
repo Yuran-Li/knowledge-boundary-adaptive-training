@@ -28,5 +28,16 @@
     "run_id": "formal400/B2",
     "steps": 100,
     "weight_id": "c9c23f465503d576b7b8c4ed2c52fa411e6e70bb5e4be80d1ba7ecac1aeaea9d"
+  },
+  "O461": {
+    "config_sha": "58bb463ed7e8dd2bde777900dfb9aa85974fd30bb9188d0c363de7bf902b04d4",
+    "files": {
+      "adapter_config.json": "85c7b4563f473cb882e89821de957e60c4fc6669f8ddf5e10eca928bef9df095",
+      "adapter_model.safetensors": "d2facb692ba40c399de4a288c3f8f1cf02bf55951d0b9240ea43c19ae53f46f2"
+    },
+    "method_id": "legacy461/full_opsd",
+    "run_id": "phase2/full_solution_opsd",
+    "steps": 116,
+    "weight_id": "09e82641c1a044101730e560a85b8cf69b123b5b067ad51d1bc1b524c83a998a"
   }
 }

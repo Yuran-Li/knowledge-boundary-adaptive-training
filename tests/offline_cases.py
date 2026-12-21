@@ -68,6 +68,45 @@ def run(tmp):
     )
     check(not Cache(ns).claim("unique", "another"), "duplicate")
     result["atomic_claims"] = sum(owners)
+    from src.kbat.evaluation.runner import stream
+
+    queue = []
+    loaded = []
+
+    def submit(k, x):
+        queue.append((k, x))
+        check(len(queue) <= 32, "active requests")
+
+    def receive():
+        k, x = queue.pop()
+        yield k, x["prompt_token_ids"], dict(
+            token_ids=[32, 151645], text="A", finish_reason="stop"
+        )
+
+    jobs = [(f"toy-{j}", cfg, x) for j in range(35)]
+    check(
+        stream(db, jobs, "r", submit, receive, lambda: loaded.append(True)) == 35
+        and loaded == [True],
+        "stream",
+    )
+    check(
+        stream(Cache(ns), jobs, "restart", submit, receive, lambda: None) == 0,
+        "restart duplicate",
+    )
+    result["stream"] = dict(committed=35, reissued=0)
+
+    expected = {"MATH500": 4000, "Omni": 12000, "Legacy": 800}
+    legacy = read(ROOT / "configs/baselines.json")["O461"]
+    old_cache = Cache()
+    for b, n in expected.items():
+        count = sum(
+            old_cache.lookup(generation(legacy, x), r, cfg)[0] == "hit"
+            for r in roster(b)
+            for x in requests(r, cfg)
+        )
+        check(count == n, "legacy slots " + b)
+    old_cache.close()
+    result["old461"] = expected
     from tokenizers import Tokenizer
 
     tok = Tokenizer.from_file(str(snapshot() / "tokenizer.json"))

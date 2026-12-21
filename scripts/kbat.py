@@ -32,7 +32,7 @@ def main():
     p.add_argument("--approved-gpu", action="store_true")
     p.add_argument("--models", type=Path, nargs="+")
     p.add_argument("--suite", default="formal400")
-    p.add_argument("--expect", nargs="+")
+    p.add_argument("--expect", nargs="+", choices=["B0", "B1", "B2", "O461"])
     p.add_argument(
         "--mode",
         choices=["plan", "report", "verify", "score", "generate", "resume"],
@@ -54,6 +54,9 @@ def main():
         )
     else:
         os.environ.update(CUDA_VISIBLE_DEVICES="", NVIDIA_VISIBLE_DEVICES="void")
+    os.environ.update(
+        HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", TRANSFORMERS_OFFLINE="1"
+    )
     if a.run:
         check(re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]*", a.run), "run id")
     if a.action in ("versions", "eval"):
@@ -61,7 +64,7 @@ def main():
 
         result = evaluate(a)
     else:
-        from src.kbat.train import plan, audit, historical, tiny
+        from src.kbat.train import plan, audit, historical, tiny, diff_markdown
 
         if a.action == "export":
             check(a.out, "--out required")
@@ -85,6 +88,8 @@ def main():
                 from src.kbat.handoff import consume
 
                 result["parent"] = consume(a.parent)["weight_id"]
+            if a.action == "plan" and a.out:
+                write(a.out.with_suffix(".diff.md"), diff_markdown(result), True)
             if gpu:
                 from src.kbat.runtime import launch
 
