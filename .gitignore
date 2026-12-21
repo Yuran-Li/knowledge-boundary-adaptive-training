@@ -101,3 +101,7 @@ venv/
 **/*STATUS*.md
 **/recovery/PAUSE
 **/recovery/cache-*/
+
+# Source package only. All run data stays ignored.
+!/src/kbat/evaluation/
+!/src/kbat/evaluation/*.py
