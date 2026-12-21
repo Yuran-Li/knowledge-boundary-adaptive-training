@@ -58,11 +58,18 @@ class Cache:
             with contextlib.closing(
                 sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
             ) as db:
-                for k, status, owner, content in db.execute(
-                    "select key,status,owner,content from generation"
+                for k, status, owner, content, checksum in db.execute(
+                    "select key,status,owner,content,checksum from generation"
                 ):
                     self.live[k] = (status, owner, content)
-                    if k in self.records:
+                    if (
+                        k in self.records
+                        or status not in ("done", "inflight")
+                        or (
+                            status == "done"
+                            and (not content or digest(content) != checksum)
+                        )
+                    ):
                         self.conflicts.add(k)
                 self.scores = {
                     k: orjson.loads(s)
@@ -78,7 +85,7 @@ class Cache:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.closing(sqlite3.connect(self.path, timeout=30)) as db, db:
             db.execute(
-                "create table if not exists generation(key text primary key,status text,owner text,content blob)"
+                "create table if not exists generation(key text primary key,status text,owner text,content blob,checksum text)"
             )
             db.execute(
                 "create table if not exists scores(key text primary key,data blob)"
@@ -92,19 +99,39 @@ class Cache:
         with self.transaction() as db:
             return (
                 db.execute(
-                    "insert or ignore into generation values (?,'inflight',?,NULL)",
+                    "insert or ignore into generation values (?,'inflight',?,NULL,NULL)",
                     (key, owner),
                 ).rowcount
                 == 1
             )
+
+    def register(self, keys, owner):
+        """Record externally assigned slots as one transaction. Never auto-expire."""
+        check(
+            keys and not (set(keys) & (self.records.keys() | self.conflicts)),
+            "external scope",
+        )
+        with self.transaction() as db:
+            for k in keys:
+                db.execute(
+                    "insert or ignore into generation values (?,'inflight',?,NULL,NULL)",
+                    (k, owner),
+                )
+                check(
+                    db.execute(
+                        "select status,owner from generation where key=?", (k,)
+                    ).fetchone()
+                    == ("inflight", owner),
+                    "external claim conflict",
+                )
 
     def finish(self, key, owner, y, cap):
         validate(y, cap)
         with self.transaction() as db:
             check(
                 db.execute(
-                    "update generation set status='done',content=? where key=? and owner=? and status='inflight'",
-                    (orjson.dumps(y), key, owner),
+                    "update generation set status='done',content=?,checksum=? where key=? and owner=? and status='inflight'",
+                    (orjson.dumps(y), digest(orjson.dumps(y)), key, owner),
                 ).rowcount
                 == 1,
                 "claim mismatch",

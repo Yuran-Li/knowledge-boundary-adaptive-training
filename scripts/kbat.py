@@ -35,7 +35,7 @@ def main():
     p.add_argument("--expect", nargs="+", choices=["B0", "B1", "B2", "O461"])
     p.add_argument(
         "--mode",
-        choices=["plan", "report", "verify", "score", "generate", "resume"],
+        choices=["plan", "report", "verify", "score", "generate", "resume", "register"],
         default="plan",
     )
     p.add_argument("--limit", type=int)

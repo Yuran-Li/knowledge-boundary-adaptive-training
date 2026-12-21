@@ -32,7 +32,7 @@ python -IB scripts/import_kbat.py omni --omni "$O"
 - configs/eval 下 formal400 为历史 21,120 槽，external 为完整外评 17,920 槽，full 加再答后为 24,320 槽。可单选 Verified400、Omni、pilot、MATH500、AIME25、AIME26、Legacy。名册、种子、模板、原始主键和目标位于 data/benchmarks/各基准/v1，pins.json 绑定摘要。先导沿用原 ID、提示和种子，只是 500 题中的成员视图。T3 历史划分未更改。
 - Omni 1,500 已用于研究决策。训练再答独立报告。Legacy 100 题仅 88 题可判。AIME 按年分开，保留检索关联风险和原有标签、换行、无框终答处理。重叠、开发使用历史限制盲测解读。
 - formal400 原生槽 63,360，归档 math 新增 13,600，omni 新增 14,400（含两组旧 Validation 各 800 个归档引用）。三臂 MATH 复用先导 2,400，新增 9,600，另有 461 的 4,000。扩展视图中的 4K、8K 截断为前缀诊断。只运行完整套件计划不能证明扩展统计复现。
-- cache/eval 下不可变银行按来源版本封存，answers.zst 为分帧原始文本和 token，slots.jsonl 绑定偏移、摘要、模型和原判。formal 保留 original、ratings、adjudication 和封存对照表。math、omni 的 views 保存原生及前缀判分。新增回答和版本化评分只进入 live.sqlite。评分缺失、失败和未知均不触发重新生成。
+- cache/eval 下不可变缓存按来源版本封存，answers.zst 为分帧原始文本和 token，slots.jsonl 绑定偏移、摘要、模型和原判。formal 保留 original、ratings、adjudication 和封存对照表。math、omni 的 views 保存原生及前缀判分。新增回答和版本化评分只进入 live.sqlite。评分缺失、失败和未知均不触发重新生成。
 - 训练导出和评估读取共用 src/kbat/handoff.py 的 kbat.model/1。清单的 adapter 相对清单所在目录，基座从 models/location.json 恢复，configs/base.json 锁定精确 revision 和全部必要分片。复制时保留模型和清单相对关系。文件 SHA 与内容指纹独立，身份由基座与 LoRA 实际文件确定。显示名、套件、目标或裁决变化不改生成键。指定 --expect 还会核实已知基线。裸模型显式空训练元数据，不接受损坏的 LoRA。
 - eval_plan、stream_eval、score_eval、paired 分别对应 evaluation/protocol.py、runner.stream、score.py 与 metrics.py。保留单引擎 32 活动槽、FINAL_ONLY、裸提示和逐槽种子。生成键绑定权重、tokenizer、模板、提示 token、题目、抽次、种子、解码、停止和原生预算。判分键另含可见范围、原始输出、解码规则、目标和评分版本。裁决只用于同一回答和规则。
 - --mode plan 只读预览。verify 校验原生回答和终止状态并重聚合。report 复用已有评分。score 只对缺判槽运行本地评分器，可加 --limit 16。对原生 16K 单项加 --prefix 4096 或 8192 后先 score 再 report，使用 token 切片与 UTF-8 边界处理，真 EOS 优先。前缀单独计分。Verified400 需要复核的新答案标为 pending_review。
@@ -40,7 +40,7 @@ python -IB scripts/import_kbat.py omni --omni "$O"
 
 ## 依赖和授权边界
 
-Python 3.12.9，torch 2.6.0，transformers 5.13.0，tokenizers 0.22.2，peft 0.15.2，safetensors 0.8.0，numpy 2.2.4，orjson 3.11.4，zstandard 0.23.0，vLLM 0.8.4，cachetools 6.2.2。用相同离线发行包恢复。验收需要 Linux libseccomp.so.2。评分器使用项目忽略的 third_party/mv080 和 mv090，分别校验 distribution.json；依赖版本见 [原冻结说明](dependencies.md)。仅复制独立发行包，不加载旧工程或虚拟环境私有模块。评分共享原始提取和等价规则，独立进程受资源限制。修订规则必须另建版本。
+Python 3.12.9，torch 2.6.0，transformers 5.13.0，tokenizers 0.22.2，peft 0.15.2，safetensors 0.8.0，numpy 2.2.4，orjson 3.11.4，zstandard 0.23.0，vLLM 0.8.4，cachetools 6.2.2。用相同离线发行包恢复。验收需要 Linux libseccomp.so.2。评分器使用项目忽略的 third_party/mv080 和 mv090，分别校验 distribution.json。依赖版本见 [原冻结说明](dependencies.md)。仅复制独立发行包，不加载旧工程或虚拟环境私有模块。评分共享原始提取和等价规则，独立进程受资源限制。修订规则必须另建版本。
 
 下列命令仅为未来授权模板。分配一张明确可见的合规设备，跨工作树使用同一 KBAT_DEVICE_LOCKS 路径。单模型 plan 输出 missing.json 供审批，批准文件须明确 run、weight_id 和 keys，仅允许已批准且仍缺失的槽。使用计划 ID 可通过 resume 复核同一配置，独立新 ID 用 generate。不得用模板自动批准。未实跑 GPU。
 
@@ -48,5 +48,7 @@ Python 3.12.9，torch 2.6.0，transformers 5.13.0，tokenizers 0.22.2，peft 0.1
 python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode generate --run "$ID" --approval "$APPROVED" --approved-gpu
 python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode resume --run "$ID" --approval "$APPROVED" --approved-gpu
 ```
+
+对于新分配给外部窗口的范围，可在确认分工后用单模型 eval 加 `--mode register --run "$ID" --approval "$SCOPE"` 登记。SCOPE 为上文同格式的明确槽清单，登记仅写本机在途记录，不操作外部进程。已封存历史作业使用不可变导入器，无需另行登记。
 
 SQLite 主键原子领取，逐槽完成后持久化。重启只提交仍确认缺失的键。已领取未签收的槽保持 inflight，须对照原窗口与分片核清去向，禁止自动过期重发。证据冲突时先复核。首个批准请求要在后端核查真实 adapter 路径、活跃 LoRA ID 和实际加载文件摘要，记录底座 revision、tokenizer、运行版本和硬件。CPU 仅验证到后端请求构造和离线证据。

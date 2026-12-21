@@ -94,6 +94,17 @@ def run(tmp):
         "restart duplicate",
     )
     result["stream"] = dict(committed=35, reissued=0)
+    db.register(["outside-a", "outside-b"], "external/job")
+    check(
+        Cache(ns).lookup("outside-a", r, cfg)[0] == "inflight"
+        and not db.claim("outside-b", "restart"),
+        "external reservation",
+    )
+    with db.transaction() as conn:
+        conn.execute("update generation set content=? where key='toy-3'", (b"broken",))
+    check(Cache(ns).lookup("toy-3", r, cfg)[0] == "conflict", "corrupt live output")
+    result["damaged_live"] = "conflict"
+    result["external"] = "inflight"
 
     expected = {"MATH500": 4000, "Omni": 12000, "Legacy": 800}
     legacy = read(ROOT / "configs/baselines.json")["O461"]

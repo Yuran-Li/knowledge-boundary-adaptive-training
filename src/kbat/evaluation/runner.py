@@ -317,6 +317,20 @@ def evaluate(a):
             pending = pending[: a.limit]
             batch_score(cache, pending, a.prefix)
             result["rescored"] = len(pending)
+        if a.mode == "register":
+            check(
+                len(models) == 1 and a.run and a.approval and not a.prefix,
+                "external scope file required",
+            )
+            scope = read(a.approval)
+            check(
+                scope["run"] == a.run
+                and scope["weight_id"] == models[0]["weight_id"]
+                and set(scope["keys"]) <= {k for k, _, _ in jobs},
+                "external scope mismatch",
+            )
+            cache.register(scope["keys"], "external/" + run)
+            result["registered"] = len(scope["keys"])
         if a.mode in ("generate", "resume"):
             check(
                 a.approval and len(models) == 1 and not a.prefix and not a.sandbox,

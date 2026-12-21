@@ -14,6 +14,7 @@ python -IB scripts/kbat.py plan --arm B1 --delta configs/train/topology.json
 `plan` 打印完整配置、代码版本、数据成员摘要、逻辑差异和硬件差异，可加 `--out` 保存到新文件。`audit` 额外使用本地 tokenizer 对照正式输入签收，复核两轮呈现和有效 token。短指导的 CPU 回归在一键脚本的 `cpu` 子进程里，也可单独运行。
 
 ```bash
+mkdir -p runs/integration
 d=$(mktemp -d "$PWD/runs/integration/case.XXXXXXXX")
 python -IB scripts/isolated.py "$d/trace.json" tests/offline_cases.py "$d"
 ```

@@ -402,6 +402,7 @@ def historical():
             ),
             "formal gaps",
         )
+    check(hist["code"] == D["commit"], "evaluation source commit")
     D["formal"] = hist["counts"]
     D["metrics"] = hist["benchmarks"]
     D["proof"] = proof(hist)
@@ -550,12 +551,31 @@ def execute():
             same_commit=old.get("commit") == commit(),
             reused=False,
         )
+    D["scorers"] = {
+        "mv080": "0.8.0",
+        "mv090": "0.9.0",
+        "distribution_sha": read(ROOT / "configs/eval/dependencies.json"),
+    }
     D["inputs"] = inputs()
     for name in ("formal", "omni", "math"):
         if not (ROOT / f"cache/eval/{name}/v1/seal.json").is_file():
             raise Incomplete("missing bank " + name)
     D["versions"] = run("versions", "versions")
     D["training"] = run("audit", "audit")
+    topology = run(
+        "topology",
+        "plan",
+        "--arm",
+        "B1",
+        "--delta",
+        ROOT / "configs/train/topology.json",
+    )
+    check(
+        topology["hardware"] == {"train_devices": [4, 1], "sample_devices": [4, 1]}
+        and not topology["logical"]
+        and topology["accumulation"] == 8,
+        "topology control",
+    )
     for a, n in [("B1", 800), ("B2", 0)]:
         p = run("plan-" + a, "plan", "--arm", a)
         check(
@@ -583,6 +603,17 @@ def execute():
         "inputs or commit changed",
     )
     D["inputs_sha"] = digest(D["inputs"])
+    if previous and old.get("status") == "CPU_PASS":
+        D["previous"]["same_inputs"] = old.get("inputs_sha") == D["inputs_sha"]
+        D["previous"]["same_formal"] = (
+            old.get("formal") == D["formal"] and old.get("metrics") == D["metrics"]
+        )
+        if D["previous"]["same_commit"] and D["previous"]["same_inputs"]:
+            check(D["previous"]["same_formal"], "non-reproducible replay")
+    check(
+        all(c["exit"] == 0 or c["name"] in D["negatives"] for c in D["commands"]),
+        "nonzero exit",
+    )
     D["isolation_passed"] = True
     D["status"] = "CPU_PASS"
 

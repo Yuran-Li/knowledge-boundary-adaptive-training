@@ -271,7 +271,10 @@ def sampler(conn):
 
     llm, Params, Request = create(model, 8192, training=True)
     while True:
-        job = conn.recv()
+        try:
+            job = conn.recv()
+        except EOFError:
+            return
         if job is None:
             return
         path, fp, step, items = job
@@ -335,6 +338,12 @@ def sample(workers, net, run, cfg, step, version, xs, dest):
         data = read(slot(k))
         r = data["record"]
         ids = r["token_ids"]
+        check(
+            r["finish"] in ("length", "stop")
+            and (r["finish"] != "length" or len(ids) == 4096),
+            "rollout stop",
+        )
+        check(ids and min(ids) >= 0 and max(ids) < 151936, "rollout token")
         check(r["key"] == k and digest(r) == data["sha"], "trajectory state")
         check(
             0 < len(ids) <= 4096
@@ -374,7 +383,8 @@ def launch(plan, run, resume, parent=None):
             for d in devices[n:]:
                 os.environ.update(envgpu(d))
                 pipe, child = ctx.Pipe()
-                p = ctx.Process(target=sampler, args=(child,), daemon=True)
+                # A vLLM sampler may itself spawn an engine process.
+                p = ctx.Process(target=sampler, args=(child,), daemon=False)
                 p.start()
                 child.close()
                 workers.append((p, pipe))
@@ -382,10 +392,19 @@ def launch(plan, run, resume, parent=None):
             return loop(dest, plan, run, devices[:n], workers, parent)
         finally:
             for p, c in workers:
-                if p.is_alive():
-                    c.send(None)
+                try:
+                    if p.is_alive():
+                        c.send(None)
+                except (BrokenPipeError, EOFError):
+                    pass
+                finally:
+                    c.close()
+            for p, c in workers:
                 p.join(60)
-                c.close()
+                if p.is_alive():
+                    p.terminate()
+                    p.join()
+                check(p.exitcode == 0, "online sampler exit")
 
 
 def loop(dest, plan, run, devices, workers, parent):
