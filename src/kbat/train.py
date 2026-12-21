@@ -1,0 +1,225 @@
+import random, os
+from .common import ROOT, Path, read, sha, digest, write, check, lines, local, commit
+from .handoff import export, validate_base, BASE, CONFIG, WEIGHT
+from .methods import method
+
+DATA = "verified_zero_400/v1"
+LOCK = "4308eed4711af4bc62392dc81bd40f5f69e2bf5280a136f339677ceb2597b9f1"
+HISTORY = ROOT / "models/formal400"
+BASELINES = read(ROOT / "configs/baselines.json")
+
+
+def dataset(cfg, root=ROOT):
+    check(cfg["dataset"] == DATA and cfg["manifest_sha"] == LOCK, "dataset version")
+    p = local(root, "data/train/" + DATA)
+    m = local(p, "manifest.json")
+    check(sha(m) == LOCK, "manifest digest")
+    d = read(m)
+    check(
+        d["dataset"] == DATA
+        and set(d["files"]) == {"train.jsonl", "order.json", "answers.jsonl"},
+        "members",
+    )
+    for k, v in d["files"].items():
+        check(sha(local(p, k)) == v, "member digest " + k)
+    rows = list(lines(p / "train.jsonl"))
+    order = read(p / "order.json")
+    check(
+        len(rows) == len({r["id"] for r in rows}) == 400 and len(order) == 100, "roster"
+    )
+    check(
+        all(set(r) == {"id", "problem", "verified_solution"} for r in rows), "whitelist"
+    )
+    rng = random.Random(42)
+    for epoch in range(2):
+        ids = list(range(400))
+        rng.shuffle(ids)
+        for n in range(50):
+            i = epoch * 50 + n
+            b = ids[n * 8 : n * 8 + 8]
+            check(
+                order[i]
+                == dict(
+                    epoch=epoch + 1, index=b, ids=[rows[j]["id"] for j in b], step=i + 1
+                ),
+                "order",
+            )
+    return rows, order, d["files"]
+
+
+def plan(arm, delta=None):
+    path = ROOT / "configs/train" / f"{arm}.json"
+    check(
+        arm in ("B1", "B2")
+        and sha(HISTORY / arm / "recipe.json") == BASELINES[arm]["config_sha"],
+        "baseline",
+    )
+    base = read(path)
+    check(
+        sha(path) == read(ROOT / "configs/train/pins.json")[arm],
+        "baseline config digest",
+    )
+    delta = delta or {}
+    check(set(delta) <= {"changes", "allow"}, "delta fields")
+    changes = delta.get("changes", {})
+    diff = {k: [base.get(k), v] for k, v in changes.items() if base.get(k) != v}
+    for k in diff:
+        check(k in delta.get("allow", []), "undeclared " + k)
+    hardware = {"train_devices", "sample_devices"}
+    check(set(diff) <= hardware | {"lr", "guidance", "method_id"}, "unsupported change")
+    cfg = base | changes
+    check(
+        0 < cfg["lr"] < 1
+        and cfg["method_id"]
+        and (not (diff.keys() - hardware) or "method_id" in diff),
+        "new method_id and valid lr required",
+    )
+    check(bool(cfg["guidance"]) == (arm == "B1"), "guidance")
+    policy = method(cfg)
+    n = cfg["train_devices"]
+    m = cfg["sample_devices"]
+    check(n in [1, 2, 4] and (m in [1, 2, 4] if policy.online else m == 0), "topology")
+    rows, order, files = dataset(cfg)
+    return dict(
+        config=cfg,
+        source=arm,
+        delta=delta,
+        code=commit(),
+        base=BASE,
+        files=files,
+        steps=len(order),
+        presentations=sum(len(b["ids"]) for b in order),
+        online=800 if policy.online else 0,
+        accumulation=8 // n,
+        logical={k: v for k, v in diff.items() if k not in hardware},
+        hardware={k: v for k, v in diff.items() if k in hardware},
+        config_sha=digest(cfg),
+    )
+
+
+def audit():
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(str(validate_base(True)), local_files_only=True)
+    a, b = [plan(arm) for arm in ("B1", "B2")]
+    rows, order, files = dataset(a["config"])
+    refs = read(HISTORY / "inputs.json")
+    check(
+        sha(HISTORY / "inputs.json") == read(HISTORY / "B1/recipe.json")["input"]
+        and order == read(HISTORY / "batches.json"),
+        "reference",
+    )
+    for i, (r, z) in enumerate(zip(rows, refs, strict=True)):
+        x, h = method(a["config"]).encode(tok, r)
+        xx, y = method(b["config"]).encode(tok, r)
+        check(
+            x == xx
+            and z
+            == dict(
+                i=i,
+                id=r["id"],
+                problem=digest(r["problem"].encode()),
+                expert=digest(r["verified_solution"].encode()),
+                prompt=digest(x),
+                teacher=digest(h),
+                target=digest(y),
+                x=len(x),
+                h=len(h),
+                y=len(y),
+            ),
+            "frozen encoding",
+        )
+    seq = [
+        (rows[j]["id"], refs[j]["expert"]) for batch in order for j in batch["index"]
+    ]
+    total = sum(refs[j]["y"] for batch in order for j in batch["index"])
+    ledger = {}
+    for arm in ("B1", "B2"):
+        rec = read(HISTORY / arm / "receipt.json")
+        check(
+            rec["ordered_experts"] == digest(seq)
+            and rec["effective_tokens"]
+            == (2937139 if arm == "B1" else total)
+            == (2937139 if arm == "B1" else 500980),
+            "ledger",
+        )
+        ledger[arm] = rec["effective_tokens"]
+    return dict(
+        rows=len(rows),
+        positions=len(seq),
+        ordered=digest(seq),
+        encoded=digest(refs),
+        ledger=ledger,
+        plans=[a, b],
+    )
+
+
+def historical(arm, out):
+    v = BASELINES[arm]
+    d = HISTORY / arm
+    if arm != "B0":
+        check(
+            sha(d / "recipe.json") == v["config_sha"]
+            and read(d / "receipt.json")["files"] == v["files"]
+            and read(d / "receipt.json")["updates"] == 100,
+            "historical receipt",
+        )
+    res = export(
+        out,
+        adapter=d if v["files"] else None,
+        source="verified-zero500-v1/formal400",
+        code=digest(read(HISTORY / "versions.json")),
+        **{k: v[k] for k in ["run_id", "method_id", "steps", "config_sha"]},
+    )
+    check(all(res[k] == val for k, val in v.items()), "baseline export")
+    return res
+
+
+def save_model(folder, save_adapter, metadata):
+    folder.mkdir(parents=True, exist_ok=False)
+    save_adapter(folder)
+    return export(folder / "model.json", adapter=folder, **metadata)
+
+
+def tiny(folder, name, seed):
+    import torch
+    from safetensors.torch import save_file
+
+    torch.manual_seed(seed)
+    a = torch.nn.Parameter(torch.randn(1, 2560))
+    b = torch.nn.Parameter(torch.zeros(4096, 1))
+    opt = torch.optim.AdamW([a, b], lr=0.001)
+    ((a.mean() + b.mean() - 1) ** 2).backward()
+    opt.step()
+
+    def save(p):
+        prefix = "base_model.model.model.layers.0.self_attn.q_proj.lora_"
+        save_file(
+            {prefix + "A.weight": a.detach(), prefix + "B.weight": b.detach()},
+            str(p / WEIGHT),
+        )
+        write(
+            p / CONFIG,
+            dict(
+                base_model_name_or_path=BASE["id"],
+                revision=BASE["revision"],
+                peft_type="LORA",
+                task_type="CAUSAL_LM",
+                r=1,
+                lora_alpha=2,
+                target_modules=["q_proj"],
+                bias="none",
+            ),
+        )
+
+    return save_model(
+        folder,
+        save,
+        dict(
+            method_id=name,
+            run_id=folder.name,
+            steps=1,
+            source="synthetic-cpu",
+            config_sha=digest(dict(seed=seed, lr=0.001)),
+        ),
+    )

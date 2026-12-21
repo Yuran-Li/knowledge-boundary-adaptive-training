@@ -1,0 +1,56 @@
+{
+  "G_distill": 1,
+  "G_route": null,
+  "K_eval": null,
+  "K_screen": 8,
+  "adamw_betas": [
+    0.9,
+    0.95
+  ],
+  "batch": 8,
+  "clip_norm": 1.0,
+  "dataset": "verified_zero_400/v1",
+  "epochs": 2,
+  "eps": 1e-08,
+  "guidance": "full",
+  "initial": "b2ebb524882eaeb8f16d8aa9192388afac5c4aacd67765b81826e88eb6d5034d",
+  "lora": {
+    "alpha": 128,
+    "dropout": 0.0,
+    "rank": 64,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "lr": 5e-06,
+  "manifest_sha": "4308eed4711af4bc62392dc81bd40f5f69e2bf5280a136f339677ceb2597b9f1",
+  "mask": "response",
+  "method_id": "verified400/full_opsd",
+  "microbatch": 1,
+  "normalization": "token/trajectory/question",
+  "objective": "reverse_kl",
+  "optimizer": "AdamW",
+  "precision": "bf16 base, fp32 adapter",
+  "recipe_sha": "6c638a2792aedc80123062563f05fbd6083ee6eda57c590d6de2e7758f1e7784",
+  "rollout_seed": 100000,
+  "sample_devices": 4,
+  "sampling": {
+    "max_new_tokens": 4096,
+    "temperature": 0.7,
+    "top_k": 20,
+    "top_p": 0.8
+  },
+  "schedule": "constant",
+  "seed": 42,
+  "steps": 100,
+  "temperature": 1,
+  "train_devices": 4,
+  "version": 1,
+  "weight_decay": 0.01
+}

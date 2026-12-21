@@ -1,0 +1,102 @@
+import sys, os, argparse, re
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+
+
+def main():
+    from src.kbat.common import ROOT, check, read, write, js, digest
+
+    p = argparse.ArgumentParser()
+    p.add_argument(
+        "action",
+        choices=[
+            "plan",
+            "audit",
+            "export",
+            "tiny",
+            "train",
+            "resume",
+            "eval",
+            "versions",
+        ],
+    )
+    p.add_argument("--arm", choices=["B1", "B2"], default="B1")
+    p.add_argument("--delta", type=Path)
+    p.add_argument("--out", type=Path)
+    p.add_argument("--name")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--parent", type=Path)
+    p.add_argument("--run")
+    p.add_argument("--approved-gpu", action="store_true")
+    p.add_argument("--models", type=Path, nargs="+")
+    p.add_argument("--suite", default="formal400")
+    p.add_argument("--expect", nargs="+")
+    p.add_argument(
+        "--mode",
+        choices=["plan", "report", "verify", "score", "generate", "resume"],
+        default="plan",
+    )
+    p.add_argument("--limit", type=int)
+    p.add_argument("--approval", type=Path)
+    p.add_argument("--prefix", type=int, choices=[4096, 8192])
+    p.add_argument("--sandbox", type=Path)
+    a = p.parse_args()
+    gpu = a.action in ("train", "resume") or (
+        a.action == "eval" and a.mode in ("generate", "resume")
+    )
+    if gpu:
+        check(
+            a.approved_gpu and a.run and __debug__,
+            "explicit GPU authorization and run id required",
+        )
+    else:
+        os.environ.update(CUDA_VISIBLE_DEVICES="", NVIDIA_VISIBLE_DEVICES="void")
+    if a.run:
+        check(re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]*", a.run), "run id")
+    if a.action in ("versions", "eval"):
+        from src.kbat.evaluation.runner import evaluate
+
+        result = evaluate(a)
+    else:
+        from src.kbat.train import plan, audit, historical, tiny
+
+        if a.action == "export":
+            check(a.out, "--out required")
+            result = {
+                k: historical(k, a.out / (k + ".json"))
+                for k in (a.expect or ["B0", "B1", "B2"])
+            }
+        elif a.action == "tiny":
+            check(
+                a.out
+                and a.name
+                and (ROOT / "runs/integration") in a.out.resolve().parents,
+                "isolated tiny output",
+            )
+            result = tiny(a.out, a.name, a.seed)
+        elif a.action == "audit":
+            result = audit()
+        else:
+            result = plan(a.arm, read(a.delta) if a.delta else None)
+            if a.parent:
+                from src.kbat.handoff import consume
+
+                result["parent"] = consume(a.parent)["weight_id"]
+            if gpu:
+                from src.kbat.runtime import launch
+
+                result = launch(result, a.run, a.action == "resume", a.parent)
+    if a.out and a.action not in ("export", "tiny"):
+        write(a.out, result, True)
+    print(js(result))
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        main()
+    except (ValueError, FileNotFoundError, FileExistsError) as error:
+        print("KBAT:", error, file=sys.stderr)
+        sys.exit(2)

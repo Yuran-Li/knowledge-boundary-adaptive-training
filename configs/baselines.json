@@ -1,0 +1,32 @@
+{
+  "B0": {
+    "config_sha": null,
+    "files": null,
+    "method_id": "base",
+    "run_id": "formal400/B0",
+    "steps": null,
+    "weight_id": "3277a0ba7863748edf136b573c4f32e5b8bff837b06e053353ef1464d54377fc"
+  },
+  "B1": {
+    "config_sha": "6c638a2792aedc80123062563f05fbd6083ee6eda57c590d6de2e7758f1e7784",
+    "files": {
+      "adapter_config.json": "e0037593ef8c9e23a0d822e05eeb6efa1be3c316319965b5b45bbd28c2c1de38",
+      "adapter_model.safetensors": "082e211ead485e310d3b3a52b48afe44a0cb52f95e10eaccc56e6cb8d84785ef"
+    },
+    "method_id": "verified400/full_opsd",
+    "run_id": "formal400/B1",
+    "steps": 100,
+    "weight_id": "c91cd30f23c139ed6928bfdf4748380145c47ac1cff4dd19882773ea2fbb7aa0"
+  },
+  "B2": {
+    "config_sha": "709469f320e919c315ecb63b1e2f481b3ba49d0ddbf776da1bc63049fb4c5aed",
+    "files": {
+      "adapter_config.json": "e0037593ef8c9e23a0d822e05eeb6efa1be3c316319965b5b45bbd28c2c1de38",
+      "adapter_model.safetensors": "d11add03ed3f68c92fed037309f6f1225b1b1ad917e6f2ed066db797a1e6670e"
+    },
+    "method_id": "verified400/full_sft",
+    "run_id": "formal400/B2",
+    "steps": 100,
+    "weight_id": "c9c23f465503d576b7b8c4ed2c52fa411e6e70bb5e4be80d1ba7ecac1aeaea9d"
+  }
+}

@@ -1,0 +1,28 @@
+def create(model, maxlen, training=False):
+    from transformers import PreTrainedTokenizerBase
+    import cachetools
+
+    if not hasattr(PreTrainedTokenizerBase, "all_special_tokens_extended"):
+        PreTrainedTokenizerBase.all_special_tokens_extended = property(
+            lambda self: self.all_special_tokens
+        )
+    if not hasattr(cachetools.LRUCache, "_LRUCache__update"):
+        cachetools.LRUCache._LRUCache__update = cachetools.LRUCache._LRUCache__touch
+    from vllm import LLM, SamplingParams
+    from vllm.lora.request import LoRARequest
+
+    llm = LLM(
+        model=str(model),
+        tokenizer=str(model),
+        trust_remote_code=False,
+        dtype="bfloat16",
+        enable_lora=True,
+        max_lora_rank=64,
+        max_loras=1,
+        max_cpu_loras=1,
+        max_model_len=maxlen,
+        seed=42,
+        gpu_memory_utilization=0.8,
+        **({} if training else {"max_num_seqs": 32})
+    )
+    return llm, SamplingParams, LoRARequest

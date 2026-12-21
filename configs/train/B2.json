@@ -1,0 +1,51 @@
+{
+  "G_distill": null,
+  "G_route": null,
+  "K_eval": null,
+  "K_screen": 8,
+  "adamw_betas": [
+    0.9,
+    0.95
+  ],
+  "batch": 8,
+  "clip_norm": 1.0,
+  "dataset": "verified_zero_400/v1",
+  "epochs": 2,
+  "eps": 1e-08,
+  "guidance": null,
+  "initial": "b2ebb524882eaeb8f16d8aa9192388afac5c4aacd67765b81826e88eb6d5034d",
+  "lora": {
+    "alpha": 128,
+    "dropout": 0.0,
+    "rank": 64,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "lr": 5e-05,
+  "manifest_sha": "4308eed4711af4bc62392dc81bd40f5f69e2bf5280a136f339677ceb2597b9f1",
+  "mask": "body+EOS+newline",
+  "method_id": "verified400/full_sft",
+  "microbatch": 1,
+  "normalization": "token/trajectory/question",
+  "objective": "ce",
+  "optimizer": "AdamW",
+  "precision": "bf16 base, fp32 adapter",
+  "recipe_sha": "709469f320e919c315ecb63b1e2f481b3ba49d0ddbf776da1bc63049fb4c5aed",
+  "rollout_seed": null,
+  "sample_devices": 0,
+  "sampling": null,
+  "schedule": "constant",
+  "seed": 42,
+  "steps": 100,
+  "temperature": null,
+  "train_devices": 4,
+  "version": 1,
+  "weight_decay": 0.01
+}
