@@ -55,6 +55,13 @@ def batch_score(cache, pending, limit):
                 cache.put_score(rec["score_key"], v | z)
 
 
+def check_generation_scope(a, models):
+    check(
+        a.approval and len(models) == 1 and not a.prefix and bool(a.sandbox) == a.smoke,
+        "explicit missing keys required",
+    )
+
+
 def generate(cache, model, jobs, owner):
     from ..devices import reserve, envgpu
     from ..engine import create
@@ -379,10 +386,7 @@ def evaluate(a):
             cache.register(scope["keys"], "external/" + run)
             result["registered"] = len(scope["keys"])
         if a.mode in ("generate", "resume"):
-            check(
-                a.approval and len(models) == 1 and not a.prefix and not a.sandbox,
-                "explicit missing keys required",
-            )
+            check_generation_scope(a, models)
             approved = read(a.approval)
             check(
                 approved["weight_id"] == models[0]["weight_id"]

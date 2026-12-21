@@ -19,7 +19,29 @@ def run(tmp):
 
     result = regression(tmp)
     from src.kbat.devices import candidates
-    from src.kbat.evaluation.runner import smoke_rows
+    from src.kbat.evaluation.runner import smoke_rows, check_generation_scope
+    from types import SimpleNamespace
+    from cpu_regression import rejects
+
+    scope = SimpleNamespace(smoke=True, sandbox=tmp, prefix=None, approval=tmp / "keys")
+    check_generation_scope(scope, ["B0"])
+    for field, value in (
+        ("sandbox", None),
+        ("smoke", False),
+        ("prefix", 4096),
+        ("approval", None),
+    ):
+        bad = SimpleNamespace(**(vars(scope) | {field: value}))
+        rejects(lambda: check_generation_scope(bad, ["B0"]), "explicit missing keys")
+    rejects(
+        lambda: check_generation_scope(scope, ["B1", "B2"]), "explicit missing keys"
+    )
+    check_generation_scope(
+        SimpleNamespace(
+            smoke=False, sandbox=None, prefix=None, approval=scope.approval
+        ),
+        ["B1"],
+    )
 
     info = [["0", "GPU-A", "10", "49140", "48500", "0"]]
     check(candidates(info, [], {}).keys() == {"0"}, "idle device")
