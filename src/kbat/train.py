@@ -177,6 +177,10 @@ def diff_markdown(result):
         )
         before = (result["hardware"] | result["logical"]).get(k, [v])[0]
         rows.append(f"|{k}|{before}|{v}|{category}|")
+    if "smoke" in result:
+        rows.append(
+            "|执行范围|100 步|先 2 步，进程退出后续训至第 3 步|工程验收，保持原学习率与调度|"
+        )
     if "parent" in result:
         rows.append(f"|分叉父模型|基座|{result['parent']}|初态改变|")
     return "\n".join(rows) + "\n"

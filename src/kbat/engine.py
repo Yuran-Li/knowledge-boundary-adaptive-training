@@ -1,4 +1,4 @@
-def create(model, maxlen, training=False):
+def compatibility():
     from transformers import PreTrainedTokenizerBase
     import cachetools
 
@@ -8,6 +8,13 @@ def create(model, maxlen, training=False):
         )
     if not hasattr(cachetools.LRUCache, "_LRUCache__update"):
         cachetools.LRUCache._LRUCache__update = cachetools.LRUCache._LRUCache__touch
+
+
+def create(model, maxlen, training=False):
+    import os
+
+    os.environ["KBAT_ENGINE_CHILD"] = "1"
+    compatibility()
     from vllm import LLM, SamplingParams
     from vllm.lora.request import LoRARequest
 

@@ -14,7 +14,7 @@ def candidates(info, apps, env):
     for i, uid, used, total, free, util in info:
         if not all(v.isdigit() for v in (i, used, total, free)) or int(total) <= 0:
             continue
-        if int(free) < 0.82 * int(total) + 4096:
+        if processes[uid] or util != "0" or int(free) < 0.82 * int(total) + 4096:
             continue
         for k in (
             "CUDA_VISIBLE_DEVICES",
@@ -26,7 +26,7 @@ def candidates(info, apps, env):
             if v != "all" and i not in v.split(",") and uid not in v.split(","):
                 break
         else:
-            # acquire compares equality at two observations 5s apart. No changing tenants.
+            # Require two idle observations, including on lightly used devices.
             allowed[i] = (uid, tuple(sorted(processes[uid])))
     return allowed
 

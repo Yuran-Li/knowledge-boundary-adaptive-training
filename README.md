@@ -86,6 +86,57 @@ python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode plan
 - **套件与缓存**由 [protocol.py](src/kbat/evaluation/protocol.py) 和 [cache.py](src/kbat/evaluation/cache.py) 处理。一个槽对应一个模型、一道题的一次抽样。`formal400` 保留历史 MATH 先导题。`external` 包含 Omni、MATH500、AIME25 和 AIME26，每模型 17,920 槽。`full` 再加入 6,400 槽训练题再答。生成键绑定权重、提示、种子和解码配置。评分键另含回答、目标和规则版本，改判分规则可以复用原回答。
 - **执行与报告**由 [runner.evaluate](src/kbat/evaluation/runner.py) 调度。`plan` 预览缺口，`verify` 校验回答与终止状态并重新聚合，`report` 复用已有评分，`score` 只补缺失判分。查看 `runs/eval/<run_id>/summary.json`，对照报告另见 `report.md` 和 `contributions.json`。[metrics.py](src/kbat/evaluation/metrics.py) 按共同可判题配对比较，训练题再答与外评分别报告。各基准的限制和评分口径见[评估说明](docs/evaluation.md)。
 
+### GPU 验收和正式运行
+
+先确认设备分配和授权。所有工作树使用同一 `KBAT_DEVICE_LOCKS` 目录，`CUDA_VISIBLE_DEVICES` 显式列出获准使用的空闲物理卡号。启动前会检查两次占用和进程，任一检查失败都应等待资源释放。以下命令分别运行，每次使用全新的运行 ID。
+
+**三步验收**保留 100 步配方、恒定学习率和原顺序，仅取前三批。将 `ARM` 设为 `B1` 或 `B2`，默认分别需要 4 张训练卡加 4 张采样卡、4 张训练卡。资源不足时，三个命令均传入同一份仅调整设备数的 `--delta`。先执行计划和前两步，确认进程正常退出、`commit-002.json` 已写入，再独立执行续训。
+
+```bash
+ID="smoke-${ARM:?请指定训练臂}-$(date -u +%Y%m%dT%H%M%S%NZ)"
+python -IB scripts/kbat.py plan --smoke --arm "$ARM" &&
+python -IB scripts/kbat.py train --smoke --arm "$ARM" --run "$ID" --approved-gpu &&
+python -IB scripts/kbat.py resume --smoke --arm "$ARM" --run "$ID" --approved-gpu
+```
+
+检查 `runs/train/<ID>/` 中的 `reload.json`、`step-*.json`、`timing-*.json` 和 `checkpoint-3-*/model.json`。验收评估在下面所有 `eval` 命令上追加 `--smoke --sandbox "$NS"`，其中 `NS` 是 `runs/integration/` 下全新的绝对目录，三臂共用。只接受 B0 和三步验收清单，固定取 Verified400、Omni、MATH500 各前 4 题、前 2 个种子，不加载历史回答。核验每臂首次缺失 24 条，生成、补判后再次检查应命中 24 条。删除单条记录的测试仅可对该目录的独立副本执行。
+
+**正式训练模板**会运行 100 步，仅供另行授权的实验使用。切换训练臂时重新设置设备列表。若要断点续训，保留原 ID、代码、配置与父清单，将 `train` 改为 `resume`。
+
+```bash
+# B1 需要 8 张卡
+B1_ID="B1-$(date -u +%Y%m%dT%H%M%S%NZ)"
+python -IB scripts/kbat.py train --arm B1 --run "$B1_ID" --approved-gpu
+```
+
+```bash
+# B2 需要 4 张卡
+B2_ID="B2-$(date -u +%Y%m%dT%H%M%S%NZ)"
+python -IB scripts/kbat.py train --arm B2 --run "$B2_ID" --approved-gpu
+```
+
+**按缺口评估**先将 `MODEL` 指向一个训练端原始清单。下例默认使用正式全套件。预览仅用 CPU，记录输出的 `directory`，核对该目录下 `missing.json` 的运行 ID、权重指纹和缺失键。
+
+```bash
+EID="eval-$(date -u +%Y%m%dT%H%M%S%NZ)"
+python -IB scripts/kbat.py eval --models "${MODEL:?请设置清单路径}" --suite full --mode plan --run "$EID"
+```
+
+仅在获准补齐缺口后，用一张空闲卡执行下一条。`APPROVED` 指向经过核对、保留同一 `run` 和 `weight_id` 且仅包含获准 `keys` 的 JSON 文件。若没有缺口，直接跳到 CPU 评分和汇总。程序会重新核对缓存，跳过已有结果和在途请求。
+
+```bash
+python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode resume \
+  --run "$EID" --approval "${APPROVED:?请指定获准范围}" --approved-gpu
+```
+
+```bash
+# 仅补判已有回答，已有评分时可直接执行最后一条
+python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode score
+python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode report
+```
+
+**新增训练配置**在 `configs/train/` 下增加差异文件，通过 `changes` 写变更，通过 `allow` 逐项声明允许变更的字段。仅调整拓扑可直接参照 [topology.json](configs/train/topology.json)。改变指导或学习率时必须同时指定新的 `method_id`。先执行 `python -IB scripts/kbat.py plan --arm B1 --delta "$DELTA"` 检查差异，正式启动和续跑时传相同的 `--delta "$DELTA"`。新增损失函数或采样机制还需扩展代码并补数值回归，不能只改配置。
+
 ## 研究接管
 
 1. 先读本页，再读 [实验与证据](docs/experiments.md) 和 [环境与资源](docs/environment.md)。**研究进度只维护在 `docs/experiments.md`**，包括研究问题、历史结果、对照关系、决策依据与后续计划。

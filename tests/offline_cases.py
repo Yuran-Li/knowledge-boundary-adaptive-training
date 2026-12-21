@@ -18,6 +18,24 @@ def run(tmp):
     from cpu_regression import run as regression
 
     result = regression(tmp)
+    from src.kbat.devices import candidates
+    from src.kbat.evaluation.runner import smoke_rows
+
+    info = [["0", "GPU-A", "10", "49140", "48500", "0"]]
+    check(candidates(info, [], {}).keys() == {"0"}, "idle device")
+    check(not candidates(info, [("GPU-A", "123")], {}), "small process on GPU")
+    check(not candidates([info[0][:-1] + ["1"]], [], {}), "busy GPU")
+    check(not candidates(info, [], {"CUDA_VISIBLE_DEVICES": "1"}), "outside assignment")
+    smoke = smoke_rows()
+    cfg = config("full")
+    check(len(smoke) == 12, "fixed smoke roster")
+    for j, b in enumerate(("Verified400", "Omni", "MATH500")):
+        check(
+            [list(requests(r, cfg)) for r in smoke[4 * j : 4 * j + 4]]
+            == [list(requests(r, cfg))[:2] for r in roster(b)[:4]],
+            "smoke decoding",
+        )
+    result["smoke_requests"] = sum(len(r["seeds"]) for r in smoke)
     c = Cache()
     cfg = config("full")
     b1 = read(ROOT / "configs/baselines.json")["B1"]

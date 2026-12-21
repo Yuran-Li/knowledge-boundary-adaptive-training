@@ -266,10 +266,12 @@ class Fleet:
             c.close()
 
 
-def sampler(conn):
+def sampler(conn, smoke):
     from .engine import create
 
     llm, Params, Request = create(model, 8192, training=True)
+    if smoke:
+        conn.send(("ready", os.getpid()))
     while True:
         try:
             job = conn.recv()
@@ -299,7 +301,15 @@ def sampler(conn):
             )
             y = out.outputs[0]
             conn.send(
-                dict(key=key, token_ids=list(y.token_ids), finish=y.finish_reason)
+                dict(
+                    key=key,
+                    token_ids=list(y.token_ids),
+                    finish=y.finish_reason,
+                    adapter_sha=fp,
+                    lora_id=step,
+                    device=os.environ["CUDA_VISIBLE_DEVICES"],
+                    pid=os.getpid(),
+                )
             )
 
 
@@ -337,6 +347,11 @@ def sample(workers, net, run, cfg, step, version, xs, dest):
     for k, _, _ in items:
         data = read(slot(k))
         r = data["record"]
+        if "adapter_sha" in r:
+            check(
+                r["adapter_sha"] == fp and r["lora_id"] == step,
+                "rollout adapter version",
+            )
         ids = r["token_ids"]
         check(
             r["finish"] in ("length", "stop")
@@ -356,7 +371,7 @@ def sample(workers, net, run, cfg, step, version, xs, dest):
             "trajectory stop",
         )
         result.append(ids)
-    return result
+    return result, fp
 
 
 def launch(plan, run, resume, parent=None):
@@ -364,6 +379,8 @@ def launch(plan, run, resume, parent=None):
     cfg = plan["config"]
     n = cfg["train_devices"]
     if resume:
+        if plan.get("smoke"):
+            check(len(list(dest.glob("commit-???.json"))) == 2, "smoke requires step 2")
         check(
             read(dest / "plan.json") == plan and not (dest / "complete.json").exists(),
             "resume plan or completed",
@@ -384,11 +401,19 @@ def launch(plan, run, resume, parent=None):
                 os.environ.update(envgpu(d))
                 pipe, child = ctx.Pipe()
                 # A vLLM sampler may itself spawn an engine process.
-                p = ctx.Process(target=sampler, args=(child,), daemon=False)
+                p = ctx.Process(
+                    target=sampler, args=(child, bool(plan.get("smoke"))), daemon=False
+                )
                 p.start()
                 child.close()
                 workers.append((p, pipe))
             os.environ.update(envgpu(devices[0]))
+            if plan.get("smoke"):
+                for p, c in workers:
+                    check(
+                        c.poll(600) and c.recv() == ("ready", p.pid),
+                        "sampler initialization",
+                    )
             return loop(dest, plan, run, devices[:n], workers, parent)
         finally:
             for p, c in workers:
@@ -409,6 +434,8 @@ def launch(plan, run, resume, parent=None):
 
 def loop(dest, plan, run, devices, workers, parent):
     cfg = plan["config"]
+    smoke = plan.get("smoke")
+    started = time.monotonic()
     policy = method(cfg)
     rows, batches, _ = dataset(cfg)
     tok = AutoTokenizer.from_pretrained(str(model), local_files_only=True)
@@ -432,6 +459,8 @@ def loop(dest, plan, run, devices, workers, parent):
         eps=cfg["eps"],
     )
     commits = sorted(dest.glob("commit-???.json"))
+    if smoke:
+        check(len(commits) in (0, smoke["pause"]), "smoke resume cursor")
     for i, path in enumerate(commits, 1):
         c = read(path)
         check(
@@ -458,19 +487,70 @@ def loop(dest, plan, run, devices, workers, parent):
         random.setstate(ck["python"])
         torch.set_rng_state(ck["cpu"])
         torch.cuda.set_rng_state(ck["gpu"])
+        if smoke:
+            check(
+                torch.equal(torch.get_rng_state(), ck["cpu"])
+                and torch.equal(torch.cuda.get_rng_state(), ck["gpu"])
+                and random.getstate() == ck["python"],
+                "resume RNG",
+            )
+            check(
+                all(
+                    torch.equal(v[k].cpu(), ck["optimizer"]["state"][i][k])
+                    for i, v in opt.state_dict()["state"].items()
+                    for k in ("exp_avg", "exp_avg_sq", "step")
+                ),
+                "optimizer moments",
+            )
+            write(
+                dest / "reload.json",
+                dict(
+                    step=ck["step"],
+                    cursor=ck["cursor"],
+                    pid=os.getpid(),
+                    version=version,
+                    checkpoint=sha(path),
+                    schedule=ck["schedule"],
+                    rng_equal=True,
+                    optimizer_equal=True,
+                    states=len(opt.state),
+                ),
+                True,
+            )
+    end = (smoke["end"] if commits else smoke["pause"]) if smoke else len(batches)
     fleet = Fleet(devices, policy.online, params)
     try:
-        for step, batch in enumerate(batches[len(commits) :], len(commits) + 1):
+        if smoke:
+            for p, c in fleet.work:
+                check(fleet.read(p, c, "ready")[1] == p.pid, "training rank")
+            fleet.ready = True
+            print(
+                js(
+                    dict(
+                        event="training_ready",
+                        pid=os.getpid(),
+                        initialized=time.monotonic() - started,
+                        begin=len(commits),
+                        end=end,
+                        devices=devices,
+                    )
+                ),
+                flush=True,
+            )
+        for step, batch in enumerate(batches[len(commits) : end], len(commits) + 1):
             start = time.monotonic()
             torch.cuda.reset_peak_memory_stats()
             pairs = [policy.encode(tok, rows[j]) for j in batch["index"]]
-            ys = (
+            begin_gen = time.monotonic()
+            ys, rollout_sha = (
                 sample(
                     workers, net, run, cfg, step, version, [x for x, _ in pairs], dest
                 )
                 if policy.online
-                else [None] * len(pairs)
+                else ([None] * len(pairs), None)
             )
+            generation_s = time.monotonic() - begin_gen if policy.online else 0
+            begin_update = time.monotonic()
             jobs = [
                 (j, x, h, *policy.supervision(h, ys[j]))
                 for j, (x, h) in enumerate(pairs)
@@ -485,13 +565,52 @@ def loop(dest, plan, run, devices, workers, parent):
             norm = torch.nn.utils.clip_grad_norm_(
                 params, cfg["clip_norm"], error_if_nonfinite=True
             ).item()
+            if smoke:
+                before = vector(params)
+                if not ledger:
+                    ledger = [
+                        dict(
+                            pid=os.getpid(),
+                            device=devices[0],
+                            version=version,
+                            members=[
+                                dict(j=j, loss=loss) for j, loss in enumerate(losses)
+                            ],
+                        )
+                    ]
             opt.step()
+            extra = {}
+            if smoke:
+                delta = torch.linalg.vector_norm(vector(params) - before).item()
+                del before
+                lr = opt.param_groups[0]["lr"]
+                check(
+                    math.isfinite(delta)
+                    and delta > 0
+                    and lr == cfg["lr"]
+                    and all(opt.state[p]["step"].item() == step for p in params)
+                    and all(
+                        p.grad is None for p in net.parameters() if not p.requires_grad
+                    ),
+                    "smoke update",
+                )
+                extra = dict(
+                    loss=sum(losses) / 8,
+                    lr=lr,
+                    delta_l2=delta,
+                    pid=os.getpid(),
+                    generation_s=generation_s,
+                    update_s=time.monotonic() - begin_update,
+                    rollout_sha=rollout_sha,
+                    before=version,
+                    finite=True,
+                )
             after = fingerprint(adapter(net))
             check(
                 after != version and norm > 0 and all(math.isfinite(x) for x in losses),
                 "update failed",
             )
-            if step in (1, 50, 100):
+            if smoke or step in (1, 50, 100):
                 net.eval()
                 with torch.no_grad(), net.disable_adapter():
                     check(torch.equal(net(probe).logits, ref), "base changed")
@@ -501,6 +620,7 @@ def loop(dest, plan, run, devices, workers, parent):
                 dict(
                     step=step,
                     losses=losses,
+                    **extra,
                     norm=norm,
                     seconds=time.monotonic() - start,
                     peak=torch.cuda.max_memory_allocated(),
@@ -544,18 +664,30 @@ def loop(dest, plan, run, devices, workers, parent):
                 ),
                 True,
             )
+            if smoke:
+                trace = dict(
+                    event="step_committed",
+                    step=step,
+                    version=after,
+                    total_s=time.monotonic() - start,
+                    **extra,
+                )
+                write(dest / f"timing-{step:03}.json", trace, True)
+                print(js(trace), flush=True)
             version = after
     finally:
         fleet.close()
+    if smoke and end == smoke["pause"]:
+        return dict(paused=end, version=version)
     result = save_model(
-        dest / f"checkpoint-100-{time.time_ns()}",
+        dest / f"checkpoint-{end}-{time.time_ns()}",
         lambda p: save(net, p, version),
         dict(
             run_id=run,
             method_id=cfg["method_id"],
-            steps=100,
+            steps=end,
             config_sha=plan["config_sha"],
-            source="training",
+            source="smoke" if smoke else "training",
         ),
     )
     write(dest / "complete.json", result, True)

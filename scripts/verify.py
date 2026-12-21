@@ -591,7 +591,13 @@ def execute():
             },
             "training file isolation",
         )
+        small = run("smoke-" + a, "plan", "--arm", a, "--smoke")
+        check(
+            small.pop("smoke") == dict(pause=2, end=3) and small == p,
+            "smoke changed training recipe",
+        )
     D["cpu"] = run("cpu", OUT / "cases", script=ROOT / "tests/offline_cases.py")
+    check(D["cpu"]["regression"]["smoke_requests"] == 24, "smoke evaluation budget")
     for k in ("seed", "prompt_token_ids", "cap", "scorer_change", "conflict"):
         D["negatives"][k] = D["cpu"]["regression"][k]
     synthetic()

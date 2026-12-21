@@ -20,6 +20,15 @@ def select(cfg):
                 yield r
 
 
+def smoke_rows():
+    # Preserve native prompts, seed order, stopping budgets and score rules.
+    return [
+        r | {"seeds": r["seeds"][:2]}
+        for b in ("Verified400", "Omni", "MATH500")
+        for r in roster(b)[:4]
+    ]
+
+
 def batch_score(cache, pending, limit):
     from tokenizers import Tokenizer
 
@@ -89,6 +98,20 @@ def generate(cache, model, jobs, owner):
                 set(llm.llm_engine.list_loras()) == ({1} if adapter else set()),
                 "loaded adapter id",
             )
+            print(
+                js(
+                    dict(
+                        event="backend_loaded",
+                        weight_id=model["weight_id"],
+                        files=model["files"],
+                        base=model["base"]["revision"],
+                        adapter=model["adapter_path"],
+                        lora_ids=sorted(llm.llm_engine.list_loras()),
+                        device=ids[0],
+                    )
+                ),
+                flush=True,
+            )
             if adapter:
                 for name, v in model["files"].items():
                     check(
@@ -150,7 +173,31 @@ def evaluate(a):
         check(meta.version("vllm") == cfg["engine"]["vllm"], "engine version")
     if a.suite == "Legacy":
         cfg["engine"]["maxlen"] = 8192
-    rows = list(select(cfg))
+    if a.smoke:
+        check(
+            a.suite == "full"
+            and a.sandbox
+            and not a.evidence_dir
+            and not a.prefix
+            and a.mode != "register"
+            and not (a.sandbox / "banks.json").exists(),
+            "smoke requires isolated full suite",
+        )
+        check(
+            all(
+                m["weight_id"] == expected["B0"]["weight_id"]
+                or (m["source"] == "smoke" and m["steps"] == 3)
+                for m in models
+            ),
+            "smoke requires B0 or a new three-step checkpoint",
+        )
+        rows = smoke_rows()
+        cfg = cfg | {
+            "views": ["Verified400", "Omni", "MATH500"],
+            "smoke": {"questions": 4, "draws": 2},
+        }
+    else:
+        rows = list(select(cfg))
     if "question_order" in cfg:
         check(
             digest([r["id"] for r in rows]) == cfg["question_order"],
@@ -160,12 +207,12 @@ def evaluate(a):
         not a.prefix or all(r["cap"] == 16384 for r in rows),
         "prefix requires native 16K",
     )
-    check(not a.sandbox or a.mode == "plan", "isolated plan only")
+    check(not a.sandbox or a.smoke or a.mode == "plan", "isolated plan only")
     check(
         not any(m["source"] == "synthetic-cpu" for m in models) or a.sandbox,
         "synthetic namespace",
     )
-    if a.sandbox and not (a.sandbox / "banks.json").exists():
+    if a.sandbox and not a.smoke and not (a.sandbox / "banks.json").exists():
         rows = rows[:1]
     if a.limit:
         check(a.mode == "score" and a.limit > 0, "score limit")
@@ -349,9 +396,12 @@ def evaluate(a):
             )
             jobs = [x for x in jobs if x[0] in allowed]
             check(
-                set(cache.seals) == set(read(CONFIG / "banks.json")),
+                set(cache.seals)
+                == (set() if a.smoke else set(read(CONFIG / "banks.json"))),
                 "unresolved historical banks",
             )
+            if a.smoke:
+                check(len(allowed) <= 24 and len(jobs) <= 24, "smoke request cap")
             result["gpu_requests"] = generate(cache, models[0], jobs, run)
         write(dest / "summary.json", result)
         return result
