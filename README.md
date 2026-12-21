@@ -1,6 +1,90 @@
 # Knowledge Boundary Adaptive Training
 
-Knowledge Boundary Adaptive Training（KBAT）是工作名称。项目研究如何利用模型的自主解题行为与对外部数学指导的响应，分配监督并调节其强度，改善能力获取、巩固和保留。主线使用 Qwen3-4B-Instruct-2507，在 NuminaMath-1.5 的 2,000 道冻结训练题和 Omni-MATH Validation 上分别评估独立解题表现。论文方法名和最终贡献待定。
+Knowledge Boundary Adaptive Training（KBAT）是工作名称。项目研究如何利用模型的自主解题行为与对外部数学指导的响应，分配监督并调节其强度，改善能力获取、巩固和保留。项目使用 Qwen3-4B-Instruct-2507。Verified Zero 400 的训练和评估入口见下文。早期实验分别在 NuminaMath-1.5 的 2,000 道冻结训练题和 Omni-MATH Validation 上评估独立解题表现。论文方法名和最终贡献待定。
+
+## Verified Zero 400 一体化入口
+
+训练和 Benchmark 共用 [`scripts/kbat.py`](scripts/kbat.py)。**训练端保存的 `model.json` 可以直接传给 `eval --models`**。评估套件由 `--suite` 独立选择，训练结束后不会自动启动评估。本节命令在仓库根目录用 Bash 执行，全程离线使用 CPU。旧版 Shared R1、R2 和 D2 的说明保留在[研究接管](#研究接管)及后续章节。
+
+### 准备环境和数据
+
+使用 Python 3.12.9、Linux `libseccomp.so.2` 和[已锁定的离线依赖](docs/evaluation.md#依赖和授权边界)。数据、模型、评分器和历史缓存均在 Git 之外。**已有完整私有安装可直接跳到联合验收。** 新工作树先将 `PRIVATE_ROOT` 指向可信的完整安装根目录，将 `BASE` 指向与 [基座配置](configs/base.json) 匹配的本地 Qwen3-4B-Instruct-2507 快照，再运行一次恢复命令。
+
+```bash
+python -IB scripts/restore_private.py --source "$PRIVATE_ROOT" --base "$BASE"
+```
+
+| 本地目录 | 代码如何使用 |
+| --- | --- |
+| `data/train/verified_zero_400/v1/` | [train.dataset](src/kbat/train.py) 校验 `manifest.json`，从 `train.jsonl` 读取 id、题目和核准专家解，按 `order.json` 取批次。`answers.jsonl` 只核对摘要，训练方法看不到答案字段。 |
+| `data/benchmarks/<基准>/v1/` | [protocol.roster](src/kbat/evaluation/protocol.py) 读取固定题单、提示 token、抽样种子和判分目标。目标只用于评分。 |
+| `models/` | `location.json` 指向本机基座。`formal400/` 保存封存模型的来源记录和 B1、B2 适配器，`opsd461/` 单独保存旧版模型。 |
+| `cache/eval/`、`third_party/` | `formal`、`math` 和 `omni` 的 v1 缓存只读。新增回答与评分写入 `live.sqlite`。两版 Math-Verify 分开安装和校验。 |
+
+从原始归档重建时，依次按[训练数据导入](docs/training.md#首次准备和恢复)和[评估资源导入](docs/evaluation.md)操作。正常训练与评估只读项目内已发布的版本。若同一版本摘要不符，保留原件并核对来源，修订时发布新版本。
+
+### 一键联合验收
+
+在已提交且干净的工作树中执行。脚本会打印本次报告路径。
+
+```bash
+bash scripts/verify_train_eval.sh --cpu
+```
+
+[验收脚本](scripts/verify.py)先核对真实训练输入、批次和两臂计划，再让独立评估进程直接读取训练端导出的清单，检查两条链路。
+
+- **新清单交接**使用合成损失，在 CPU 上对一组 rank 1 的 LoRA 参数执行一步 AdamW 更新，再由正式保存接口写出 `model.json`。评估端在隔离缓存中验证新权重不会命中 B1，移动目录并改显示名后仍能命中同一权重，删除一个槽后只缺该槽。
+- **历史模型复核**由训练端从封存的 B0 基座和 B1、B2 终态导出三份清单。评估端核验实际文件与训练来源，逐槽复核 `formal400` 的 3 × 21,120 条回答并重新聚合，要求生成缺口和冲突均为零。未知判分另计。`full` 只检查扩展评估计划和缓存覆盖。
+
+查看 `runs/integration/<本次目录>/摘要.md` 和 `verification.json`。退出码为 0 且状态为 `CPU_PASS` 表示联合验收通过。若为 `INCOMPLETE` 或 `FAIL`，先查 `error` 和 `commands`，修复后重新运行。`GPU_RUNTIME=NOT_RUN` 表示真实设备加载、正式训练、在线生成和分布式恢复仍待单独授权验证。
+
+### 训练代码与配置
+
+```bash
+python -IB scripts/kbat.py audit
+python -IB scripts/kbat.py plan --arm B1
+python -IB scripts/kbat.py plan --arm B2
+python -IB scripts/kbat.py plan --arm B1 --delta configs/train/topology.json
+```
+
+`audit` 用本地 tokenizer 复查正式输入和有效 token。`plan` 展开配置，将研究变量差异列在 `logical`，将设备布局差异列在 `hardware`。加 `--out` 指定新的 JSON 文件可同时保存同名 `.diff.md`。两臂从同一 LoRA 初始化出发，按固定顺序训练 400 题两轮，全局批量 8，共 100 次更新。
+
+| 配方 | 学生输入和监督 | 在线采样 | 学习率 |
+| --- | --- | --- | --- |
+| [B1 · full_opsd](configs/train/B1.json) | 学生只看题目。冻结基座关闭 LoRA 后作为教师，额外看到完整专家解。沿同一学生回答前缀计算全词表反向 KL，方向为学生到教师。 | 每题次 1 条，最多 4,096 token，共 800 条 | 5e-6 |
+| [B2 · full_sft](configs/train/B2.json) | 学生只看题目，交叉熵覆盖专家解正文、真实 EOS 和换行，排除提示与填充。 | 无 | 5e-5 |
+
+两臂的学习率和采样方式也不同，比较时应按整套配方解释。这里的 B2 与历史 R2 B2 分属不同实验。
+
+1. [methods.py](src/kbat/methods.py) 的 `Method.encode` 分开构造学生提示和教师上下文或 SFT 目标，`Method.supervision` 返回监督序列与题权重。
+2. [runtime.py](src/kbat/runtime.py) 的 `loop` 按批取题，B1 用当前学生采样。[objectives.py](src/kbat/objectives.py) 对齐预测位置，按 128 个 token 分块计算损失，先在题内归一化，再按题序汇总梯度。每个全局批只裁剪和执行一次 AdamW 更新。
+3. [state.py](src/kbat/state.py) 的 `verify_state` 核对运行标识、配置、步数和游标。`runtime.loop` 校验提交链和断点摘要，恢复适配器、优化器和随机状态。终态由 [train.save_model](src/kbat/train.py) 保存适配器和评估清单。仅有评估清单无法恢复优化器，训练与恢复模板见[训练说明](docs/training.md#未来获准后才执行)。
+
+**只改教师指导时**，在 [methods.py](src/kbat/methods.py) 新增只接收专家解的纯函数并注册到 `GUIDANCE`。在 [configs/train/](configs/train/) 新增差异 JSON，`changes` 中填写新 `method_id` 和已注册的 `guidance`，`allow` 只列这两项。保留 B1 和 `pins.json` 原件。参照 [CPU 回归测试](tests/cpu_regression.py) 在固定轨迹上检查学生提示、指导文本、监督位置和分母。用上面的 `plan --arm B1 --delta` 指向新文件，核对差异后提交并重跑联合验收。详见[配置示例](docs/training.md#下一次只改教师指导)。
+
+### 从模型清单到 Benchmark 报告
+
+**复查封存模型**时，用 `export` 从已核验的历史终态生成清单。下面先预览 B1 的完整评估缺口，再复用三臂已有判分生成对照报告。每次使用新目录。
+
+```bash
+python -IB scripts/kbat.py versions
+mkdir -p runs/integration
+D=$(mktemp -d "$PWD/runs/integration/review.XXXXXXXX")
+python -IB scripts/kbat.py export --out "$D/refs"
+python -IB scripts/kbat.py eval --models "$D/refs/B1.json" --suite full --mode plan
+python -IB scripts/kbat.py eval --models "$D/refs/"{B0,B1,B2}.json \
+  --expect B0 B1 B2 --suite formal400 --mode report
+```
+
+**评估新模型**时，将 `MODEL` 设为训练输出 `runs/train/<run_id>/checkpoint-100-<时间戳>/model.json` 的实际路径，直接运行下面的命令。无需再次导出。`--expect` 仅用于按顺序核对已封存的基线身份。
+
+```bash
+python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode plan
+```
+
+- **模型身份**由 [handoff.py](src/kbat/handoff.py) 的 `export` 和 `consume` 共同维护，格式为 `kbat.model/1`。`manifest_sha` 标识清单原文，`weight_id` 绑定基座和适配器文件。适配器路径相对清单解析，迁移时保留相对位置。摘要不符或 LoRA 损坏会停止评估。
+- **套件与缓存**由 [protocol.py](src/kbat/evaluation/protocol.py) 和 [cache.py](src/kbat/evaluation/cache.py) 处理。一个槽对应一个模型、一道题的一次抽样。`formal400` 保留历史 MATH 先导题。`external` 包含 Omni、MATH500、AIME25 和 AIME26，每模型 17,920 槽。`full` 再加入 6,400 槽训练题再答。生成键绑定权重、提示、种子和解码配置。评分键另含回答、目标和规则版本，改判分规则可以复用原回答。
+- **执行与报告**由 [runner.evaluate](src/kbat/evaluation/runner.py) 调度。`plan` 预览缺口，`verify` 校验回答与终止状态并重新聚合，`report` 复用已有评分，`score` 只补缺失判分。查看 `runs/eval/<run_id>/summary.json`，对照报告另见 `report.md` 和 `contributions.json`。[metrics.py](src/kbat/evaluation/metrics.py) 按共同可判题配对比较，训练题再答与外评分别报告。各基准的限制和评分口径见[评估说明](docs/evaluation.md)。
 
 ## 研究接管
 
@@ -42,6 +126,8 @@ git switch -c exp/guidance-weighted-grpo
 
 ## 本机自检
 
+本节仅检查历史 R2 环境。Verified Zero 400 请运行[一键联合验收](#一键联合验收)。
+
 在仓库根运行以下命令。它不加载模型权重，不请求网络服务，也不提交任何作业。
 
 ```bash
@@ -76,7 +162,3 @@ cd "$KBAT_RUN_DIR/experiments/numina15_boundary_r2/guidance_learning_pilot/phase
 ### 恢复条件
 
 Shared R1 需要完整 round1.pt、匹配的初始化和分叉记录、各 rank 的 RNG、优化器、题目历史、池和顺序。仅有 LoRA 不能恢复。还需要冻结 2,000 题、编码及 bank、模型和 tokenizer、Phase 2 初始适配器核验、Validation 花名册及两套评分资源。D2 还要 R1 训练日志、隔离测试样例、C2 适配器、独立评估缓存及对应历史记录。脚本会照常校验，缺失时停止。运行命令及未迁移条件见实验文档。不要将已启动的旧作业切换到本目录。
-
-## Verified Zero 400 一体化入口
-
-本地集成分支的[训练交接](docs/training.md)和[评估及缓存](docs/evaluation.md)使用项目内受忽略的版本快照。准备好私有安装后运行 `bash scripts/verify_train_eval.sh --cpu`。此入口与上文历史 R2 自检分开，CPU 通过不代表 GPU 已验收。
