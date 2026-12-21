@@ -27,6 +27,15 @@ python -IB scripts/import_kbat.py omni --omni "$O"
 
 最后两条可按来源分别重跑。每次查完成回执绑定的 CHECKSUMS.sha256 和实际文件，重建临时分片，与同版逐文件比较后复用或原子发布。重建需保留 MATH 协议记录的原始 test.jsonl、旧 461 终态和 Omni 原生分片。版本冲突保留双方，须单独核对和发布新版本。扩展程序未封存时不要导入活动目录。
 
+## 自定义评估与复现
+
+[研究用法和逐步命令](../README.md#7-evaluation)覆盖初始模型、checkpoint、独立缓存、补缺和重新统计。套件文件由 `--suite` 选择。另用 `--config configs/eval/study.json` 提供扁平覆盖项，允许 suite 或 benchmarks 二选一，以及 samples、temperature、top_p、max_new_tokens、cache_namespace、gpu_id、output_dir、run_name。显式 CLI 同名参数优先。模型输入、模式、批准范围与 run ID 通过 CLI 传入。gpu_id 仅用于计划和实际生成，CPU 报告不要带它。
+
+- `--initial` 置于模型列表开头，`--adapter` 置于末尾。多模型不允许重复 weight_id。生成和补缺只接受单模型。仅 plan 会预览，其他模式须显式指定。计划和报告均会创建独立证据目录。
+- resume 需要同一模型、协议、run 和父目录，读取已批准的键集合，并取与当前缺口的交集。原始 missing.json 保留，重扫结果保存为 missing-before-*.json。实际生成后再发起 score 和 report。verify 会读取已有回答检查终止状态。
+- 特定种子、长度和解码参数进入每个生成键。变更 K 可复用相同前缀。报告按实际 K 计算，K=1 不计算双抽指标。配对差值为命令中后一个模型减前一个模型。独立 cache_namespace 不访问封存库，后续同名缓存可复用。
+- 训练、评估的每次调用保存解析配置、命令和状态。评估目录中的 reference 快照只用于核对文件字节，供下一次评估使用的清单仍是训练端原件。
+
 ## 版本和解释
 
 - configs/eval 下 formal400 为历史 21,120 槽，external 为完整外评 17,920 槽，full 加再答后为 24,320 槽。可单选 Verified400、Omni、pilot、MATH500、AIME25、AIME26、Legacy。名册、种子、模板、原始主键和目标位于 data/benchmarks/各基准/v1，pins.json 绑定摘要。先导沿用原 ID、提示和种子，只是 500 题中的成员视图。T3 历史划分未更改。
@@ -42,7 +51,7 @@ python -IB scripts/import_kbat.py omni --omni "$O"
 
 Python 3.12.9，torch 2.6.0，transformers 5.13.0，tokenizers 0.22.2，peft 0.15.2，safetensors 0.8.0，numpy 2.2.4，orjson 3.11.4，zstandard 0.23.0，vLLM 0.8.4，cachetools 6.2.2。用相同离线发行包恢复。验收需要 Linux libseccomp.so.2。评分器使用项目忽略的 third_party/mv080 和 mv090，分别校验 distribution.json。依赖版本见 [原冻结说明](dependencies.md)。仅复制独立发行包，不加载旧工程或虚拟环境私有模块。评分共享原始提取和等价规则，独立进程受资源限制。修订规则必须另建版本。
 
-下列命令仅为未来授权模板。分配一张明确可见的合规设备，跨工作树使用同一 KBAT_DEVICE_LOCKS 路径。单模型 plan 输出 missing.json 供审批，批准文件须明确 run、weight_id 和 keys，仅允许已批准且仍缺失的槽。使用计划 ID 可通过 resume 复核同一配置，独立新 ID 用 generate。不得用模板自动批准。未实跑 GPU。
+下列命令仅为未来授权模板。分配一张明确可见的合规设备，跨工作树使用同一 KBAT_DEVICE_LOCKS 路径。单模型 plan 输出 missing.json 供审批，批准文件须明确 run、weight_id 和 keys，仅允许已批准且仍缺失的槽。使用计划 ID 可通过 resume 复核同一配置，独立新 ID 用 generate。不得用模板自动批准。kbat-v1.0 的隔离 smoke 已完成真实 GPU 生成。下面是正式套件模板，未执行完整生成。
 
 ```bash
 python -IB scripts/kbat.py eval --models "$MODEL" --suite full --mode generate --run "$ID" --approval "$APPROVED" --approved-gpu

@@ -18,6 +18,9 @@ def run(tmp):
     from cpu_regression import run as regression
 
     result = regression(tmp)
+    from research_options import exercise
+
+    result["research"] = exercise(tmp)
     from src.kbat.devices import candidates
     from src.kbat.evaluation.runner import smoke_rows, check_generation_scope
     from types import SimpleNamespace

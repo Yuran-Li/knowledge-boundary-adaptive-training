@@ -173,7 +173,7 @@ def provenance(doc):
     )
 
 
-def resolve(path, doc, expected=None):
+def resolve(path, doc, expected=None, *, metadata_only=False):
     check(doc.get("schema") == SCHEMA, "unsupported schema")
     check(
         doc.get("base") == BASE
@@ -199,7 +199,11 @@ def resolve(path, doc, expected=None):
             "missing relative adapter",
         )
         a = (path.parent / doc["adapter"]).resolve()
-        files = {k: actual(a / k) for k in (CONFIG, WEIGHT)}
+        files = (
+            {k: actual(a / k) for k in (CONFIG, WEIGHT)}
+            if not metadata_only
+            else {CONFIG: actual(a / CONFIG), WEIGHT: doc["files"][WEIGHT]}
+        )
         check(files == doc.get("files"), "adapter digest mismatch")
         check_adapter(a)
     else:
@@ -223,11 +227,16 @@ def resolve(path, doc, expected=None):
         for k, v in expected.items():
             check(doc[k] == v, "baseline mismatch " + k)
     return dict(
-        base_path=str(validate_base()), adapter_path=str(a) if a else None, **doc
+        base_path=str(snapshot() if metadata_only else validate_base()),
+        adapter_path=str(a) if a else None,
+        **doc
     )
 
 
-def consume(path, expected=None):
+def consume(path, expected=None, *, metadata_only=False):
     path = Path(path).absolute()
     raw = path.read_bytes()
-    return dict(manifest_sha=digest(raw), **resolve(path, json.loads(raw), expected))
+    return dict(
+        manifest_sha=digest(raw),
+        **resolve(path, json.loads(raw), expected, metadata_only=metadata_only)
+    )

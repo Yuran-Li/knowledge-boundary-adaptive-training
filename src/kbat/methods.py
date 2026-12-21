@@ -16,17 +16,22 @@ GUIDANCE = {"full": full}
 class Method:
     online: bool
     guide: object = None
+    max_new_tokens: int = 4096
+    max_prompt_length: int = 262144
 
     def encode(self, tok, row):
         q, s = row["problem"], row["verified_solution"]
         enc = lambda t: tok.encode(t, add_special_tokens=False)
         x = enc(render(tok, q))
+        check(len(x) <= self.max_prompt_length, "prompt exceeds max_prompt_length")
         if self.online:
             context = enc(
                 render(tok, q + "\n\nAdditional guidance:\n\n" + self.guide(s))
             )
             check(
-                len(context) + 4096 <= 262144 and len(x) + 4096 <= 8192, "context limit"
+                len(context) + self.max_new_tokens <= 262144
+                and len(x) + self.max_new_tokens <= 8192,
+                "context limit",
             )
         else:
             context = enc(s + tok.eos_token + "\n")
@@ -44,7 +49,10 @@ class Method:
 
 
 def method(cfg):
+    check(not cfg["guidance"] or cfg["guidance"] in GUIDANCE, "unknown guidance")
     return Method(
         cfg["objective"] == "reverse_kl",
         GUIDANCE[cfg["guidance"]] if cfg["guidance"] else None,
+        (cfg.get("sampling") or {}).get("max_new_tokens", 4096),
+        cfg.get("max_prompt_length", 262144),
     )

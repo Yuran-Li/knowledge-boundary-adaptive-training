@@ -160,6 +160,108 @@ def stream(cache, jobs, owner, submit, receive, loaded):
 
 
 def evaluate(a):
+    import tempfile
+    from ..train import historical
+
+    if a.action == "versions":
+        return _evaluate(a)
+    paths = list(a.models or [])
+    with tempfile.TemporaryDirectory(prefix="kbat-reference-") as tmp:
+        if a.initial:
+            p = Path(tmp) / "B0.json"
+            historical("B0", p)
+            paths.insert(0, p)
+        if a.adapter:
+            ref = a.adapter / "model.json"
+            if not ref.is_file():
+                names = {
+                    "B1": ROOT / "models/formal400/B1",
+                    "B2": ROOT / "models/formal400/B2",
+                    "O461": ROOT / "models/opsd461",
+                }
+                key = next(
+                    (k for k, v in names.items() if a.adapter.resolve() == v), None
+                )
+                check(
+                    key,
+                    "--adapter requires a KBAT checkpoint directory with model.json or a sealed adapter",
+                )
+                ref = Path(tmp) / (key + ".json")
+                historical(key, ref)
+            paths.append(ref)
+        a.models = paths
+        return _evaluate(a)
+
+
+def configure(a):
+    import math
+    from ..options import identifier
+
+    opts = a.options
+    if a.benchmarks is not None:
+        views = a.benchmarks
+        check(
+            views
+            and all(isinstance(v, str) and (v in SIZES or v == "pilot") for v in views)
+            and len(set(views)) == len(views)
+            and not {"pilot", "MATH500"} <= set(views),
+            "invalid or overlapping benchmark list",
+        )
+        check(
+            "Legacy" not in views or len(views) == 1, "Legacy requires its own engine"
+        )
+        cfg = config("full") | dict(views=views)
+    else:
+        cfg = config(a.suite)
+    if cfg["views"] == ["Legacy"]:
+        cfg["engine"]["maxlen"] = 8192
+    for k in ("temperature", "top_p"):
+        if k in opts:
+            cfg["decoding"][k] = opts[k]
+    dec = cfg["decoding"]
+    check(
+        1e-4 <= dec["temperature"] < math.inf and 0 < dec["top_p"] <= 1,
+        "invalid evaluation decoding",
+    )
+    for k in ("samples", "max_new_tokens", "cache_namespace"):
+        if k in opts:
+            cfg[k] = opts[k]
+    if "cache_namespace" in opts:
+        identifier(opts["cache_namespace"])
+        check(not a.sandbox and not a.evidence_dir, "choose one isolated cache")
+    if "gpu_id" in opts:
+        check(
+            a.mode in ("plan", "generate", "resume"),
+            "gpu_id only applies to plan or generation",
+        )
+        device = str(opts["gpu_id"])
+        check(device.isdigit(), "invalid gpu_id")
+        if a.mode in ("generate", "resume"):
+            visible = os.environ.get("CUDA_VISIBLE_DEVICES", "all")
+            check(
+                visible == "all" or device in visible.split(","),
+                "gpu_id outside CUDA_VISIBLE_DEVICES",
+            )
+            os.environ["CUDA_VISIBLE_DEVICES"] = device
+    return cfg
+
+
+def configured_rows(cfg):
+    for r in select(cfg):
+        k = cfg.get("samples", len(r["seeds"]))
+        cap = cfg.get("max_new_tokens", r["cap"])
+        check(
+            1 <= k <= len(r["seeds"]),
+            "samples exceeds frozen seed range or is not positive",
+        )
+        check(
+            0 < cap <= r["cap"],
+            "max_new_tokens exceeds native budget or is not positive",
+        )
+        yield r | dict(seeds=r["seeds"][:k], cap=cap)
+
+
+def _evaluate(a):
     if a.action == "versions":
         return {
             b: dict(count=len(roster(b)), K=k, cap=c, sha=read(CONFIG / "pins.json")[b])
@@ -173,13 +275,16 @@ def evaluate(a):
     ]
     labels = a.expect or [m["weight_id"] for m in models]
     check(len(set(m["weight_id"] for m in models)) == len(labels), "duplicate model")
-    cfg = config(a.suite)
+    if a.adapter:
+        check(
+            models[-1]["adapter_path"] == str(a.adapter.resolve()),
+            "adapter directory mismatch",
+        )
+    cfg = configure(a)
     if a.mode in ("generate", "resume"):
         import importlib.metadata as meta
 
         check(meta.version("vllm") == cfg["engine"]["vllm"], "engine version")
-    if a.suite == "Legacy":
-        cfg["engine"]["maxlen"] = 8192
     if a.smoke:
         check(
             a.suite == "full"
@@ -204,7 +309,7 @@ def evaluate(a):
             "smoke": {"questions": 4, "draws": 2},
         }
     else:
-        rows = list(select(cfg))
+        rows = list(configured_rows(cfg))
     if "question_order" in cfg:
         check(
             digest([r["id"] for r in rows]) == cfg["question_order"],
@@ -221,10 +326,26 @@ def evaluate(a):
     )
     if a.sandbox and not a.smoke and not (a.sandbox / "banks.json").exists():
         rows = rows[:1]
-    if a.limit:
+    if a.limit is not None:
         check(a.mode == "score" and a.limit > 0, "score limit")
     run = a.run or f"cpu-{time.time_ns()}"
-    dest = a.sandbox / "plans" / run if a.sandbox else ROOT / "runs/eval" / run
+    from ..options import output_root, record
+
+    check(
+        "output_dir" not in a.options or not (a.sandbox or a.evidence_dir),
+        "conflicting output directories",
+    )
+    dest = (
+        a.sandbox / "plans" / run if a.sandbox else output_root(a.options, "eval") / run
+    )
+    ns = a.sandbox
+    if "cache_namespace" in cfg:
+        ns = ROOT / "runs/integration/eval-cache" / cfg["cache_namespace"]
+        check(
+            ns.resolve() == ns and not (ns / "banks.json").exists(),
+            "invalid cache namespace",
+        )
+    check(dest.resolve() == dest.absolute(), "output path alias")
     if a.sandbox:
         check(
             (ROOT / "runs/integration") in a.sandbox.resolve().parents
@@ -238,6 +359,7 @@ def evaluate(a):
             "offline evidence directory",
         )
         dest = a.evidence_dir / run
+    approved = read(a.approval) if a.approval else None
     if a.mode == "resume":
         check(
             read(dest / "config.json") == cfg and read(dest / "models.json") == models,
@@ -249,11 +371,40 @@ def evaluate(a):
         write(dest / "models.json", models)
         for j, p in enumerate(a.models):
             shutil.copyfile(p, dest / f"reference-{j}.json")
-    cache = Cache(a.sandbox)
+    record(
+        dest,
+        a,
+        dict(
+            config=cfg,
+            models=models,
+            versions={
+                v: read(CONFIG / "pins.json")["MATH500" if v == "pilot" else v]
+                for v in cfg["views"]
+            },
+            cache=str(ns or ROOT / "cache/eval"),
+            prefix=a.prefix,
+            options=a.options,
+            recipe=read(
+                CONFIG
+                / (
+                    (
+                        a.suite
+                        if a.suite in ("formal400", "external", "full")
+                        and not a.benchmarks
+                        else "full"
+                    )
+                    + ".json"
+                )
+            ),
+        ),
+    )
+    cache = Cache(ns)
     try:
         result = dict(
             run=run,
             directory=str(dest),
+            run_name=a.options.get("run_name", run),
+            cache_namespace=cfg.get("cache_namespace"),
             code=commit(),
             protocol=digest(cfg),
             banks=cache.seals,
@@ -349,7 +500,12 @@ def evaluate(a):
                 result["counts"][label] = dict(counts, reasons=dict(reasons))
         if len(models) == 1:
             write(
-                dest / "missing.json",
+                dest
+                / (
+                    "missing.json"
+                    if a.mode != "resume"
+                    else f"missing-before-{time.time_ns()}.json"
+                ),
                 dict(
                     run=run, weight_id=models[0]["weight_id"], keys=[x[0] for x in jobs]
                 ),
@@ -376,7 +532,7 @@ def evaluate(a):
                 len(models) == 1 and a.run and a.approval and not a.prefix,
                 "external scope file required",
             )
-            scope = read(a.approval)
+            scope = approved
             check(
                 scope["run"] == a.run
                 and scope["weight_id"] == models[0]["weight_id"]
@@ -387,7 +543,6 @@ def evaluate(a):
             result["registered"] = len(scope["keys"])
         if a.mode in ("generate", "resume"):
             check_generation_scope(a, models)
-            approved = read(a.approval)
             check(
                 approved["weight_id"] == models[0]["weight_id"]
                 and approved["run"] == run,
@@ -400,13 +555,16 @@ def evaluate(a):
             )
             jobs = [x for x in jobs if x[0] in allowed]
             check(
-                set(cache.seals)
-                == (set() if a.smoke else set(read(CONFIG / "banks.json"))),
+                set(cache.seals) == (set() if ns else set(read(CONFIG / "banks.json"))),
                 "unresolved historical banks",
             )
             if a.smoke:
                 check(len(allowed) <= 24 and len(jobs) <= 24, "smoke request cap")
             result["gpu_requests"] = generate(cache, models[0], jobs, run)
+        if a.mode == "resume" and (dest / "summary.json").exists():
+            shutil.copyfile(
+                dest / "summary.json", dest / f"summary-before-{time.time_ns()}.json"
+            )
         write(dest / "summary.json", result)
         return result
     finally:

@@ -593,15 +593,84 @@ def execute():
         )
         small = run("smoke-" + a, "plan", "--arm", a, "--smoke")
         check(
-            small.pop("smoke") == dict(pause=2, end=3) and small == p,
+            small.pop("smoke") == dict(pause=2, end=3)
+            and small.pop("smoke_budget")
+            == dict(steps=3, presentations=24, online=24 if a == "B1" else 0)
+            and small == p,
             "smoke changed training recipe",
         )
+        check(
+            p["config"] == read(ROOT / f"configs/train/{a}.json"),
+            "frozen defaults changed",
+        )
+    study = run(
+        "overrides",
+        "plan",
+        "--config",
+        ROOT / "configs/train/study.json",
+        "--global-batch-size",
+        "16",
+        "--learning-rate",
+        "1e-5",
+        "--epochs",
+        "3",
+        "--max-steps",
+        "51",
+    )
+    check(
+        study["steps"] == 51
+        and study["presentations"] == 816
+        and study["online"] == 1632
+        and study["accumulation"] == 8
+        and study["config"]["lr"] == 1e-5,
+        "budget or CLI precedence",
+    )
+    run(
+        "reject-sft-rollout",
+        "plan",
+        "--arm",
+        "B2",
+        "--group-size",
+        "2",
+        expected="rollout, guidance and sampling options require B1",
+    )
+    run(
+        "reject-batch",
+        "plan",
+        "--global-batch-size",
+        "12",
+        expected="global_batch_size must divide dataset size exactly",
+    )
+    run("reject-lr", "plan", "--learning-rate", "nan", expected="learning_rate")
     D["cpu"] = run("cpu", OUT / "cases", script=ROOT / "tests/offline_cases.py")
     check(D["cpu"]["regression"]["smoke_requests"] == 24, "smoke evaluation budget")
     for k in ("seed", "prompt_token_ids", "cap", "scorer_change", "conflict"):
         D["negatives"][k] = D["cpu"]["regression"][k]
     synthetic()
     historical()
+    comparison = run(
+        "research-report",
+        "eval",
+        "--initial",
+        "--adapter",
+        ROOT / "models/formal400/B1",
+        "--config",
+        ROOT / "configs/eval/study.json",
+        "--output-dir",
+        OUT / "research",
+        "--samples",
+        "1",
+        "--run",
+        "paired",
+        "--mode",
+        "report",
+    )
+    check(
+        all(x["hit"] == 2000 for x in comparison["counts"].values())
+        and len(comparison["counts"]) == 2,
+        "research paired cache",
+    )
+    D["research"] = dict(budget=study["budget"], comparison=comparison["counts"])
     check(
         D["inputs"] == inputs()
         and commit() == D["commit"]

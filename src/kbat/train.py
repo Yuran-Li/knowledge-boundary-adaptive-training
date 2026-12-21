@@ -10,6 +10,19 @@ BASELINES = read(ROOT / "configs/baselines.json")
 
 
 def dataset(cfg, root=ROOT):
+    from .budget import order_for, custom_rows
+
+    if cfg["dataset"] == DATA:
+        rows, frozen, files = frozen_dataset(cfg, root)
+        if (cfg["seed"], cfg["batch"], cfg["epochs"]) == (42, 8, 2):
+            return rows, frozen[: cfg.get("max_steps", len(frozen))], files
+    else:
+        check("data_sha256" in cfg, "dataset version")
+        rows, files = custom_rows(cfg, root)
+    return rows, order_for(rows, cfg), files
+
+
+def frozen_dataset(cfg, root=ROOT):
     check(cfg["dataset"] == DATA and cfg["manifest_sha"] == LOCK, "dataset version")
     p = local(root, "data/train/" + DATA)
     m = local(p, "manifest.json")
@@ -58,22 +71,35 @@ def plan(arm, delta=None):
         sha(path) == read(ROOT / "configs/train/pins.json")[arm],
         "baseline config digest",
     )
-    delta = delta or {}
+    delta = {} if delta is None else delta
+    check(isinstance(delta, dict), "delta must be a JSON object")
     check(set(delta) <= {"changes", "allow"}, "delta fields")
     changes = delta.get("changes", {})
+    check(
+        isinstance(changes, dict) and isinstance(delta.get("allow", []), list),
+        "delta types",
+    )
     diff = {k: [base.get(k), v] for k, v in changes.items() if base.get(k) != v}
     for k in diff:
         check(k in delta.get("allow", []), "undeclared " + k)
     hardware = {"train_devices", "sample_devices"}
     check(set(diff) <= hardware | {"lr", "guidance", "method_id"}, "unsupported change")
     cfg = base | changes
+    check(type(cfg["lr"]) in (int, float), "learning rate type")
     check(
         0 < cfg["lr"] < 1
         and cfg["method_id"]
         and (not (diff.keys() - hardware) or "method_id" in diff),
         "new method_id and valid lr required",
     )
-    check(bool(cfg["guidance"]) == (arm == "B1"), "guidance")
+    check(
+        (
+            (isinstance(cfg["guidance"], str) and bool(cfg["guidance"]))
+            if arm == "B1"
+            else cfg["guidance"] is None
+        ),
+        "guidance",
+    )
     check(
         type(cfg["lr"]) in (float, int) and isinstance(cfg["method_id"], str),
         "method and learning rate types",
@@ -97,8 +123,8 @@ def plan(arm, delta=None):
         files=files,
         steps=len(order),
         presentations=sum(len(b["ids"]) for b in order),
-        online=800 if policy.online else 0,
-        accumulation=8 // n,
+        online=len(order) * cfg["batch"] * (cfg["G_distill"] or 0),
+        accumulation=cfg["batch"] * (cfg["G_distill"] or 1) // n,
         logical={k: v for k, v in diff.items() if k not in hardware},
         hardware={k: v for k, v in diff.items() if k in hardware},
         config_sha=digest(cfg),
@@ -165,7 +191,7 @@ def audit():
 def diff_markdown(result):
     rows = [
         "# 训练配置对照",
-        f"基线 {result['source']}，提交 `{result['code']}`，数据 `{result['config']['manifest_sha']}`。",
+        f"基线 {result['source']}，提交 `{result['code']}`，数据 `{result['config'].get('manifest_sha',result['config'].get('data_sha256'))}`。",
         "|字段|基线|解析值|类别|",
         "|---|---|---|---|",
     ]
@@ -177,6 +203,12 @@ def diff_markdown(result):
         )
         before = (result["hardware"] | result["logical"]).get(k, [v])[0]
         rows.append(f"|{k}|{before}|{v}|{category}|")
+    if "budget" in result:
+        b = result["budget"]
+        rows += [
+            "",
+            f"每步 {b['global_prompt_batch_size']} 题，监督 {b['supervised_sequences_per_update']} 条，累积 {b['gradient_accumulation_steps']} 次。计划共 {b['optimizer_steps']} 步，{b['prompt_exposures']} 题次，在线生成 {b['rollout_generations']} 条。",
+        ]
     if "smoke" in result:
         rows.append(
             "|执行范围|100 步|先 2 步，进程退出后续训至第 3 步|工程验收，保持原学习率与调度|"

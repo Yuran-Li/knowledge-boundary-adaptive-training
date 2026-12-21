@@ -3,7 +3,7 @@ import math, numpy as np
 
 def metrics(x):
     k = len(x)
-    assert k > 1
+    assert k >= 1
     s = sum(r["correct"] == True for r in x)
     u = sum(r["correct"] == None for r in x)
     a = dict(s=s, u=u, lo=s / k, hi=(s + u) / k)
@@ -11,12 +11,12 @@ def metrics(x):
         return a
     t = sum(bool(r["correct"] and r["eos"]) for r in x)
     a.update(
-        strict_joint2=t * (t - 1) / (k * (k - 1)),
+        strict_joint2=t * (t - 1) / (k * (k - 1)) if k > 1 else None,
         avg=s / k,
         coverage=float(s > 0),
         strict=sum(bool(r["correct"] and r["eos"]) for r in x) / k,
-        atleast2=float(s >= 2),
-        joint2=s * (s - 1) / (k * (k - 1)),
+        atleast2=float(s >= 2) if k > 1 else None,
+        joint2=s * (s - 1) / (k * (k - 1)) if k > 1 else None,
         parsed=sum(r["parsed"] for r in x) / k,
         truncated=sum(r["truncated"] for r in x) / k,
         length=sum(r["tokens"] for r in x) / k,

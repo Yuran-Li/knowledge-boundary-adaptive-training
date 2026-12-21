@@ -1,0 +1,11 @@
+{
+  "arm": "B1",
+  "learning_rate": 0.000003,
+  "epochs": 1,
+  "global_batch_size": 8,
+  "group_size": 2,
+  "max_new_tokens": 2048,
+  "checkpoint_interval": 25,
+  "train_gpus": 4,
+  "rollout_gpus": 4
+}

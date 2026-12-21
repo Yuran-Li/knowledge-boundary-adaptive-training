@@ -11,13 +11,13 @@ from peft import (
 )
 from transformers import AutoTokenizer, AutoModelForCausalLM
 from safetensors.torch import load_file
-from .common import ROOT, read, write, sha, digest, check, js
+from .common import read, write, sha, digest, check, js
 from .handoff import validate_base, snapshot, consume, WEIGHT
 from .objectives import update_question, unpack, aggregate
 from .devices import envgpu, reserve
 from .methods import method
 from .train import save_model, dataset, diff_markdown
-from .state import verify_state, trajectory_key
+from .state import verify_state, trajectory_key, rate, sequences, rollout_seed
 
 model = snapshot()
 
@@ -26,7 +26,7 @@ def h(s):
     return digest(s.encode())
 
 
-def setup():
+def setup(cfg):
     assert torch.cuda.device_count() == 1
     random.seed(42)
     torch.manual_seed(42)
@@ -42,7 +42,7 @@ def setup():
         base,
         LoraConfig(
             r=64,
-            lora_alpha=128,
+            lora_alpha=cfg["lora"]["alpha"],
             target_modules=modules,
             lora_dropout=0.0,
             bias="none",
@@ -93,7 +93,7 @@ def calculate(net, params, payload, distill, grads):
     result = []
     for j, x, h0, y, w in payload:
         net.zero_grad(set_to_none=True)
-        loss = update_question(net, x, h0, y, distill, 8, w)
+        loss = update_question(net, x, h0, y, distill, len(grads), w)
         assert math.isfinite(loss) and all(
             p.grad is None for p in net.parameters() if not p.requires_grad
         )
@@ -115,12 +115,12 @@ def calculate(net, params, payload, distill, grads):
     return result
 
 
-def helper(conn, arm, shared, grads):
+def helper(conn, arm, shared, grads, cfg):
     import traceback
 
     try:
         torch.set_num_threads(1)
-        net, params, probe, ref = setup()
+        net, params, probe, ref = setup(cfg)
         conn.send(("ready", os.getpid()))
         while True:
             cmd = conn.recv()
@@ -171,7 +171,8 @@ def helper(conn, arm, shared, grads):
 
 
 class Fleet:
-    def __init__(self, devices, arm, params):
+    def __init__(self, devices, arm, params, cfg):
+        self.count = sequences(cfg)
         self.arm = arm
         self.ps = params
         self.work = []
@@ -182,12 +183,14 @@ class Fleet:
             return
         total = sum(v.numel() for v in params)
         self.flat = torch.empty(total, dtype=torch.float32).share_memory_()
-        self.grads = torch.empty((8, total), dtype=torch.float32).share_memory_()
+        self.grads = torch.empty(
+            (self.count, total), dtype=torch.float32
+        ).share_memory_()
         ctx = mp.get_context("spawn")
         for d in devices[1:]:
             master, peer = ctx.Pipe()
             p = ctx.Process(
-                target=helper, args=(peer, arm, self.flat, self.grads), daemon=True
+                target=helper, args=(peer, arm, self.flat, self.grads, cfg), daemon=True
             )
             before = os.environ.copy()
             try:
@@ -210,7 +213,9 @@ class Fleet:
         return res
 
     def run(self, net, version, step, jobs):
-        assert len(jobs) == 8 and [x[0] for x in jobs] == list(range(8))
+        assert len(jobs) == self.count and [x[0] for x in jobs] == list(
+            range(self.count)
+        )
         if self.width == 1:
             return None, []
         if not self.ready:
@@ -266,7 +271,7 @@ class Fleet:
             c.close()
 
 
-def sampler(conn, smoke):
+def sampler(conn, smoke, sampling, chunk_size):
     from .engine import create
 
     llm, Params, Request = create(model, 8192, training=True)
@@ -281,15 +286,26 @@ def sampler(conn, smoke):
             return
         path, fp, step, items = job
         check(sha(path / WEIGHT) == fp, "sampler adapter")
-        outputs = llm.generate(
-            [{"prompt_token_ids": x} for _, x, _ in items],
-            [
-                Params(temperature=0.7, top_p=0.8, top_k=20, seed=seed, max_tokens=4096)
-                for _, _, seed in items
-            ],
-            lora_request=Request(str(step), step, str(path)),
-            use_tqdm=False,
-        )
+        outputs = []
+        for start in range(0, len(items), chunk_size):
+            part = items[start : start + chunk_size]
+            outputs.extend(
+                llm.generate(
+                    [{"prompt_token_ids": x} for _, x, _ in part],
+                    [
+                        Params(
+                            temperature=sampling["temperature"],
+                            top_p=sampling["top_p"],
+                            top_k=sampling["top_k"],
+                            seed=seed,
+                            max_tokens=sampling["max_new_tokens"],
+                        )
+                        for _, _, seed in part
+                    ],
+                    lora_request=Request(str(step), step, str(path)),
+                    use_tqdm=False,
+                )
+            )
         check(
             set(llm.llm_engine.list_loras()) == {step} and sha(path / WEIGHT) == fp,
             "sampler loaded version",
@@ -314,6 +330,7 @@ def sampler(conn, smoke):
 
 
 def sample(workers, net, run, cfg, step, version, xs, dest):
+    cap = cfg["sampling"]["max_new_tokens"]
     folder = dest / "online"
     folder.mkdir(exist_ok=True)
     fp = save(net, folder, version)
@@ -321,7 +338,7 @@ def sample(workers, net, run, cfg, step, version, xs, dest):
         (
             trajectory_key(run, cfg, step, version, j, x),
             x,
-            cfg["rollout_seed"] + (step - 1) * 8 + j,
+            rollout_seed(cfg, step, j),
         )
         for j, x in enumerate(xs)
     ]
@@ -355,17 +372,17 @@ def sample(workers, net, run, cfg, step, version, xs, dest):
         ids = r["token_ids"]
         check(
             r["finish"] in ("length", "stop")
-            and (r["finish"] != "length" or len(ids) == 4096),
+            and (r["finish"] != "length" or len(ids) == cap),
             "rollout stop",
         )
         check(ids and min(ids) >= 0 and max(ids) < 151936, "rollout token")
         check(r["key"] == k and digest(r) == data["sha"], "trajectory state")
         check(
-            0 < len(ids) <= 4096
+            0 < len(ids) <= cap
             and not set(ids[:-1]) & {151645, 151643}
             and (
                 ids[-1] in (151645, 151643)
-                or len(ids) == 4096
+                or len(ids) == cap
                 and r["finish"] == "length"
             ),
             "trajectory stop",
@@ -374,8 +391,11 @@ def sample(workers, net, run, cfg, step, version, xs, dest):
     return result, fp
 
 
-def launch(plan, run, resume, parent=None):
-    dest = ROOT / "runs/train" / run
+def launch(plan, run, resume, parent=None, *, args):
+    from .options import record
+    from pathlib import Path
+
+    dest = Path(plan["budget"]["output_directory"])
     cfg = plan["config"]
     n = cfg["train_devices"]
     if resume:
@@ -389,10 +409,13 @@ def launch(plan, run, resume, parent=None):
         dest.mkdir(parents=True, exist_ok=False)
         write(dest / "plan.json", plan, True)
         write(dest / "experiment_config_diff.md", diff_markdown(plan), True)
-    with (dest / "run.lock").open("a") as lock, reserve(
-        n + cfg["sample_devices"]
-    ) as devices:
+    from contextlib import ExitStack
+
+    with (dest / "run.lock").open("a") as lock, ExitStack() as stack:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check(not (dest / "complete.json").exists(), "already completed")
+        record(dest, args, plan)
+        devices = stack.enter_context(reserve(n + cfg["sample_devices"]))
         validate_base()
         workers = []
         ctx = mp.get_context("spawn")
@@ -402,7 +425,14 @@ def launch(plan, run, resume, parent=None):
                 pipe, child = ctx.Pipe()
                 # A vLLM sampler may itself spawn an engine process.
                 p = ctx.Process(
-                    target=sampler, args=(child, bool(plan.get("smoke"))), daemon=False
+                    target=sampler,
+                    args=(
+                        child,
+                        bool(plan.get("smoke")),
+                        cfg["sampling"],
+                        plan["budget"]["rollout_batch_per_gpu"],
+                    ),
+                    daemon=False,
                 )
                 p.start()
                 child.close()
@@ -432,6 +462,13 @@ def launch(plan, run, resume, parent=None):
                 check(p.exitcode == 0, "online sampler exit")
 
 
+def encode_batch(policy, tok, rows, batch, cfg):
+    # Draw-major layout keeps the same prompt shard on each rank for all draws.
+    pairs = [policy.encode(tok, rows[j]) for j in batch["index"]]
+    check(len(pairs) == cfg["batch"], "incomplete global batch")
+    return pairs * (cfg["G_distill"] or 1)
+
+
 def loop(dest, plan, run, devices, workers, parent):
     cfg = plan["config"]
     smoke = plan.get("smoke")
@@ -439,7 +476,7 @@ def loop(dest, plan, run, devices, workers, parent):
     policy = method(cfg)
     rows, batches, _ = dataset(cfg)
     tok = AutoTokenizer.from_pretrained(str(model), local_files_only=True)
-    net, params, probe, ref = setup()
+    net, params, probe, ref = setup(cfg)
     check(fingerprint(adapter(net)) == cfg["initial"], "initial LoRA")
     if parent:
         from pathlib import Path
@@ -458,7 +495,14 @@ def loop(dest, plan, run, devices, workers, parent):
         weight_decay=cfg["weight_decay"],
         eps=cfg["eps"],
     )
-    commits = sorted(dest.glob("commit-???.json"))
+    check(
+        digest(batches) == plan["budget"]["order_sha256"]
+        and len(batches) == cfg["steps"],
+        "data order drift",
+    )
+    commits = sorted(
+        dest.glob("commit-*.json"), key=lambda f: int(f.stem.split("-")[-1])
+    )
     if smoke:
         check(len(commits) in (0, smoke["pause"]), "smoke resume cursor")
     for i, path in enumerate(commits, 1):
@@ -518,7 +562,7 @@ def loop(dest, plan, run, devices, workers, parent):
                 True,
             )
     end = (smoke["end"] if commits else smoke["pause"]) if smoke else len(batches)
-    fleet = Fleet(devices, policy.online, params)
+    fleet = Fleet(devices, policy.online, params, cfg)
     try:
         if smoke:
             for p, c in fleet.work:
@@ -540,7 +584,8 @@ def loop(dest, plan, run, devices, workers, parent):
         for step, batch in enumerate(batches[len(commits) : end], len(commits) + 1):
             start = time.monotonic()
             torch.cuda.reset_peak_memory_stats()
-            pairs = [policy.encode(tok, rows[j]) for j in batch["index"]]
+            pairs = encode_batch(policy, tok, rows, batch, cfg)
+            opt.param_groups[0]["lr"] = rate(cfg, step)
             begin_gen = time.monotonic()
             ys, rollout_sha = (
                 sample(
@@ -579,7 +624,12 @@ def loop(dest, plan, run, devices, workers, parent):
                         )
                     ]
             opt.step()
-            extra = {}
+            extra = dict(
+                loss=sum(losses) / len(losses),
+                lr=rate(cfg, step),
+                generation_s=generation_s,
+                update_s=time.monotonic() - begin_update,
+            )
             if smoke:
                 delta = torch.linalg.vector_norm(vector(params) - before).item()
                 del before
@@ -595,7 +645,7 @@ def loop(dest, plan, run, devices, workers, parent):
                     "smoke update",
                 )
                 extra = dict(
-                    loss=sum(losses) / 8,
+                    loss=sum(losses) / len(losses),
                     lr=lr,
                     delta_l2=delta,
                     pid=os.getpid(),
@@ -636,19 +686,38 @@ def loop(dest, plan, run, devices, workers, parent):
                 config=cfg,
                 step=step,
                 cursor=step,
-                method={"presentations": 8 * step},
+                method={"presentations": cfg["batch"] * step},
                 sampler=step,
                 version=after,
                 adapter=adapter(net),
                 optimizer=opt.state_dict(),
-                schedule=dict(step=step, kind="constant", lr=cfg["lr"]),
+                schedule=dict(step=step, kind=cfg["schedule"], lr=rate(cfg, step)),
                 cpu=torch.get_rng_state(),
                 gpu=torch.cuda.get_rng_state(),
                 python=random.getstate(),
             )
-            path = dest / (
-                f"epoch-{step//50}.pt" if step % 50 == 0 else f"state-{step%2}.pt"
+            keep = (
+                cfg.get("checkpoint_interval")
+                and step % cfg["checkpoint_interval"] == 0
             )
+            epoch_end = step % plan["budget"]["steps_per_epoch"] == 0
+            path = dest / (
+                f"saved-{step}.pt"
+                if keep
+                else f"epoch-{batch['epoch']}.pt" if epoch_end else f"state-{step%2}.pt"
+            )
+            if keep and step < end:
+                save_model(
+                    dest / f"checkpoint-{step}-{time.time_ns()}",
+                    lambda p: save(net, p, after),
+                    dict(
+                        run_id=run,
+                        method_id=cfg["method_id"],
+                        steps=step,
+                        config_sha=plan["config_sha"],
+                        source="training",
+                    ),
+                )
             torch.save(state, dest / "pending.pt")
             (dest / "pending.pt").replace(path)
             write(
@@ -664,6 +733,23 @@ def loop(dest, plan, run, devices, workers, parent):
                 ),
                 True,
             )
+            with (dest / "training.jsonl").open("a") as log:
+                print(
+                    js(
+                        dict(
+                            step=step,
+                            epoch=batch["epoch"],
+                            loss=extra["loss"],
+                            lr=extra["lr"],
+                            norm=norm,
+                            online=len(jobs) if policy.online else 0,
+                            effective=sum(len(j[3]) for j in jobs),
+                            total_s=time.monotonic() - start,
+                            version=after,
+                        )
+                    ),
+                    file=log,
+                )
             if smoke:
                 trace = dict(
                     event="step_committed",
