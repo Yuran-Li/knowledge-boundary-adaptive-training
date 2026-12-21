@@ -6,7 +6,7 @@ sys.path.insert(0, str(root))
 
 
 def main():
-    from src.kbat.common import ROOT, check, read, write, js, digest
+    from src.kbat.common import ROOT, check, read, write, js
 
     p = argparse.ArgumentParser()
     p.add_argument(
@@ -42,6 +42,7 @@ def main():
     p.add_argument("--approval", type=Path)
     p.add_argument("--prefix", type=int, choices=[4096, 8192])
     p.add_argument("--sandbox", type=Path)
+    p.add_argument("--evidence-dir", type=Path)
     a = p.parse_args()
     gpu = a.action in ("train", "resume") or (
         a.action == "eval" and a.mode in ("generate", "resume")

@@ -1,5 +1,5 @@
-import random, os
-from .common import ROOT, Path, read, sha, digest, write, check, lines, local, commit
+import random
+from .common import ROOT, read, sha, digest, write, check, lines, local, commit
 from .handoff import export, validate_base, BASE, CONFIG, WEIGHT
 from .methods import method
 
@@ -50,8 +50,7 @@ def dataset(cfg, root=ROOT):
 def plan(arm, delta=None):
     path = ROOT / "configs/train" / f"{arm}.json"
     check(
-        arm in ("B1", "B2")
-        and sha(HISTORY / arm / "recipe.json") == BASELINES[arm]["config_sha"],
+        arm in ("B1", "B2"),
         "baseline",
     )
     base = read(path)

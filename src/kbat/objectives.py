@@ -57,3 +57,16 @@ def update_question(model, x, h, y, distill, denom, weight=1.0):
         total += loss.detach().item()
     student.backward(leaf.grad)
     return total
+
+
+def unpack(flat, params):
+    pieces = flat.split([p.numel() for p in params])
+    return [v.view_as(p) for v, p in zip(pieces, params, strict=True)]
+
+
+def aggregate(grads, params):
+    total = grads[0].to(params[0].device, copy=True)
+    for i in range(1, len(grads)):
+        total.add_(grads[i].to(total.device))
+    for p, g in zip(params, unpack(total, params), strict=True):
+        p.grad = g

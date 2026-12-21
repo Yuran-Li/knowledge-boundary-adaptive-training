@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.kbat.common import ROOT, read, sha, digest, write, check, lines, local, js
-from src.kbat.handoff import BASE, CONFIG, WEIGHT, check_adapter, identity
+from src.kbat.handoff import BASE, check_adapter, identity
 
 
 def seal(root, complete):

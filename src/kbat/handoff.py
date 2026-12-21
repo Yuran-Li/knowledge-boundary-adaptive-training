@@ -40,7 +40,15 @@ def check_adapter(p):
     c = read(p / CONFIG)
     check(
         c.get("peft_type") == "LORA"
-        and c.get("base_model_name_or_path") in (BASE["id"], str(snapshot()))
+        and (
+            c.get("base_model_name_or_path") == BASE["id"]
+            or Path(c.get("base_model_name_or_path", "")).parts[-3:]
+            == (
+                "models--" + BASE["id"].replace("/", "--"),
+                "snapshots",
+                BASE["revision"],
+            )
+        )
         and c.get("revision") in (None, BASE["revision"]),
         "adapter/base incompatible",
     )

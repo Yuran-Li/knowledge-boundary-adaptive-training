@@ -1,0 +1,48 @@
+{
+  "views": [
+    "Verified400",
+    "Omni",
+    "pilot",
+    "AIME25",
+    "AIME26"
+  ],
+  "version": 1,
+  "decoding": {
+    "frequency_penalty": 0.0,
+    "ignore_eos": false,
+    "n": 1,
+    "presence_penalty": 0.0,
+    "repetition_penalty": 1.0,
+    "skip_special_tokens": true,
+    "temperature": 0.7,
+    "top_k": 20,
+    "top_p": 0.8
+  },
+  "engine": {
+    "dtype": "bfloat16",
+    "vllm": "0.8.4",
+    "engine_seed": 42,
+    "eos": [
+      151645,
+      151643
+    ],
+    "maxlen": 17245,
+    "max_num_seqs": 32
+  },
+  "scorers": {
+    "Verified400": "formal400-mv080-blind-v1",
+    "Omni": "external-mv090-boxed-v1",
+    "MATH500": "external-mv090-boxed-v1",
+    "AIME25": "external-aime-v1",
+    "AIME26": "external-aime-v1",
+    "Legacy": "omni-val-v1"
+  },
+  "bootstrap": {
+    "seed": 42,
+    "n": 10000,
+    "percentiles": [
+      2.5,
+      97.5
+    ]
+  }
+}

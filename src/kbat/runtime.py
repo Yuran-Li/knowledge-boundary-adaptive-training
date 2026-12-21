@@ -13,7 +13,7 @@ from transformers import AutoTokenizer, AutoModelForCausalLM
 from safetensors.torch import load_file
 from .common import ROOT, read, write, sha, digest, check, js
 from .handoff import validate_base, snapshot, consume, WEIGHT
-from .objectives import update_question
+from .objectives import update_question, unpack, aggregate
 from .devices import envgpu, reserve
 from .methods import method
 from .train import save_model, dataset
@@ -87,19 +87,6 @@ def save(net, dirpath, expected):
 
 def vector(params):
     return torch.cat([x.detach().view(-1) for x in params])
-
-
-def unpack(flat, params):
-    pieces = flat.split([p.numel() for p in params])
-    return [v.view_as(p) for v, p in zip(pieces, params, strict=True)]
-
-
-def aggregate(grads, params):
-    total = grads[0].to(params[0].device, copy=True)
-    for i in range(1, len(grads)):
-        total.add_(grads[i].to(total.device))
-    for p, g in zip(params, unpack(total, params), strict=True):
-        p.grad = g
 
 
 def calculate(net, params, payload, distill, grads):
