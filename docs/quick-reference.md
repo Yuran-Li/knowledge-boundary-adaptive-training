@@ -16,7 +16,7 @@ python -IB scripts/kbat.py plan --config configs/train/study.json --train-gpus 2
 
 ## 训练与恢复
 
-先设置本机共用 `KBAT_DEVICE_LOCKS` 和明确获分配的物理卡。下列命令中 `train`、`resume` 需要 GPU。B1 先列 4 张训练卡再列 4 张采样卡，B2 只列 4 张训练卡。保留 ID 以便定位产物，恢复时沿用同一 ID 和参数。
+本机默认共用项目根目录下的 `runs/locks/`，其他环境可用 `KBAT_DEVICE_LOCKS` 指定共享锁目录。先确认已获分配的物理卡。下列命令中 `train`、`resume` 需要 GPU。B1 先列 4 张训练卡再列 4 张采样卡，B2 只列 4 张训练卡。保留 ID 以便定位产物，恢复时沿用同一 ID 和参数。
 
 ```bash
 B1_ID="opsd-$(date -u +%Y%m%dT%H%M%S%NZ)"

@@ -1,6 +1,6 @@
 # KBAT 离线评估
 
-在本地集成工作树根执行。Python 环境与私有安装准备见下文。下列命令在 CPU 上运行，生成独立报告目录。将 MODEL 指向新训练产物的原文件即可复用相同的缺口预览。
+在 `knowledge-boundary-adaptive-training` 项目根目录执行。Python 环境与私有安装准备见下文。下列命令在 CPU 上运行，生成独立报告目录。将 MODEL 指向新训练产物的原文件即可复用相同的缺口预览。
 
 ```bash
 python -IB scripts/kbat.py versions

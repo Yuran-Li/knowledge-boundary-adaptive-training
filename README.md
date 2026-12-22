@@ -8,7 +8,7 @@ KBAT 研究如何根据模型独立解题与接受指导时的表现分配数学
 
 ## 2. Quick Start
 
-在含有 `scripts/kbat.py` 的项目根目录用 Bash 执行。若只看到旧接管说明，用 `git worktree list` 找到 `refactor/train-eval-v1` 的工作树，进入该目录。不要在其他作业运行的目录切分支。
+在 VS Code 或 Codex 中打开 **`knowledge-boundary-adaptive-training` 项目根目录**。本机的 `main` 已包含 v1.1。本文的路径均相对本目录，所有命令均在这里用 Bash 执行。训练、评估与自检不需要进入其他工作树。
 
 使用 Linux、`libseccomp.so.2`、Python 3.12.9 和[已核对的依赖版本](docs/evaluation.md#依赖和授权边界)。本机使用已准备的 Conda `base` 环境，其他机器请激活安装相同依赖的环境。
 
@@ -18,16 +18,17 @@ python -V
 python -IB scripts/kbat.py --help
 ```
 
-Git 不包含数据、权重、缓存和评分器。已有私有安装可跳过恢复。新工作树先设 `PRIVATE_ROOT` 为可信完整安装根目录，`BASE` 为符合 [configs/base.json](configs/base.json) 的本地快照目录，执行一次下列命令。
+**本机已备齐私有资源，可直接运行下一节的 CPU 示例。** 基座快照由 `models/location.json` 定位，数据、adapter、评分器和历史缓存分别在 `data/`、`models/`、`third_party/` 和 `cache/eval/`。Git 不包含这些私有资源。仅在新机器首次安装时先设 `PRIVATE_ROOT` 为可信完整安装根目录，`BASE` 为符合 [configs/base.json](configs/base.json) 的本地快照目录，执行一次下列命令。
 
 ```bash
 python -IB scripts/restore_private.py --source "${PRIVATE_ROOT:?指定已有安装}" --base "${BASE:?指定基座快照}"
 ```
 
-**最短 CPU 示例**。第一条的 `budget` 是训练计划。第二条只重算初始模型在 MATH500 每题第一个种子上的已有成绩，输出 JSON 中的 `directory` 指向报告目录。
+**最短 CPU 示例**。训练 `plan` 的 `budget` 给出预算。评估 `plan` 预览 MATH500 首个种子的缓存覆盖，`report` 重算已有成绩。输出 JSON 中的 `directory` 指向各自的运行目录。
 
 ```bash
 python -IB scripts/kbat.py plan --arm B1
+python -IB scripts/kbat.py eval --initial --benchmarks MATH500 --samples 1 --mode plan
 python -IB scripts/kbat.py eval --initial --benchmarks MATH500 --samples 1 --mode report
 ```
 
@@ -62,10 +63,10 @@ python -IB scripts/kbat.py plan --arm B1 --run "$B1_ID" --out "runs/plans/$B1_ID
 python -IB scripts/kbat.py plan --arm B2 --run "$B2_ID" --out "runs/plans/$B2_ID.json"
 ```
 
-**以下 train、resume 和生成命令会使用 GPU**。在同一个 Bash 会话按需执行。先取得空闲设备分配，将 `B1_GPUS`、`B2_GPUS` 设为相应数量的物理卡号，逗号分隔，无空格，训练卡在前。跨工作树共享同一锁目录，按站点约定设置 `KBAT_DEVICE_LOCKS`。程序检查可见范围、空闲状态和互斥锁。一次运行使用一个新 ID，已有目录会拒绝创建。
+**以下 train、resume 和生成命令会使用 GPU**。在同一个 Bash 会话按需执行。先取得空闲设备分配，将 `B1_GPUS`、`B2_GPUS` 设为相应数量的物理卡号，逗号分隔，无空格，训练卡在前。本机统一使用本项目根目录下的 `runs/locks/`。其他设备分配环境可预先指定共用的 `KBAT_DEVICE_LOCKS`。程序检查可见范围、空闲状态和互斥锁。一次运行使用一个新 ID，已有目录会拒绝创建。
 
 ```bash
-export KBAT_DEVICE_LOCKS="${KBAT_DEVICE_LOCKS:?指定本机共用锁目录}"
+export KBAT_DEVICE_LOCKS="${KBAT_DEVICE_LOCKS:-$PWD/runs/locks}"
 CUDA_VISIBLE_DEVICES="${B1_GPUS:?分配4张训练卡和4张采样卡}" python -IB scripts/kbat.py train --arm B1 --run "${B1_ID:?先生成计划}" --approved-gpu
 ```
 
@@ -119,6 +120,7 @@ CUDA_VISIBLE_DEVICES="${B2_GPUS:?分配4张训练卡}" python -IB scripts/kbat.p
 
 ```bash
 python -IB scripts/kbat.py plan --arm B1 --learning-rate 3e-6
+python -IB scripts/kbat.py plan --arm B1 --global-batch-size 16 --group-size 2 --epochs 3 --max-new-tokens 2048
 python -IB scripts/kbat.py plan --arm B2 --global-batch-size 16
 python -IB scripts/kbat.py plan --arm B1 --group-size 2
 python -IB scripts/kbat.py plan --arm B2 --epochs 3 --max-steps 120

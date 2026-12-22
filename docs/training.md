@@ -1,6 +1,6 @@
 # Verified Zero 400 训练与交接
 
-在本地集成工作树根用 Python 3.12.9 和已准备好的私有快照执行。复查不需要旧项目环境变量。以下 CPU 命令不会训练或启动推理服务。
+在 `knowledge-boundary-adaptive-training` 项目根目录用 Python 3.12.9 和已准备好的私有快照执行。复查不需要旧项目环境变量。以下 CPU 命令不会训练或启动推理服务。
 
 ```bash
 bash scripts/verify_train_eval.sh --cpu
@@ -21,7 +21,7 @@ python -IB scripts/isolated.py "$d/trace.json" tests/offline_cases.py "$d"
 
 ## 入口审计
 
-本次对照的原项目目录检出 `analysis/phase7b-truncation-recovery`（6c51313）。该版本的 README 以接管为主，缺少 scripts/kbat.py、训练和评估指南及统一配置。补充交付前，本地 main 和 refactor/train-eval-v1 同为 f3175e5，已有独立清单、plan、差异白名单、恢复、增量缓存与统计。[旧首页](legacy-readme.md) 保留当时用法。
+正式科研入口为项目根目录的 `main`，已包含 `kbat-v1.1`。以下为历史审计记录。归位前原项目目录曾检出 `analysis/phase7b-truncation-recovery`（6c51313）。该版本的 README 以接管为主，缺少 scripts/kbat.py、训练和评估指南及统一配置。补充交付前，本地 main 和 refactor/train-eval-v1 同为 f3175e5，已有独立清单、plan、差异白名单、恢复、增量缓存与统计。[旧首页](legacy-readme.md) 保留当时用法。
 
 - 旧 `--delta` 可改设备、学习率、指导和 method_id，需显式 allow。旧 `--seed` 只控制 tiny。题批 8、分片梯度槽数、在线长度 4096、种子与调度、部分优化器和 LoRA 选项在运行层写死。评估依赖套件默认解码与原生种子，没有通用覆盖入口。
 - 现用 [参数表](../README.md#5-hyperparameters) 和 [速查](quick-reference.md)。`options.parse_options` 校验训练或评估的扁平 JSON 和 CLI，`train.plan` 校验封存摘要，`budget.resolve` 用同一份数据顺序推导预算，`runtime.launch` 直接接收该计划。自定义训练集必须另建版本。缺少正式快照时需先恢复本地安装。
