@@ -27,8 +27,32 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 |7A · G2 · Auxiliary SFT with Continued OPSD|COMPLETED|较 C2 提高 P 组平均获取，保留与外部验证未过门槛。维持 C2 为主对照|
 |7B · Truncation Recovery Diagnostic|COMPLETED|在共同评分题上，延长预算部分缩小 Numina 差距。G2 仍有终止问题和保留损失，维持 C2 主对照|
 |7 · Proposed Method|待实验决定|基于 6A–6C 实际暴露的局限决定研究方案|
+|512 题 · KL 方向与在线 Mixed 路由|COMPLETED|四组 Level 1 及 CPU 核验完成。保留 B0 为性能基线，M1 为后续训练对照候选|
 
 **2026-12-18 多伦多时间**，D2、E2 和 G2 的正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。G2 与固定前缀续写诊断已完成，见下文 Phase 7A、7B。
+
+## 512 题 · KL 方向与在线 Mixed 路由
+
+**2026-12-23，多伦多时间。** 四组从 Qwen3-4B-Instruct-2507 的同一 B0 和未训练 LoRA 独立启动，B0 的 weight_id 为 `3277a0ba7863748edf136b573c4f32e5b8bff837b06e053353ef1464d54377fc`。冻结数据 `mixed_zero_512/v1` 的 manifest SHA-256 为 `95d84ad81bad173e67f543faaaf3d2e3bee5b10791101818265b0e5be8918f01`。Verified Zero 256 题历史八抽全败。Observed Mixed 256 题中 244 题实抽八次，只有 113 题八抽均可判，另 12 题实抽四次。历史标签只用于选题和配批，缺失不计失败。
+
+各组同序训练一轮，每步 16 题，每题在线四抽，共 32 步。OPSD 的冻结教师可见完整解，师生在教师 Top-128 内重归一化，逐项单侧裁剪上限 0.06。M0、M0-F 全量 OPSD，M1、M1-F 仅在当步同组四抽答对一至三次时使用 GRPO，分别路由 196、171 题。后缀 F 表示仅将 OPSD 从 Reverse KL 改为 Forward KL。首批同态缓存复用，后续按各自策略采样。未独立测评训练集。
+
+|模型|Omni 4K Avg@2 (%)|8K Avg@2 (%)|8K Pass@2 (%)|8K Avg@2 相对 B0 及 95% 区间（百分点）|
+|---|---:|---:|---:|---:|
+|B0|43.50|53.30|59.40|参照|
+|M0|42.30|53.10|59.00|−0.20 [−2.60, +2.10]|
+|M1|43.80|53.81|61.12|+0.60 [−1.70, +3.01]|
+|M0-F|40.40|53.80|59.60|+0.50 [−1.70, +2.70]|
+|M1-F|42.80|54.30|60.20|+1.00 [−1.20, +3.20]|
+
+**主结果。** Omni 500 题两抽，8K Avg@2 为主指标。M1 有一条 8K 评分超时，涉及该项的配对限 499 题。题级联合 bootstrap 固定抽次、预算和模型的对应关系，PCG64 种子 42，重抽 10,000 次。原主比较 M1 − M0 为 +0.60 [−1.70, +2.91] 点，新增主比较 M0-F − M0 为 +0.70 [−1.50, +2.90] 点，交互为 −0.10 [−3.61, +3.41] 点。M1-F 点估计最高，四组相对 B0 均无明确增益。M0-F 从 4K 到 8K 提高 13.40 点，但其 4K 比 B0 低 3.10 点。
+
+**局限和判断。** MATH 只取原先导 100 题，AIME 2025 和 2026 各 30 题，均三抽。4K 使用原始 token 前缀，B0 全部复用。AIME 对终答格式敏感，放宽标签空白的诊断不替换主分。单训练种子、开发集重复使用及未校正多重比较限制推断。保留 B0，若后续需要训练对照，优先考虑 4K Avg 和 8K Pass 较高的 M1。待验证的问题是在保持 4K 答案交付率的条件下，在线 Mixed 使用 GRPO 能否在独立样本和不同训练种子上稳定提高 8K Avg@2。未启动后续实验。
+
+**运行和证据。** brandon，8 张 RTX 6000 Ada，训练与采样各四卡。Python 3.12.9、PyTorch 2.6.0、vLLM 0.8.4、Transformers 5.13.0、PEFT 0.15.2。训练沿用 formal400、Math-Verify 0.8.0 和匿名复核，外评沿用 Math-Verify 0.9.0 与 AIME 整数标签。合计 48.33 GPU 卡时。CPU 从落盘记录复算指标与配对统计，未重复判分。
+
+- Reverse 运行 [mixed-zero512-m0-m1-level1-v1](../runs/research/mixed-zero512-m0-m1-level1-v1/INDEX.md)，代码 `7b82b1e709f71115c583ae24d46e287463f8b718`，[完成回执](../runs/research/mixed-zero512-m0-m1-level1-v1/LEVEL1_COMPLETE.json)。
+- Forward 运行 [mixed-zero512-forward-level1-v1](../runs/research/mixed-zero512-forward-level1-v1/INDEX.md)，代码 `dde04117c2dce8fb154399fb3d24201cf1bbab59`，[联合报告](../runs/research/mixed-zero512-forward-level1-v1/REPORT.md)、[独立核验](../runs/research/mixed-zero512-forward-level1-v1/VALIDATION.json)、[完成回执](../runs/research/mixed-zero512-forward-level1-v1/COMPLETE.json)。
 
 ## 研究演进与证据
 
