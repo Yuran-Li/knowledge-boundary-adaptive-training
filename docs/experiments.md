@@ -31,6 +31,12 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 
 **2026-12-18 多伦多时间**，D2、E2 和 G2 的正式训练、独立评估及配对分析均完成。见 [6A–6B 联合分析](#phase-6a6b-联合分析)。此前提出的均权对照仍未实施。G2 与固定前缀续写诊断已完成，见下文 Phase 7A、7B。
 
+## Qwen Mixed+Zero 512 · Omni-MATH Rule 固定八抽
+
+2026-12-23，brandon 上的 `qwen-m1-omni1500-k8-v1` 已完成独立 CPU 验收。沿用 Qwen3-4B-Instruct-2507 和第 32 步权重，仅补 M1 第 3–8 抽 9,000 条，复用 27,000 条。全部 1,500 题均有原件，5 个历史超时视图集中在同一题，无新增未知。耗用 8.368 GPU 小时。
+
+8K 共同完整 1,499 题，B0、M1、M1-F 的 Avg@8 分别为 53.29%、53.77%、53.95%，Pass@8 为 69.51%、69.51%、69.11%。M1 相对 B0 净增 58 抽，配对差 +0.48 [−0.18, 1.18] 个百分点，净覆盖为零。M1-F 相对 M1 的前两抽差为 +1.47，第 3–8 抽为 −0.24，合计 +0.18 [−0.46, 0.83] 个百分点。现有证据不足以确认 Forward KL 优于 Reverse KL。该开发题单已多次使用，题级区间不包含训练种子波动。详见 [报告](../runs/research/qwen-m1-omni1500-k8-v1/REPORT.md)、[统一外评](../runs/research/qwen-m1-omni1500-k8-v1/EXTERNAL_EVAL.md) 和 [验收索引](../runs/research/qwen-m1-omni1500-k8-v1/INDEX.md)。
+
 ## 512 题 · KL 方向与在线 Mixed 路由
 
 **2026-12-23，多伦多时间。** 四组从 Qwen3-4B-Instruct-2507 的同一 B0 和未训练 LoRA 独立启动，B0 的 weight_id 为 `3277a0ba7863748edf136b573c4f32e5b8bff837b06e053353ef1464d54377fc`。冻结数据 `mixed_zero_512/v1` 的 manifest SHA-256 为 `95d84ad81bad173e67f543faaaf3d2e3bee5b10791101818265b0e5be8918f01`。Verified Zero 256 题历史八抽全败。Observed Mixed 256 题中 244 题实抽八次，只有 113 题八抽均可判，另 12 题实抽四次。历史标签只用于选题和配批，缺失不计失败。
