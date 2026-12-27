@@ -1,0 +1,79 @@
+{
+  "G_route": 8,
+  "K_eval": null,
+  "K_screen": 8,
+  "adamw_betas": [
+    0.9,
+    0.999
+  ],
+  "batch": 16,
+  "cap": 0.06,
+  "clip_norm": 0.1,
+  "dataset": "kbat_1024_three_strata/v1",
+  "epochs": 1,
+  "eps": 1e-08,
+  "grpo": {
+    "correction": null,
+    "epochs": 1,
+    "eps_after_std": 1e-06,
+    "kl_clip": [
+      -10,
+      10
+    ],
+    "logratio": [
+      -20,
+      20
+    ],
+    "low_var_kl": 0.001,
+    "negative_dual_clip": 3,
+    "old": "R1/C2 pre-update lp.detach(), same actor forward, unfiltered T=1",
+    "ratio": [
+      0.8,
+      1.2
+    ],
+    "std_correction": 1
+  },
+  "logits_chunk": 128,
+  "lora": {
+    "alpha": 128,
+    "dropout": 0.05,
+    "rank": 64,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "loss_k": 128,
+  "lr": 5e-06,
+  "manifest_sha": "65b4e0acb864cc9371fedd69a076abf59959f01755ad8d65cc114a4234f19512",
+  "mask": "response",
+  "microbatch": 1,
+  "normalization": "token/valid_per_question/active_questions",
+  "objective": "absorb",
+  "optimizer": "fused AdamW",
+  "precision": "bf16 base, fp32 adapter",
+  "recipe_sha": "6c638a2792aedc80123062563f05fbd6083ee6eda57c590d6de2e7758f1e7784",
+  "reward_version": "Native-Minimal",
+  "rollout_seed": 100000,
+  "route": "B",
+  "sample_devices": 4,
+  "sampling": {
+    "max_new_tokens": 8192,
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 0.95
+  },
+  "schedule": "linear",
+  "seed": 42,
+  "steps": 64,
+  "temperature": 1,
+  "train_devices": 4,
+  "version": 1,
+  "weight_decay": 0.0,
+  "wrapper": "\n\nReference mathematical information (check and adapt as needed to solve independently):\n\n"
+}

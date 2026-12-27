@@ -1,3 +1,55 @@
+# KBAT 1024 外评与增量复用
+
+[首页](../README.md) · [数据与查重](data.md) · [方法](baselines.md) · [Level 1](../configs/kbat1024/level1.json) · [Level 2](../configs/kbat1024/level2.json)
+
+## 评估封存模型
+
+在本分支根目录按以下方式运行。B0 和 LoRA 走同一个导出器。禁止按模型显示名、最新目录或缺失权重回退 B0。
+
+```bash
+python -IB scripts/kbat.py models list --model gemma3-4b-it
+run=gemma3-4b-it-1024-p1-native-minimal-b-g8-8k-level1-v1
+refs=runs/integration/refs-1024-v1/gemma3-4b-it
+for method in initial m1 m1-f grpo; do
+  python -IB scripts/kbat.py export --model gemma3-4b-it --run-id "$run" --method "$method" --out "$refs/$method.json"
+done
+python -IB scripts/kbat.py eval --model-manifest "$refs/"{initial,m1,m1-f,grpo}.json --suite level1 --cache-only --no-rescore
+python -IB scripts/kbat.py eval --model-manifest "$refs/grpo.json" --suite level2 --plan
+```
+
+训练结束后使用 `final/model.json` 原件。`kbat.model/1` 保留原生 weight_id、adapter 配置与权重摘要、底座 revision、tokenizer 和模板。`baseline` 补充 1024 数据与方法指纹、来源、消费和成功更新数。先验证清单、架构、LoRA 层与文件，再查缓存。历史 B0 的原生来源可追溯到早期 Initial，无训练 adapter，必须经 1024 注册绑定才能进入本套件。
+
+## 名册、停止与判分
+
+| Benchmark | L1 问题 × K | L2 问题 × K | 本地判分 |
+|---|---|---|---|
+| Omni-MATH Rule | 500 × 2 | 1,500 × 8 | external-mv090-boxed-v1 |
+| MATH-500 | 100 × 3 | 500 × 8 | external-mv090-boxed-v1 |
+| AIME 2025 | 30 × 3 | 30 × 8 | aime_int_v2 |
+| AIME 2026 | 30 × 3 | 30 × 8 | aime_int_v2 |
+| OlympiadBench | 无 | 674 × 8 | 正式本地 AutoScoringJudge 适配 |
+| Minerva Math | 无 | 272 × 8 | 正式 F.5 适配 |
+
+L1 每模型 1,480 槽，L2 每模型 24,048 槽。先导是全量中精确的 ID 和抽号视图。两套都使用裸题，温度 0.7、top-p 0.8、top-k 20、8,192 新 token。Qwen B0 在原四基准复用 16K 原生记录的兼容前缀，其余来源在 `native_caps` 逐一计数。取同一轨迹的前 4,096 或 8,192 个原始 ID，按底座判断可见 EOS，遇半个 UTF-8 字符保留 held 证据。不得读预算外文本、重分词、补抽或把未决补零。
+
+- 生成绑定实际权重、输入 ID、原生长度、引擎与停止语义、解码、seed、题号和 draw。改变 K、套件、目录或评分版本不会改变相同生成的键。训练另用更新前策略版本、实际同步 adapter 及封存槽表。
+- 预算视图绑定原始输出、切片 ID 摘要、可见长度、EOS 与边界。评分再绑定目标、核准别名或单位和精度选项、评分版本。封存回执保持原始 score_key，由私有分数表和锁校验。新增槽用独立 `cache/kbat1024/<model>/live.sqlite` 事务存储。
+- `--plan`、`--status` 和 `--cache-only --no-rescore` 均只读。`models.<arm>.missing` 列出题目 ID 和零基 draw，`score_gaps` 另列缺失的预算。Gemma L2 每模型只命中 1,480 个先导槽。缺口未覆盖时不发布整套成绩。权重或封存文件校验失败会直接退出。
+- 将来获准正式计算时按 [首页模板](../README.md#将来的训练与外评) 单模型执行。已有 L1 不再派发，新增任务先做容量检查，再使用共享锁和既有 stream 调度，当前增量外评使用一张卡。中断重入可用 `--resume --approved-gpu`。已完成项走缓存，inflight 或身份不明须人工核账。仅改报告或重读现有成绩无须授权计算。
+
+## 如何读结果
+
+`summary` 对每个预算分别报告百分数。Avg 是各题 K 抽正确比例的题均，Pass 是至少答对一次的题均。Strict 要求自然结束，未自然结束的回答在 Strict 中计错，自然结束但未知的判定保持未知。每个指标都要求本题对应 K 抽完整。保留 UNKNOWN、超时和 Omni/rule-00491。不要用有效分母替换名册数。
+
+`own` 使用该模型的完整题集，`four_common` 使用四模型交集。`pairs` 中 `paired` 是所比较两模型的最大交集。`net_correct` 是净正确抽数，`net_covered` 是净覆盖题数，`net_repeated` 为两者之差。可以直接与 P0 原计数对照。回归只重聚合已有逐槽评分，不重做置信区间、图册或裁决。
+
+---
+
+# 以下为历史 v1.1 / 400 协议
+
+下列示例与资源路径仅供原版本复核。其旧验收可能包含判卷流程，不能用于当前 1024 的只读回归。
+
+
 # KBAT 离线评估
 
 在 `knowledge-boundary-adaptive-training` 项目根目录执行。Python 环境与私有安装准备见下文。下列命令在 CPU 上运行，生成独立报告目录。将 MODEL 指向新训练产物的原文件即可复用相同的缺口预览。

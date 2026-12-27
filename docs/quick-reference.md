@@ -1,3 +1,5 @@
+> 本页为历史协议说明。固定 1024 基线的使用方式见 [首页](../README.md) 与 [方法说明](baselines.md)。
+
 # KBAT 研究命令速查
 
 在仓库根目录使用 Bash。[README](../README.md) 给出全部参数、预算和从零准备步骤。研究配置用 [train/study.json](../configs/train/study.json) 和 [eval/study.json](../configs/eval/study.json)，命令行显式选项优先。

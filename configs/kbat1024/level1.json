@@ -1,0 +1,30 @@
+{
+  "benchmarks": {
+    "AIME25": [
+      30,
+      3
+    ],
+    "AIME26": [
+      30,
+      3
+    ],
+    "MATH500": [
+      100,
+      3
+    ],
+    "Omni": [
+      500,
+      2
+    ]
+  },
+  "budgets": [
+    4096,
+    8192
+  ],
+  "scorers": {
+    "AIME25": "aime_int_v2",
+    "AIME26": "aime_int_v2",
+    "MATH500": "external-mv090-boxed-v1",
+    "Omni": "external-mv090-boxed-v1"
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "arms": {
+    "grpo": "Gemma-GRPO-only-1024",
+    "m1": "Gemma-M1-1024",
+    "m1-f": "Gemma-M1-F-1024"
+  },
+  "base": {
+    "files": {
+      "added_tokens.json": "50b2f405ba56a26d4913fd772089992252d7f942123cc0a034d96424221ba946",
+      "chat_template.json": "fe16baf728db49457cde32802cd7efc0ac8a7a9877dbe22fe3322b2d9dc6ccd9",
+      "config.json": "a3f61d7b5e6cef45cc9403abb2460ec91928a1af00dff250bc20dbe5b42e7a8c",
+      "generation_config.json": "fd9324becc53c4be610db39e13a613006f09fd6ef71a95fb6320dc33157490a3",
+      "model-00001-of-00002.safetensors": "bde036062da4e2656333ebd9ee5255f3f1bada2663f21d058fc0131ecdb6103f",
+      "model-00002-of-00002.safetensors": "366b61e031d11d92fd4c5c22682932a83e271365c086802cdb2415a20e78858d",
+      "model.safetensors.index.json": "63236712a7369c003076f8f4c6f865bc4846595e8fa7ce5bc2a0f21465cee807",
+      "preprocessor_config.json": "f688d6bb20c5017601c4011de7ca656da8485b540b05013efdaf986c0fcc918d",
+      "processor_config.json": "3ffd5f11778dc73e2b69b3c00535e4121e1badf7018136263cd17b5b34fbaa53",
+      "special_tokens_map.json": "2f7b0adf4fb469770bb1490e3e35df87b1dc578246c5e7e6fc76ecf33213a397",
+      "tokenizer.json": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+      "tokenizer.model": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+      "tokenizer_config.json": "bfe25c2735e395407beb78456ea9a6984a1f00d8c16fa04a8b75f2a614cf53e1"
+    },
+    "id": "google/gemma-3-4b-it",
+    "language_map": "7ed9fb739ef89be5c988fa6afcc8f281ae5fc3542867896e53068c76a6012be2",
+    "revision": "093f9f388b31de276ce2de164bdc2081324b9767",
+    "source_files": {
+      "added_tokens.json": "50b2f405ba56a26d4913fd772089992252d7f942123cc0a034d96424221ba946",
+      "chat_template.json": "fe16baf728db49457cde32802cd7efc0ac8a7a9877dbe22fe3322b2d9dc6ccd9",
+      "config.json": "9059f680f4dbd1957f35cb44b9fdd6948f4792db7a7a35ee353ea42e68adf7ff",
+      "generation_config.json": "fd9324becc53c4be610db39e13a613006f09fd6ef71a95fb6320dc33157490a3",
+      "model-00001-of-00002.safetensors": "eb5fd5e97ddd07b56778733e9653c07312529cb00980a318fc3e1c4e3b5a8f1f",
+      "model-00002-of-00002.safetensors": "fdde0e5aa5ced0fa203b3d50f4ab78168b7e3a3e08c6349f5cc9326666e1bb13",
+      "model.safetensors.index.json": "77f4b67de084c31c7bcd373b039908108eee6c6181607e6d53da730e5f0bc659",
+      "preprocessor_config.json": "f688d6bb20c5017601c4011de7ca656da8485b540b05013efdaf986c0fcc918d",
+      "processor_config.json": "3ffd5f11778dc73e2b69b3c00535e4121e1badf7018136263cd17b5b34fbaa53",
+      "special_tokens_map.json": "2f7b0adf4fb469770bb1490e3e35df87b1dc578246c5e7e6fc76ecf33213a397",
+      "tokenizer.json": "4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795",
+      "tokenizer.model": "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c",
+      "tokenizer_config.json": "bfe25c2735e395407beb78456ea9a6984a1f00d8c16fa04a8b75f2a614cf53e1"
+    }
+  },
+  "effective_chunk": 64,
+  "env": {
+    "huggingface-hub": "0.30.2",
+    "numpy": "2.2.4",
+    "orjson": "3.11.4",
+    "peft": "0.15.2",
+    "safetensors": "0.8.0",
+    "tokenizers": "0.21.4",
+    "torch": "2.6.0",
+    "transformers": "4.51.3",
+    "triton": "3.2.0",
+    "vllm": "0.8.4"
+  },
+  "eval": {
+    "bootstrap": {
+      "n": 10000,
+      "percentiles": [
+        2.5,
+        97.5
+      ],
+      "seed": 42
+    },
+    "decoding": {
+      "frequency_penalty": 0.0,
+      "ignore_eos": false,
+      "n": 1,
+      "presence_penalty": 0.0,
+      "repetition_penalty": 1.0,
+      "skip_special_tokens": true,
+      "stop_token_ids": [
+        1,
+        106
+      ],
+      "temperature": 0.7,
+      "top_k": 20,
+      "top_p": 0.8
+    },
+    "engine": {
+      "dtype": "bfloat16",
+      "engine_seed": 42,
+      "eos": [
+        1,
+        106
+      ],
+      "max_num_seqs": 8,
+      "maxlen": 16384,
+      "vllm": "0.8.4"
+    },
+    "scorers": {
+      "AIME25": "aime_int_v2",
+      "AIME26": "aime_int_v2",
+      "MATH500": "external-mv090-boxed-v1",
+      "Omni": "external-mv090-boxed-v1"
+    },
+    "version": 1,
+    "views": [
+      "Omni",
+      "MATH500",
+      "AIME25",
+      "AIME26"
+    ]
+  },
+  "initial_name": "Gemma-Initial",
+  "reward": "5fc1165d9c6310f9df4d7855892e8d6787976439b851faa5fc82637341dd3a66",
+  "run": "gemma3-4b-it-1024-p1-native-minimal-b-g8-8k-level1-v1",
+  "train": {
+    "behavior": "e568e7b45c9928cb0dc576efa9c0fa85e87ba04afc73ca7f760f56c1795fd148",
+    "context": 16384,
+    "forward_capacity": 131072,
+    "initial": "8cb40a05aa8c1ec50d651cdf12077592f23af037dfcb15ee43d1011038a209da",
+    "rollout_concurrency": 8,
+    "teacher_limit": 122880
+  },
+  "wave": 8
+}

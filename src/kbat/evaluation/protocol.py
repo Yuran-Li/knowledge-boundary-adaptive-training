@@ -75,14 +75,15 @@ def score_key(key, output, r, cfg, limit=None):
     )
 
 
-def validate(y, cap):
+def validate(y, cap, *, gemma=False):
+    stops = (106, 1) if gemma else (151645, 151643)
     t = y["token_ids"]
-    e = t[-1] in (151645, 151643)
+    e = t[-1] in stops
     check(
         0 < len(t) <= cap
         and min(t) >= 0
-        and max(t) < 151936
-        and not set(t[:-1]) & {151645, 151643},
+        and max(t) < (262208 if gemma else 151936)
+        and not set(t[:-1]) & set(stops),
         "answer tokens",
     )
     check(

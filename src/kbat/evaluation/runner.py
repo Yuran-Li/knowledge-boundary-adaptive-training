@@ -71,7 +71,11 @@ def generate(cache, model, jobs, owner):
     with reserve(1) as ids:
         os.environ.update(envgpu(ids[0]))
         cfg = jobs[0][1]
-        llm, Params, Request = create(model["base_path"], cfg["engine"]["maxlen"])
+        llm, Params, Request = create(
+            model["base_path"],
+            cfg["engine"]["maxlen"],
+            gemma=model.get("baseline", {}).get("model") == "gemma3-4b-it",
+        )
         adapter = (
             Request(model["weight_id"], 1, model["adapter_path"])
             if model["adapter_path"]

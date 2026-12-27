@@ -6,8 +6,8 @@ from functools import lru_cache
 
 
 @lru_cache
-def distribution(name):
-    p = local(ROOT, "third_party/" + name)
+def distribution(name, root=ROOT):
+    p = local(root, "third_party/" + name)
     lock = p / "distribution.json"
     check(
         sha(lock) == read(ROOT / "configs/eval/dependencies.json")[name], "scorer lock"

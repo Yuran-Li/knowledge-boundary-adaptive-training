@@ -36,20 +36,25 @@ def validate_base(tokenizer_only=False):
     return p
 
 
-def check_adapter(p):
+def check_adapter(p, *, base=BASE, fixed=False):
+    gemma = "language_map" in base
     c = read(p / CONFIG)
     check(
         c.get("peft_type") == "LORA"
         and (
-            c.get("base_model_name_or_path") == BASE["id"]
+            c.get("base_model_name_or_path") == base["id"]
+            or (
+                gemma
+                and Path(c.get("base_model_name_or_path", "")).name == base["revision"]
+            )
             or Path(c.get("base_model_name_or_path", "")).parts[-3:]
             == (
-                "models--" + BASE["id"].replace("/", "--"),
+                "models--" + base["id"].replace("/", "--"),
                 "snapshots",
-                BASE["revision"],
+                base["revision"],
             )
         )
-        and c.get("revision") in (None, BASE["revision"]),
+        and c.get("revision") in (None, base["revision"]),
         "adapter/base incompatible",
     )
     rank = c["r"]
@@ -75,6 +80,23 @@ def check_adapter(p):
         up_proj=(2560, 9728),
         down_proj=(9728, 2560),
     )
+    if gemma:
+        dims.update(
+            q_proj=(2560, 2048),
+            o_proj=(2048, 2560),
+            gate_proj=(2560, 10240),
+            up_proj=(2560, 10240),
+            down_proj=(10240, 2560),
+        )
+    layers = 34 if gemma else 36
+    if fixed:
+        check(
+            len(hdr) == layers * 14
+            and rank == 64
+            and c["lora_alpha"] == 128
+            and set(c["target_modules"]) == set(dims),
+            "fixed LoRA",
+        )
     offsets = []
     for name, h in hdr.items():
         match = re.fullmatch(
@@ -83,7 +105,7 @@ def check_adapter(p):
         )
         check(
             match
-            and int(match[1]) < 36
+            and int(match[1]) < layers
             and match[3] in c["target_modules"]
             and match[3] in dims,
             "adapter target",
@@ -126,18 +148,21 @@ def export(
     config_sha,
     source,
     code=None,
-    display=None
+    display=None,
+    profile=None,
+    binding=None
 ):
     path = Path(path).absolute()
     files = (
         None if adapter is None else {k: actual(adapter / k) for k in (CONFIG, WEIGHT)}
     )
+    base, tok, template = profile or (BASE, TOKENIZER, TEMPLATE)
     doc = dict(
         schema=SCHEMA,
         kind="base" if adapter is None else "lora",
-        base=BASE,
-        tokenizer=TOKENIZER,
-        template=TEMPLATE,
+        base=base,
+        tokenizer=tok,
+        template=template,
         run_id=run_id,
         method_id=method_id,
         display=display or method_id,
@@ -147,10 +172,16 @@ def export(
         code=code or commit(),
         adapter=os.path.relpath(adapter, path.parent) if adapter else None,
         files=files,
-        weight_id=identity(files),
+        weight_id=digest(dict(base=base, adapter=files)),
     )
     doc["provenance_sha"] = provenance(doc)
-    resolve(path, doc)
+    if profile is None:
+        resolve(path, doc)
+    else:
+        from .baseline.models import resolve as validate
+
+        doc["baseline"] = binding
+        validate(path, doc)
     write(path, doc, exclusive=True)
     return dict(path=str(path), manifest_sha=sha(path), **doc)
 

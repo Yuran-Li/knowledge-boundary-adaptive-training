@@ -4,7 +4,14 @@ from .protocol import CONFIG, score_key, validate
 
 
 class Cache:
-    def __init__(self, sandbox=None):
+    def __init__(self, sandbox=None, *, baseline=None):
+        self.gemma = baseline == "gemma3-4b-it"
+        if baseline:
+            check(
+                not sandbox and baseline in ("qwen3-4b", "gemma3-4b-it"),
+                "cache namespace",
+            )
+            sandbox = ROOT / "cache/kbat1024" / baseline
         self.banks = {}
         self.records = {}
         self.conflicts = set()
@@ -12,19 +19,23 @@ class Cache:
         self.path = local(
             sandbox or ROOT, "live.sqlite" if sandbox else "cache/eval/live.sqlite"
         )
-        if sandbox:
+        if sandbox and not baseline:
             check(
                 (ROOT / "runs/integration") in sandbox.resolve().parents
                 and sandbox.resolve() == sandbox.absolute(),
                 "sandbox path",
             )
         pins = (
-            read(CONFIG / "banks.json")
-            if not sandbox
+            {}
+            if baseline
             else (
-                read(sandbox / "banks.json")
-                if (sandbox / "banks.json").exists()
-                else {}
+                read(CONFIG / "banks.json")
+                if not sandbox
+                else (
+                    read(sandbox / "banks.json")
+                    if (sandbox / "banks.json").exists()
+                    else {}
+                )
             )
         )
         for name, pin in pins.items():
@@ -126,7 +137,7 @@ class Cache:
                 )
 
     def finish(self, key, owner, y, cap):
-        validate(y, cap)
+        validate(y, cap, gemma=self.gemma)
         with self.transaction() as db:
             check(
                 db.execute(

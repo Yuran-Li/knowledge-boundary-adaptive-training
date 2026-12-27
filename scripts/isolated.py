@@ -10,6 +10,12 @@ sys.argv = sys.argv[2:]
 sys.path[:0] = [str(root), str(root / "tests")]
 access = set()
 denied = []
+private_root = os.environ.get("KBAT_OFFLINE_PRIVATE")
+allowed = (
+    tuple(str(Path(private_root) / d) + "/" for d in ("data", "models", "third_party"))
+    if private_root
+    else ()
+)
 
 
 def hook(event, args):
@@ -24,7 +30,9 @@ def hook(event, args):
                 p.startswith(str(root.parent) + "/")
                 and not p.startswith(str(root) + "/")
                 and p != str(root)
+                and not p.startswith(allowed)
             )
+            or (private_root and ("/runs/research/" in p or "/adjudication/" in p))
             or "/kbat-runs/" in p
             or "/solvability_baseline/" in p
             or p.startswith("/dev/nvidia")
@@ -32,6 +40,14 @@ def hook(event, args):
             denied.append(p)
             raise PermissionError("outside project " + p)
         if event == "open":
+            if (
+                private_root
+                and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+                and (p.startswith(allowed) or p.startswith(str(root) + "/"))
+                and not p.startswith(str(audit.parent) + "/")
+            ):
+                denied.append(p)
+                raise PermissionError("production write blocked")
             access.add(p)
     if event in ("socket.connect", "socket.getaddrinfo", "socket.sendto"):
         denied.append(event)

@@ -1,9 +1,11 @@
+> 本页为历史协议说明。固定 1024 基线的使用方式见 [首页](../README.md) 与 [方法说明](baselines.md)。
+
 # Verified Zero 400 训练与交接
 
 在 `knowledge-boundary-adaptive-training` 项目根目录用 Python 3.12.9 和已准备好的私有快照执行。复查不需要旧项目环境变量。以下 CPU 命令不会训练或启动推理服务。
 
 ```bash
-bash scripts/verify_train_eval.sh --cpu
+python -IB scripts/verify.py
 python -IB scripts/kbat.py --help
 python -IB scripts/kbat.py audit
 python -IB scripts/kbat.py plan --arm B1

@@ -1,0 +1,5 @@
+{
+  "G_distill": 8,
+  "guidance": "solution",
+  "kl_direction": "forward"
+}

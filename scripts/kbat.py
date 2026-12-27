@@ -14,6 +14,12 @@ if __name__ == "__mp_main__" and os.environ.get("KBAT_ENGINE_CHILD") == "1":
 
 
 def main():
+    from src.kbat.baseline.cli import current, main as baseline
+
+    if sys.argv[1:2] == ["legacy"]:
+        del sys.argv[1]
+    elif current(sys.argv[1:]):
+        return baseline(sys.argv[1:])
     from src.kbat.common import ROOT, check, read, write, js
 
     from src.kbat.options import add_options, parse_options, status
