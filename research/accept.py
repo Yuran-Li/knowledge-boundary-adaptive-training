@@ -109,7 +109,18 @@ def isolated(t, temp):
                 "plan mismatch",
             )
         plans[m] = digest(c["recipe"])
+    sp.run(
+        [
+            sys.executable,
+            "-IB",
+            base / "tests/frozen_isdpo_fixture.py",
+            temp / "build/integrated",
+            temp / "frozen",
+        ],
+        check=True,
+    )
     result = dict(
+        frozen_receipt=sha(temp / "frozen/receipt_test.json"),
         landlock=abi,
         plans=plans,
         history=tests.history(None),

@@ -7,14 +7,38 @@
 | `qwen3-4b` | `initial` 仅外评，`m1`、`m1-f`、`grpo` | 四个封存模型可回放 | 四个封存模型可回放 |
 | `gemma3-4b-it` | 同上 | 四个封存模型可回放 | 已有 L1 的 1,480 槽，另缺 22,568 槽 |
 
-**正式科研入口为 brandon 上的本地 `main`，KBAT 1024 的 CPU 验收版本为 `kbat-v2.0-cpu-verified`。** 在 VS Code 或新的 Codex 窗口只需打开下面的项目根目录。所有命令都从这里调用 `scripts/kbat.py`。历史 400/512 实验和原工程化工作树保留用于追溯。
+## 双服务器研究整合分支
 
-## 五分钟开始
+本 checkout 属于 `integration/portable-research`。原有正式 main 与 `kbat-v2.0-cpu-verified` 保留，尚未合并或推送。此分支的日常入口是顶层 `./kbatctl`，下文 `scripts/kbat.py` 保留正式三基线兼容能力。
+
+**从 [研究者日常指南](docs/integration/DAILY_RESEARCH_GUIDE.md) 开始。** 另见 [整合总报告](docs/integration/PROJECT_INTEGRATION_REPORT.md)、[完整 CPU 验收](docs/integration/CPU_ACCEPTANCE.md)、[判分和 Router B](docs/integration/ROUTER_B_AUDIT.md)、[方法矩阵](docs/integration/METHOD_COMPONENT_MATRIX.md)、[跨机更新](docs/integration/DUAL_SERVER_WORKFLOW.md)、[部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md)。
+
+```bash
+# 在本分支的仓库根目录，Lab 使用现有 Conda base
+export KBAT_PYTHON=/data/yuranli/miniconda3/bin/python
+export KBAT_DATA_ROOT=/data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
+export CUDA_VISIBLE_DEVICES=''
+./kbatctl methods
+./kbatctl plan --config configs/research/example.json
+./kbatctl plan --method isdpo
+./kbatctl train --model qwen3-4b --method m1-f
+```
+
+最后一条默认 dry-run。正式运行需要显式授权、独立八卡、固定代码和新实验 ID。四种方法均冻结 Native-Minimal 0.8.0 和 Router B/1。I-SDPO 是 Qwen 专用研究适配器，全错做 EMA 教师的双向 KL，混合组仅中心化。它需要离线 fresh 资源层，不能用 `scripts/kbat.py train --method isdpo`。Gemma 云端仍 BLOCKED，所有真机项目为 GPU_RUNTIME_PENDING。
+
+|职责|文件|
+|---|---|
+|模型、LoRA、数据、训练和外评|`configs/kbat1024/{qwen3-4b,gemma3-4b-it,common,level1,level2}.json`、`data.lock.json`|
+|方法与实验|`configs/kbat1024/{grpo,m1,m1-f}.json`、`configs/research/{isdpo,methods,example}.json`|
+|平台与完整性|`configs/research/{platforms,compatibility,native-b-v1}.json`、`configs/kbat1024/locks.json`|
+|执行、索引与源快照|`research/control.py`、`research/records.py`、`research/source.py`、`portable/`|
+
+## 原 1024 兼容入口
 
 在 brandon 上使用现有 Conda base，Python 3.12.9，保留 `-IB`。默认从 Git 公共目录定位本项目的私有数据与模型清单。清除旧的 `KBAT_DATA_ROOT` 覆盖即可，无需复制权重、设置 `PYTHONPATH` 或进入其他工作树。迁移私有资源时见 [数据与恢复](docs/data.md)。
 
 ```bash
-cd /data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
+cd /data/yuranli/LLM/2026.11/kbat-research-integration
 export PATH=/data/yuranli/miniconda3/bin:"$PATH"
 unset KBAT_DATA_ROOT
 export CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
@@ -65,7 +89,7 @@ bash scripts/verify_train_eval.sh --cpu
 
 ## 从正式版本开发新方法
 
-后续新方法统一从包含本次验收版本的本地 `main` 派生研究分支。精确复现工程起点时使用标签 `kbat-v2.0-cpu-verified`。命令帮助中的 `KBAT 1024 v1` 对应冻结基线标识 `kbat1024/v1`，数据版本仍为 `kbat_1024_three_strata/v1`。
+双平台新方法从核准的整合提交独立派生，见 [新方法指南](docs/integration/HOW_TO_ADD_NEW_METHOD.md)。精确复现工程起点时使用标签 `kbat-v2.0-cpu-verified`。命令帮助中的 `KBAT 1024 v1` 对应冻结基线标识 `kbat1024/v1`，数据版本仍为 `kbat_1024_three_strata/v1`。
 
 1. 从 `m1`、`m1-f`、`grpo` 选择父基线，保存上面 `diff` 和 `train --plan` 的输出，明确唯一研究变量。
 2. 按 [方法扩展说明](docs/baselines.md#新增方法时从哪里开始) 注册独立方法和差异配置。复用固定训练集、六个外评基准、训练循环和模型清单接口，保留三条基线的原配置与锁。
