@@ -56,6 +56,15 @@ def project(original, dest, runtime):
                 if entry.name == LAB:
                     data = f.read()
                     require(hashlib.sha256(data).hexdigest() == LAB)
+                    child = data[
+                        data.index(
+                            b"def start(name,args,cpu=False,**env):"
+                        ) : data.index(b"def desired(a):")
+                    ].decode()
+                    require(
+                        [node.name for node in ast.parse(child).body]
+                        == ["start", "close"]
+                    )
                     helpers = data[
                         data.index(b"def snapshot(a):") : data.index(
                             b"def position(a):"
@@ -79,4 +88,4 @@ def project(original, dest, runtime):
         files.pop(path), sha=key, bytes=size
     )
     manifest["archive"] = sha(dest)
-    return manifest, key
+    return manifest, key, child

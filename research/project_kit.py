@@ -44,7 +44,7 @@ kit = s / "kit"
 tools = s / "portable"
 target = dest / MEMBER
 tmp = target.with_suffix(".projecting")
-m, k = project(old / MEMBER, tmp, rt)
+m, k, child = project(old / MEMBER, tmp, rt)
 tmp.replace(target)
 idx = target.with_name("fresh.json")
 idx.write_text(json.dumps(m, sort_keys=True, ensure_ascii=False) + "\n")
@@ -65,6 +65,24 @@ sub(
     "src=(x/'publication_only.py').read_text()",
 )
 sub(f, "src[src.index('def snapshot(a):'):src.index('def position(a):')]", "src")
+# A frozen CPU-only test also checks subprocess exit 0/17 and reaping. Preserve
+# its exact functions and assertions, without importing the production scheduler.
+fixture = (
+    "import signal\nfrom common4 import *\nchildren={}\npy=[sys.executable,'-IBu']\n"
+    + child
+)
+replacement = (
+    "import types,analysis as al,report as rep\n"
+    "ct=types.ModuleType('offline_child')\n"
+    "exec(" + repr(fixture) + ",ct.__dict__)"
+)
+sub(
+    f,
+    "    patch('stress.py',stress)",
+    "    patch('stress.py',stress)\n    patch('test_offline.py',lambda s:sub(s,'import controller as ct,analysis as al,report as rep',"
+    + repr(replacement)
+    + "))",
+)
 for p in [f, tools / "isd_assets.py"]:
     compile(p.read_bytes(), str(p), "exec")
 refresh(tools / "PACKAGE.sha256", {"isd_assets.py", "isd_adapt.py"})
@@ -139,6 +157,6 @@ print(
 
 require(
     sha(s / "SHA256SUMS")
-    == "84cfad3d59632de448cdda9a866201bdf7fce482c5a9059f789a878fe5c564bb"
+    == "36f04434afb899e2499cc131349d14ac70935bb015faa9289ea33bda25d1d0c3"
 )
 (dest / ".new-v2-assembly").unlink()

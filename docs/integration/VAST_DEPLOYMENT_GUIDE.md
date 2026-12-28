@@ -59,7 +59,7 @@ cd "$CODE"
 
 ## 交付层与身份核对
 
-完整 v2 只携带从固定 v1 中抽出的 snapshot、checked、guard_train 和 publish 四个函数。控制器本体、队列与旧断点不随包传输。原 protocol.json、Native-Minimal、Router B、所有训练输入和另外 4,342 个 I-SDPO 条目未变。恢复器先验证历史协议，再将目标机器上的发布函数绑定到单独的 SHA。旧包独有的生产控制器 SHA 仍可用于审计。
+完整 v2 运行时只取固定 v1 的 snapshot、checked、guard_train 和 publish。离线测试另取原 start、close 两个子进程函数，保留退出码 0 和 17 及清理断言。控制器本体、队列与旧断点不随包传输。原 protocol.json、Native-Minimal、Router B、所有训练输入和另外 4,342 个 I-SDPO 条目未变。恢复器先验证历史协议，再将目标机器上的发布函数绑定到单独的 SHA。旧包独有的生产控制器 SHA 仍可用于审计。
 
 增量包在本机用已验证的 v1 环境自带 zstd 重建相同归档，拒绝未核准的压缩器或输出 SHA。不修改原 v1 运行目录，原始回执与新版回执各自按工具版本验证。升级路径仍会见到 v1 已有的冻结源码，运行时只取同一组函数。需要部署目录也无历史控制器时，在另一空目录冷恢复升级后的新包。
 

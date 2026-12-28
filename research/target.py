@@ -21,7 +21,7 @@ if sys.argv[2] == "gate" and o["action"] == "smoke":
 
     if hashlib.sha256((tools / "PACKAGE.sha256").read_bytes()).hexdigest() not in (
         "21f99901514bc013af46602a5991104724b5769119899a89b385941c5d56aee1",
-        "a09b0b41fbc25ff7e7cd4f21605ea580ce85dcd63ea56b8142b687df7794f6bb",
+        "8602e20e30344a0ae9aa69626779e78f83fe566ff5a2e0d8b830ddd502dbfef0",
     ):
         raise ValueError("untrusted Stage 1 gate tools")
 sys.path[:0] = [str(tools), str(base / "research/isdpo")]

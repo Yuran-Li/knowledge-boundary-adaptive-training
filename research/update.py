@@ -118,7 +118,7 @@ def projection(a, b, changes):
         a[prefix + "SHA256SUMS"]
         == "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
         and b[prefix + "SHA256SUMS"]
-        == "84cfad3d59632de448cdda9a866201bdf7fce482c5a9059f789a878fe5c564bb"
+        == "36f04434afb899e2499cc131349d14ac70935bb015faa9289ea33bda25d1d0c3"
         and {k for items in changes.values() for k in items if k.startswith(prefix)}
         == fixed,
         "fixed layer drift",
