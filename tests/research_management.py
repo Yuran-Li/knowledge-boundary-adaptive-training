@@ -233,13 +233,21 @@ def git_test(t, target, kit):
         "negative fixture",
     )
     deny(lambda: source.inspect(lab), "new dependency")
-    pin = vast / "src/kbat/router_b.py"
+    # The two arms of this test must have independent starting points.
+    # An edited loss kernel is already rejected before the router is checked.
+    def probe_plan(site):
+        return sp.run(
+            [site / "kbatctl", "plan", "--method", "m1", "--assets", core.private()],
+            capture_output=True,
+            text=True,
+        )
+
+    probe = probe_plan(vast)
+    assert probe.returncode == 3 and "kernel.py" in probe.stderr, probe.stderr
+    assert probe_plan(job).returncode == 0
+    pin = job / "src/kbat/router_b.py"
     pin.write_text(pin.read_text() + "\n# tamper\n")
-    probe = sp.run(
-        [vast / "kbatctl", "plan", "--method", "m1", "--assets", core.private()],
-        capture_output=True,
-        text=True,
-    )
+    probe = probe_plan(job)
     assert probe.returncode == 3 and "router_b.py" in probe.stderr, probe.stderr
     print(
         json.dumps(
