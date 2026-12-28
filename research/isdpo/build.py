@@ -6,7 +6,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[2]
 
 
-def compose(repo):
+def compose(repo, method="isdpo"):
     src = repo / "src/kbat"
     router = (BASE / "src/kbat/router_b.py").read_text()
     (src / "phase1_routing.py").write_text(router)
@@ -35,9 +35,21 @@ def compose(repo):
     )
     s = s.replace("student,alpha=.05", "student,alpha=" + repr(opts["ema_new"]))
     f.write_text(s)
+    import variant
+
+    variant.compose_worker(repo, method)
 
 
-def install(root, scratch, compare=False, platform="vast"):
+def install(root, scratch, compare=False, platform="vast", method="isdpo"):
+    sys.path.insert(0, str(BASE / "research/isdpo"))
+    import variant
+
+    variant.options(method)
+    sys.path.insert(0, str(BASE / "research"))
+    import bindings
+
+    bindings.check_files(BASE)
+    sys.path.pop(0)
     tools = root / "tools/portable"
     sys.path.insert(0, str(tools))
     import isd_assets as ia, research as revisions
@@ -48,7 +60,9 @@ def install(root, scratch, compare=False, platform="vast"):
     scratch.mkdir(parents=True, exist_ok=False)
     w = scratch / "edit"
     ia.checkout(root, w)
-    compose(w)
+    compose(w, method)
+    if method == variant.MATCHED:
+        revisions.ALLOWED = revisions.ALLOWED | {variant.EVAL}
     git(
         w,
         "add",
@@ -56,6 +70,7 @@ def install(root, scratch, compare=False, platform="vast"):
         "src/kbat/bikl.py",
         "src/kbat/phase1_routing.py",
         "src/kbat/g8.py",
+        variant.EVAL,
     )
     env = dict(
         os.environ,
@@ -84,9 +99,44 @@ def install(root, scratch, compare=False, platform="vast"):
     info = revisions.export(w, pack)
     rev = info["revision"]
     if not (ia.cat(root) / "revisions" / (rev + ".json")).exists():
-        revisions.install(root, pack, info["sha256"])
+        installer = (
+            variant.install_matched if method == variant.MATCHED else revisions.install
+        )
+        installer(root, pack, info["sha256"])
     saved = revisions.get_revision(root, rev)
     require(saved["source_sha256"] == sha(pack), "conflicting installed revision")
+    info.update(method=method)
+    require(
+        all(saved[k] == v for k, v in load(pack).items()), "revision payload mismatch"
+    )
+    if method == variant.MATCHED:
+        old = load(ia.xdir(ia.cat(root) / "reference") / (ia.ARM + ".json"))
+        require(saved["plan"] == variant.matched_plan(old, rev), "matched plan changed")
+        import adapter
+
+        adapter.bind(platform, method)
+        trial = scratch / "integrated"
+        ia.make(root, trial, rev)
+        ia.sealed(trial, rev)
+        actual = ia.readcheck(root, trial, "plan")
+        require(
+            actual["config_sha"] == saved["plan"]["config_sha"]
+            and actual["code"] == rev,
+            "matched plan drift",
+        )
+        if compare:
+            bounded = scratch / "bounded"
+            ia.make(root, bounded, rev, smoke=True)
+            ia.sealed(bounded, rev, True)
+            require(
+                ia.readcheck(root, bounded)["config"] == actual["config"], "smoke drift"
+            )
+        return dict(
+            info,
+            config_sha=actual["config_sha"],
+            platform=platform,
+            plan_difference=["code", "method_id", "grpo"],
+        )
     require(
         saved["plan"]["config_sha"]
         == "39d1c97d1078df35884dce798de72749e11baa062d170ce4648bc1b861acb26e",

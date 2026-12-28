@@ -6,7 +6,7 @@ from foundation import HERE,require,dump,load,sha,safe
 from isd_assets import ARM,ID,xdir,train,sealed
 def context():
     a=safe(sys.argv[1]);o=load(a/'request.json');tree=safe(o['checkout'])
-    require(o['confirmed'] and o['method']=='isdpo' and a.name==o['token']==os.environ['KBAT_STAGE0C_JOB'],'not supervised')
+    require(o['confirmed'] and o['method'] in ('isdpo','isdpo-kbat') and a.name==o['token']==os.environ['KBAT_STAGE0C_JOB'],'not supervised')
     require(o['action'] in ('formal','smoke') and o['formal']==(o['action']=='formal') and (a/'gate.json').exists(),'missing target gate')
     sys.path[:0]=[str(xdir(tree)),str(xdir(tree)/'worktree')]
     return a,o,tree
@@ -65,6 +65,8 @@ def main():
     from monitor import Monitor
     p=c.protocol()
     require(c.plan(ARM)==load(x/(ARM+'.json')) and not (x/'PAUSE').exists(),'plan drift')
+    if o.get("integrated"):
+        require(p["research_method"]==o["method"] and c.plan(ARM)["config_sha"]==o["recipe_sha"],"cross-method worker")
     h.checked()
     if phase=='eval':
         os.environ['CUDA_VISIBLE_DEVICES']=o['ids'][0]

@@ -2,22 +2,30 @@
 """Single node Vast Stage 1 smoke only. Default: CPU plan. No queue, no formal action."""
 import argparse,csv,fcntl,json,math,os,shutil,signal,socket,subprocess as sp,sys,time,traceback
 from pathlib import Path
-KIT=Path(__file__).resolve().parent
+BASE=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(BASE))
+from research import source,accept
+KIT=Path(sys.argv[sys.argv.index('--kit')+1]).resolve()
+accept.kitcheck(KIT)
 sys.path[:0]=[str(KIT),str(KIT/'portable')]
+CURRENT=source.inspect()["commit"]
 import preflight as early
 from foundation import Blocked,require,safe,load,dump,sha,checked,event,GIB,Q
 from cli import verify_tool
 from isd_assets import train
 from hardware import inventory
 from memory_probe import memory,validate
-METHODS={'grpo':1,'m1':1,'m1-f':2,'isdpo':2}
+ISD=sys.argv[sys.argv.index("--isdpo-method")+1]
+METHODS={"grpo":1,"m1":1,"m1-f":2,ISD:2}
 GATES=('preflight','shm','gpu','nccl')
-CAP=dict(preflight=300,shm=760,gpu=420,nccl=450,grpo=1650,m1=1300,**{'m1-f':2150,'isdpo':2400})
-MIN=dict(grpo=820,m1=630,**{'m1-f':1050,'isdpo':1100})
+CAP=dict(preflight=300,shm=760,gpu=420,nccl=450,grpo=1650,m1=1300,**{'m1-f':2150,ISD:2400})
+MIN=dict(grpo=820,m1=630,**{'m1-f':1050,ISD:1100})
 KEYS=list('01234567')
 def parser():
     ap=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
-    ap.add_argument('command',nargs='?',default='plan',choices=['plan','run','status','stop'])
+    ap.add_argument('--kit',required=True,type=Path)
+    ap.add_argument('--isdpo-method',required=True,choices=['isdpo','isdpo-kbat'])
+    ap.add_argument('command' ,nargs='?',default='plan',choices=['plan','run','status','stop'])
     ap.add_argument('--root',required=True,type=Path)
     ap.add_argument('--output',required=True,type=Path)
     ap.add_argument('--target-report',type=Path,help='JSON from preflight.py --target')
@@ -46,22 +54,21 @@ def parse(argv):
 def plan(a):
     require((a.root/'.stage0d').read_text().strip()=='fresh' and (a.root/'.kbat-stage0b').read_text().strip()==str(a.root),'need fresh restored kit')
     verify_tool()
-    jobs={k:dict(max_batches=v,max_updates=v,slots=128*v,training_live_max=128*v-(128 if k=='isdpo' else 0),
-                 history=128 if k=='isdpo' else 0,eval_count=int(v==2),resume='between batches' if k=='m1-f' else 'reload after second' if k=='isdpo' else 'NOT_REQUIRED')
-          for k,v in METHODS.items() if not (a.skip_isdpo_reason and k=='isdpo')}
+    jobs={k:dict(max_batches=v,max_updates=v,slots=128*v,training_live_max=128*v-(128 if k==ISD else 0),
+                 history=128 if k==ISD else 0,eval_count=1,resume='reload after bounded batches')
+          for k,v in METHODS.items() if not (a.skip_isdpo_reason and k==ISD)}
     n=sum(v['max_batches'] for v in jobs.values())
     require(n<=6,'invalid budget')
-    return dict(status='GPU_RUNTIME_PENDING',gates=GATES,methods=jobs,max_batches=n,max_updates=n,max_seconds=a.max_seconds,
+    return dict(commit=CURRENT,status='GPU_RUNTIME_PENDING',gates=GATES,methods=jobs,max_batches=n,max_updates=n,max_seconds=a.max_seconds,
                 skip_reason=a.skip_isdpo_reason,formal=False,retries=0,train=[0,1,2,3],rollout=[4,5,6,7],
                 prompt_count=16,answers_each=8,max_new_tokens=8192,temperature=1.0,top_p=.95,top_k=20,full_schedule_steps=64,
                 root=str(a.root),output=str(a.output),cpu_receipt=(a.root/'.stage1-cpu.json').is_file())
 def command(a,k,seconds,execute=False):
     require(k in GATES or k in METHODS,'unknown stage')
-    cmd=['/bin/bash',str(KIT/'portable/kbatctl'),'--root',str(a.root),'--output',str(a.output),'smoke' if k in METHODS else k]
     if k in METHODS:
-        n=METHODS[k]
-        cmd+=['--name','s1-'+k,'--method',k,'--max-updates',str(n),'--max-batches',str(n),'--max-generations',str(n*128+1)]
-        if execute:cmd+=['--execute-smoke']
+        return [sys.executable,"-IB",str(BASE/"research/smoke.py"),str(a.root),str(a.output),k,
+                str(seconds),"execute" if execute else "plan",CURRENT]
+    cmd=['/bin/bash',str(KIT/'portable/kbatctl'),'--root',str(a.root),'--output',str(a.output),k]
     if execute:cmd+=['--confirm-exclusive-gpu']
     return cmd+['--timeout',str(seconds)]
 def cpu_receipt(t):
@@ -123,8 +130,10 @@ def summary(a,k,path):
     require('ended' in s and s['children_clean'] and not s.get('release_error'),'cleanup unverified')
     if k in METHODS:
         if (path/'metrics.json').is_file():r['metrics']=load(path/'metrics.json')
-        repo=Path(load(path/'request.json')['checkout'])
-        dest=train(repo) if k=='isdpo' else repo/'runs/train/1024'/Q/('s1-'+k)/k
+        req=load(path/'request.json')
+        require(req["method"]==k and req["commit"]==CURRENT and req["action"]=="smoke" and not req["formal"],"legacy or wrong arm")
+        repo=Path(req['checkout'])
+        dest=train(repo) if k==ISD else repo/'runs/train/1024'/Q/('s1-'+k)/k
         require(not (dest/'complete.json').exists() and not (dest/'final').exists(),'formal artifact in smoke')
         r['claims']=len(list(dest.glob('online/*/*.claim')))
         r['entered']=len(list(dest.glob('bound-*.json')))
@@ -136,14 +145,14 @@ def summary(a,k,path):
                     (x['loss'] is None or math.isfinite(x['loss'])) and x['devices']==8 and x['online']==128,'invalid committed step')
             steps.append({n:x[n] for n in ['step','lr','next_lr','updated','updates','actions','before','post_version','rollout_sha','sync_sha','loss','norm','delta_l2','generation_s','update_s','generated_tokens','finite']})
         n=len(steps);u=sum(int(v['updated']) for v in steps)
-        require(u<=n<=METHODS[k] and r['entered']<=METHODS[k] and r['claims']<=128*(METHODS[k]-int(k=='isdpo')),'budget violation')
+        require(u<=n<=METHODS[k] and r['entered']<=METHODS[k] and r['claims']<=128*(METHODS[k]-int(k==ISD)),'budget violation')
         r.update(batches=n,updates=u,steps=steps,rollout_s=sum(v['generation_s'] for v in steps),update_s=sum(v['update_s'] for v in steps))
         if s['status']=='SUCCEEDED':
             m=r['metrics']
             require(m['status']=='GPU_SMOKE_PASS' and m['updates']==u and n==m['batches']==METHODS[k] and
-                    r['claims']==128*(n-int(k=='isdpo')) and (path/'released.json').is_file(),'missing smoke evidence')
+                    r['claims']==128*(n-int(k==ISD)) and (path/'released.json').is_file(),'missing smoke evidence')
             if n==2:require(m['evaluation']['samples']==1 and m['reload']['optimizer_equal'] and m['reload']['rng_equal'],'eval/reload')
-            if k=='isdpo':
+            if k==ISD:
                 v=load(path/'verified.json')
                 require(v['ledger'][0]['reused']==128 and v['ledger'][1]['physical']==128,'I-SDPO provenance')
             if u<n or (k in ('m1','m1-f') and not all(m['actions'].get(z) for z in ('GRPO','OPSD'))):r['status']='NOT_COVERED'
@@ -214,6 +223,11 @@ def finish(a,s):
 def execute(a,p):
     t=a.root;o=a.output
     cpu=cpu_receipt(t);want=admission(a)
+    proof=load(t/"v2-cpu"/(CURRENT+".json"))
+    checked(Path(proof["path"]),proof["sha256"])
+    doc=load(Path(proof["path"]))
+    require(doc["source"]["commit"]==CURRENT and doc["status"]=="CPU_PASS" and
+            set(doc["components"]["plans"])=={"grpo","m1","m1-f","isdpo","isdpo-kbat"},"v2 CPU acceptance required")
     require(not (t/'.stage1-started').exists(),'already admitted')
     with (t/'.s1-validation.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -233,7 +247,7 @@ def transaction(a,p,cpu,want):
             d=perform(a,k,want,s,remaining);s['stages'][k]=d
             dump(o/'status.json',s)
             if (o/'STOP').exists():s['status']='STOPPED';break
-            if d['status'] in ('BLOCKED','STOPPED','TIMED_OUT') or (k in GATES and d['status']!='SUCCEEDED'):
+            if d['status']!='SUCCEEDED':
                 s['status']=d['status'];break
         else:s['status']='PASS' if len(s['stages'])==8 and all(r['status']=='SUCCEEDED' for r in s['stages'].values()) else 'PARTIAL'
     except BaseException as ex:
@@ -257,6 +271,7 @@ def main(argv):
     if a.command=='plan':
         for k in p['methods']:
             doc=json.loads(sp.check_output(command(a,k,CAP[k]),text=True))
+            p["methods"][k].update(mixed=doc["request"]["mixed"],scientific_id=doc["request"]["scientific_id"])
             require(doc['status']=='DRY_RUN' and not doc['run'] and not doc['request']['formal'],'unsafe plan')
         print(json.dumps(p,indent=2));return 0
     return execute(a,p)

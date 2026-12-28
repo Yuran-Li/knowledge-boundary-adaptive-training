@@ -132,7 +132,12 @@ def compatible(target, kit):
         == sha(ROOT / "portable/PACKAGE.sha256"),
         "wrong platform",
     )
-    for f in ["stage1.py", "cpu.sh", "preflight.py"]:
+    check(
+        sha(kit / "stage1.py")
+        == "bf95b8251cb6b161a39ac9dcf3284ad7c43e330f6b6ba8c3c01a840d614c8e60",
+        "original stage1 controller drift",
+    )
+    for f in ["cpu.sh", "preflight.py"]:
         check(
             sha(kit / f) == sha(ROOT / "research/stage1" / f), "stage1 script mismatch"
         )

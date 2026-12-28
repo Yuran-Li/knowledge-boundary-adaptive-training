@@ -7,11 +7,15 @@
 | `qwen3-4b` | `initial` 仅外评，`m1`、`m1-f`、`grpo` | 四个封存模型可回放 | 四个封存模型可回放 |
 | `gemma3-4b-it` | 同上 | 四个封存模型可回放 | 已有 L1 的 1,480 槽，另缺 22,568 槽 |
 
+## Research v2 · 统一 GRPO
+
+四臂比较固定为 `grpo`、`m1`、`m1-f`、`isdpo-kbat`。四者的 Mixed 使用相同的 `kbat-grpo-v1`。旧命令 `isdpo` 始终指向仅中心化的 `isdpo-original-v1`，供独立复现。两版都从 B0 开始新实验，禁止跨臂加载训练状态。完整解仅供蒸馏教师使用。见 [方法对照](docs/integration/METHOD_COMPONENT_MATRIX.md)、[变更白名单](docs/integration/experiment_config_diff.md) 和 [目标端指令](docs/integration/STAGE1_CODEX_INSTRUCTIONS.md)。
+
 ## 双服务器研究整合分支
 
-本 checkout 属于 `integration/portable-research`。原有正式 main 与 `kbat-v2.0-cpu-verified` 保留，尚未合并或推送。此分支的日常入口是顶层 `./kbatctl`，下文 `scripts/kbat.py` 保留正式三基线兼容能力。
+本 checkout 属于 `integration/unified-grpo-v2`。原有正式 main 与 `kbat-v2.0-cpu-verified` 保留，尚未合并或推送。此分支的日常入口是顶层 `./kbatctl`，下文 `scripts/kbat.py` 保留正式三基线兼容能力。
 
-**从 [研究者日常指南](docs/integration/DAILY_RESEARCH_GUIDE.md) 开始。** 另见 [整合总报告](docs/integration/PROJECT_INTEGRATION_REPORT.md)、[完整 CPU 验收](docs/integration/CPU_ACCEPTANCE.md)、[判分和 Router B](docs/integration/ROUTER_B_AUDIT.md)、[方法矩阵](docs/integration/METHOD_COMPONENT_MATRIX.md)、[跨机更新](docs/integration/DUAL_SERVER_WORKFLOW.md)、[部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md)。
+**从 [研究者日常指南](docs/integration/DAILY_RESEARCH_GUIDE.md) 开始。** 另见 [v1 整合历史](docs/integration/PROJECT_INTEGRATION_REPORT.md)、[v1 验收历史](docs/integration/CPU_ACCEPTANCE.md)、[判分和 Router B](docs/integration/ROUTER_B_AUDIT.md)、[方法矩阵](docs/integration/METHOD_COMPONENT_MATRIX.md)、[跨机更新](docs/integration/DUAL_SERVER_WORKFLOW.md)、[部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md)。
 
 ```bash
 # 在本分支的仓库根目录，Lab 使用现有 Conda base
@@ -20,16 +24,19 @@ export KBAT_DATA_ROOT=/data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-trai
 export CUDA_VISIBLE_DEVICES=''
 ./kbatctl methods
 ./kbatctl plan --config configs/research/example.json
-./kbatctl plan --method isdpo
+./kbatctl config --method isdpo
+./kbatctl config --method isdpo-kbat
+./kbatctl plan --method isdpo-kbat
+./kbatctl cpu --platform lab
 ./kbatctl train --model qwen3-4b --method m1-f
 ```
 
-最后一条默认 dry-run。正式运行需要显式授权、独立八卡、固定代码和新实验 ID。四种方法均冻结 Native-Minimal 0.8.0 和 Router B/1。I-SDPO 是 Qwen 专用研究适配器，全错做 EMA 教师的双向 KL，混合组仅中心化。它需要离线 fresh 资源层，不能用 `scripts/kbat.py train --method isdpo`。Gemma 云端仍 BLOCKED，所有真机项目为 GPU_RUNTIME_PENDING。
+最后一条默认 dry-run。正式运行需要显式授权、独立八卡、固定代码和新实验 ID。五个入口均冻结 Native-Minimal 0.8.0 和 Router B/1。I-SDPO 是 Qwen 专用研究适配器，全错做 EMA 教师的双向 KL，混合组仅中心化。它需要离线 fresh 资源层，不能用 `scripts/kbat.py train --method isdpo`。Gemma 云端仍 BLOCKED，所有真机项目为 GPU_RUNTIME_PENDING。
 
 |职责|文件|
 |---|---|
 |模型、LoRA、数据、训练和外评|`configs/kbat1024/{qwen3-4b,gemma3-4b-it,common,level1,level2}.json`、`data.lock.json`|
-|方法与实验|`configs/kbat1024/{grpo,m1,m1-f}.json`、`configs/research/{isdpo,methods,example}.json`|
+|方法与实验|`configs/kbat1024/{grpo,m1,m1-f}.json`、`configs/research/{isdpo,isdpo-kbat,methods,example}.json`|
 |平台与完整性|`configs/research/{platforms,compatibility,native-b-v1}.json`、`configs/kbat1024/locks.json`|
 |执行、索引与源快照|`research/control.py`、`research/records.py`、`research/source.py`、`portable/`|
 
@@ -38,7 +45,7 @@ export CUDA_VISIBLE_DEVICES=''
 在 brandon 上使用现有 Conda base，Python 3.12.9，保留 `-IB`。默认从 Git 公共目录定位本项目的私有数据与模型清单。清除旧的 `KBAT_DATA_ROOT` 覆盖即可，无需复制权重、设置 `PYTHONPATH` 或进入其他工作树。迁移私有资源时见 [数据与恢复](docs/data.md)。
 
 ```bash
-cd /data/yuranli/LLM/2026.11/kbat-research-integration
+cd /data/yuranli/LLM/2026.11/kbat-research-grpo-v2
 export PATH=/data/yuranli/miniconda3/bin:"$PATH"
 unset KBAT_DATA_ROOT
 export CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1

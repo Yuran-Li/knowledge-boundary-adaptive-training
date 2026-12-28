@@ -12,7 +12,44 @@ METHODS = read(CFG / "methods.json")
 PLATFORMS = read(CFG / "platforms.json")
 UNKNOWN = "UNKNOWN"
 ISD = "qwen1024-isdpo-bikl-g8-8k-level1-v1"
-ARM = "I-SDPO-1024"
+ARM = "I-SDPO-1024"  # Private ABI in separate, sealed execution trees.
+ISD_METHODS = ("isdpo", "isdpo-kbat")
+
+
+def verify_bindings():
+    from src.kbat import router_b
+    from src.kbat.baseline import protocol_guard
+    from . import bindings
+
+    bindings.check_files(ROOT)
+    for mod in (router_b, protocol_guard):
+        check(
+            Path(mod.__file__).resolve()
+            == ROOT.joinpath(*mod.__name__.split(".")).with_suffix(".py"),
+            "wrong module origin",
+        )
+    for key in os.environ:
+        if re.match(
+            r"^(KBAT_|ISDPO_)?(GRPO($|_)|REWARD($|_)|TRAIN_REWARD$|ROUTER($|_)|ROUTING$|KL_COEF|REFERENCE($|_)|MATH_VERIFY|DUAL_CLIP|STD_NORMALIZATION|ADVANTAGE|GR[PO]+_RECIPE)",
+            key,
+        ):
+            raise ValueError("frozen environment override: " + key)
+    for k in (
+        "KBAT_KL_DIRECTION",
+        "KBAT_KL_CAP",
+        "KBAT_METHOD_ID",
+        "KBAT_METHOD",
+        "KBAT_MIXED",
+        "KBAT_SCORER",
+        "KBAT_GROUP_SIZE",
+        "KBAT_ADVANTAGE",
+        "KBAT_RATIO_CLIP",
+        "KBAT_LOW_VAR_KL",
+        "KBAT_B0",
+        "KBAT_STD_CORRECTION",
+    ):
+        check(k not in os.environ, "frozen environment override: " + k)
+    check(int(os.getenv("KBAT_CHUNK", "128")) > 0, "invalid chunk")
 
 
 def now():
@@ -36,7 +73,8 @@ def config(model, method, suite, platform):
         method in METHODS and suite in core.SUITES and platform in PLATFORMS,
         "unknown method/profile",
     )
-    for file in ("methods", "platforms", "isdpo"):
+    verify_bindings()
+    for file in ("methods", "platforms", "isdpo", "isdpo-kbat"):
         name = "configs/research/" + file + ".json"
         check(
             sha(ROOT / name) == read(CFG / "compatibility.json")["pins"][name],
@@ -58,6 +96,18 @@ def config(model, method, suite, platform):
             == "39d1c97d1078df35884dce798de72749e11baa062d170ce4648bc1b861acb26e",
             "I-SDPO frozen plan",
         )
+        if method == "isdpo-kbat":
+            matched = c | read(CFG / "isdpo-kbat.json")
+            check(
+                matched
+                == dict(
+                    c,
+                    method_id="qwen1024-isdpo-kbat-v2/I-SDPO-KBAT-1024",
+                    grpo=core.cfg("common")["grpo"],
+                ),
+                "unexpected matched recipe delta",
+            )
+            c = matched
         from src.kbat.baseline.loader import dataset
 
         _, ordered, _ = dataset(c)
@@ -88,8 +138,14 @@ def config(model, method, suite, platform):
     zero, direction, adv = POLICIES[meta["policy"]]
     check(
         (direction.lower() or "none") == c["kl_direction"]
-        or (direction == "BiKL" and method == "isdpo"),
+        or (direction == "BiKL" and method in ISD_METHODS),
         "wrong KL definition",
+    )
+    if method == "isdpo-kbat":
+        adv = POLICIES["GRPO-only"][2]
+    check(
+        meta["mixed"] == ("isdpo-original-v1" if method == "isdpo" else "kbat-grpo-v1"),
+        "mixed binding mismatch",
     )
     _, tok, tpl = core.profile(model)
     return dict(
@@ -98,10 +154,11 @@ def config(model, method, suite, platform):
         model_config=info,
         execution_runtime=(
             "restored I-SDPO backend"
-            if method == "isdpo"
+            if method in ISD_METHODS
             else PLATFORMS[platform]["runtime"]
         ),
         recipe=c,
+        scientific_id=digest([model, method, c, fp, meta["mixed"], order]),
         components=meta | dict(zero=zero, advantage=adv),
         order=order,
         tokenizer=tok,
@@ -122,7 +179,7 @@ def config(model, method, suite, platform):
             batches=64,
             max_updates=64,
             slots=8192,
-            shared_first=128 if method == "isdpo" else 0,
+            shared_first=128 if method in ISD_METHODS else 0,
             answers_per_update=128,
             microbatch=1,
             nominal_per_rank=32,
@@ -277,6 +334,14 @@ def history(lab, include_isdpo=True):
                     for r in metrics
                 ]
             a = axes(plan, dict(policy=name, teacher=teacher), ev, rule, token, tpl)
+            if m == "isdpo":
+                check(
+                    plan["code"] == "bec386bd9788baa42a89adc07d25fe13f279adf0"
+                    and plan["config_sha"]
+                    == "39d1c97d1078df35884dce798de72749e11baa062d170ce4648bc1b861acb26e",
+                    "unmapped historical I-SDPO",
+                )
+            # Do not change the schema-1 protocol digest or historical run IDs.
             key = "history-" + digest([x.name, arm, plan["code"]])[:32]
             environment = dict(
                 gpu=cards[0].get("name", UNKNOWN) if cards else UNKNOWN,
@@ -292,6 +357,7 @@ def history(lab, include_isdpo=True):
                 parent=UNKNOWN,
                 server="lab",
                 method=m,
+                mixed_recipe=METHODS[m]["mixed"],
                 model=model,
                 seed=config0["seed"],
                 status=s["phase"],
@@ -352,7 +418,7 @@ def compare(left, right, vary=()):
         "unknown variable",
     )
     if "method" in variables:
-        variables.update(["teacher", "loss"])
+        variables.update(["teacher", "loss", "mixed_recipe"])
     rows = {}
     flags = set()
 
@@ -418,6 +484,12 @@ def compare(left, right, vary=()):
             "可复用相同口径的历史结果，复核声明变量与源码差异",
         )
     return dict(
+        interpretation=(
+            {
+                frozenset(("isdpo-kbat", "m1-f")): "全错整套方案比较",
+                frozenset(ISD_METHODS): "Mixed 同时改变标准化、负优势 dual-clip、B0 KL",
+            }.get(frozenset((left.get("method"), right.get("method"))), "逐字段比较")
+        ),
         metric_snapshots=[left.get("metrics", []), right.get("metrics", [])],
         ids=[left["id"], right["id"]],
         status=status,
@@ -457,6 +529,46 @@ def put(store, r):
         r["schema"] == 1 and r["protocol"] == protocol(r["axes"]),
         "invalid schema or protocol",
     )
+    check(r["method"] in METHODS, "unknown experiment method")
+    cfg = r["config"]
+    raw = cfg.get("recipe", cfg)
+    if r["method"] in ISD_METHODS or raw.get("arm") == ARM:
+        name = r["method"]
+        check(name in ISD_METHODS, "I-SDPO result alias")
+        expected = read(CFG / (name + ".json"))
+        check(
+            all(raw[k] == v for k, v in expected.items()),
+            "unknown or mismatched I-SDPO version",
+        )
+        if "scientific_id" not in cfg:
+            check(
+                name == "isdpo"
+                and digest(raw)
+                == "39d1c97d1078df35884dce798de72749e11baa062d170ce4648bc1b861acb26e"
+                and r["source"]["commit"]
+                in (
+                    "bec386bd9788baa42a89adc07d25fe13f279adf0",
+                    "a266b7860a5460f3c1982f6572e8ae82cc755957",
+                ),
+                "unbound history",
+            )
+        else:
+            check(
+                name == cfg["method"]
+                and cfg["components"]["mixed"] == METHODS[name]["mixed"]
+                and cfg["scientific_id"]
+                == digest(
+                    [
+                        r["model"],
+                        name,
+                        raw,
+                        cfg["guard"],
+                        METHODS[name]["mixed"],
+                        cfg["order"],
+                    ]
+                ),
+                "changed science identity",
+            )
     check(not (store / "jobs" / r["id"]).exists(), "local experiment ID already owned")
     if p.exists():
         check(read(p) == r, "ID collision, preserve both sources: " + r["id"])
@@ -577,6 +689,7 @@ def trajectory(model, method, rows=None):
                 epoch=step["batch"]["epoch"],
                 step=step["step"],
                 policy=policy,
+                research_method=method,
                 router=VERSION,
                 before=step["before"],
                 after=step["post_version"],
@@ -601,6 +714,7 @@ def manifest(c, server, source, label, parent, op="train"):
     )
     a = axes(plan, meta, c["evaluation"], c["scorer"], c["tokenizer"], c["template"])
     a["implementation"] = c["guard"]
+    a["mixed_recipe"] = meta["mixed"]
 
     env = dict(
         gpu=UNKNOWN,
@@ -623,6 +737,8 @@ def manifest(c, server, source, label, parent, op="train"):
         status="PLANNED",
         axes=a,
         protocol=protocol(a),
+        scientific_id=c["scientific_id"],
+        mixed_recipe=meta["mixed"],
         environment=env,
         environment_id=digest(env),
         method_id=digest([meta, a["loss"], a["teacher"]]),
@@ -689,12 +805,23 @@ def get(store, key):
         record["environment"] = read(attempt / "environment.json")
         record["environment_id"] = digest(record["environment"])
     path = Path(req["checkout"])
-    if record["method"] == "isdpo":
+    if record["method"] in ISD_METHODS:
         project = path / "runs/research" / ISD
         train = project / "worktree/runs/train" / (ISD + "-" + ARM)
+        if (project / "protocol.json").is_file():
+            live = read(project / "protocol.json")
+            check(
+                live.get("research_method") == record["method"]
+                and live["training"][ARM] == record["config"]["recipe"],
+                "wrong result arm",
+            )
         if (project / "results.csv").exists():
             with (project / "results.csv").open() as f:
-                record["metrics"] = list(csv.DictReader(f))
+                record["metrics"] = [
+                    dict(row, research_method=record["method"])
+                    for row in csv.DictReader(f)
+                    if row["arm"] == ARM
+                ]
             record["evaluation_result"] = str(project / "results.csv")
     else:
         train = path / "runs/train/1024" / record["model"] / key / record["method"]

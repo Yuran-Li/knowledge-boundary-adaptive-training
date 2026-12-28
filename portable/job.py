@@ -85,7 +85,14 @@ def main():
     require(os.environ.get('KBAT_STAGE0C_JOB')==opts['token'] and opts['confirmed'] and
             os.environ['CUDA_VISIBLE_DEVICES'].split(',')==opts['ids'],'supervised execution required')
     require(ROOT==Path(opts['checkout'])==Path.cwd() and private()==Path(opts['root'])/'stage0c/private','deployment path')
-    source(ROOT);integrity()
+    if opts.get("integrated"):
+        require(opts["action"]=="smoke" and not opts["formal"],"bounded only")
+        from research import source as current, records
+        require(current.describe()["commit"]==opts["commit"],"smoke commit mismatch")
+        require(uid(records.config(Q,opts["method"],"level1","vast"))==opts["plan_sha"],"smoke protocol drift")
+    else:
+        source(ROOT)
+    integrity()
     run=opts['family'];method=opts['method']
     p=plan(Q,method,run)
     dest=Path(p['directory'])
@@ -114,7 +121,7 @@ def main():
             doc,metrics=receipt(p,dest,lim,load(attempt/'bounded.json'),load(attempt/'reload.json'))
             dump(attempt/'smoke-adapter.json',doc)
             metrics['evaluation']=evaluate(doc,method)
-            metrics.update(total_generations=metrics['rollout_count']+1,method=method,commit=COMMIT,
+            metrics.update(total_generations=metrics['rollout_count']+1,method=method,commit=opts.get("commit",COMMIT),
                            status='GPU_SMOKE_PASS' if metrics['updates'] else 'NOT_COVERED')
             dump(attempt/'metrics.json',metrics)
             require(metrics['updates']>0,'NOT_COVERED no optimizer update')

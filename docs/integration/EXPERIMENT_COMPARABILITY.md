@@ -13,3 +13,7 @@
 |INSUFFICIENT_EVIDENCE|有缺失字段、未完成或源码不同，人工核对，不能自动复用|
 
 已知的训练口径冲突优先于已知评估冲突。其余不充分证据优先于硬件差异。字段级 SAME、VARIABLE、TRAIN、EVAL、PLATFORM、SOURCE、MISSING 同时保留。旧记录无法证明的字段不会从当前配置逆填。历史 Qwen GRPO-only 与 M1 即使显式声明 method，也会因历史 attention backend、CUDA Runtime 证据不足需要人工核实。I-SDPO 暂停两批，没有完整效果指标。比较不自动排队或触发重评。
+
+## Research v2
+
+统一四臂使用 grpo、m1、m1-f、isdpo-kbat。比较时显式声明 --vary method，并复核逐字段差异。将 isdpo 和 isdpo-kbat 放在独立结果列。前者为原配方复现，后者为三项 Mixed 变化，不能称单一标准化消融。与 M1-F 对照仅能解释全错分支整套方案。既有基线仍可原口径引用，跨平台和工程变更不能推断数值等价。原版暂停两批只能作为过程证据。见 [配置差异](experiment_config_diff.md)。

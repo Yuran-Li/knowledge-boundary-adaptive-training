@@ -1,6 +1,48 @@
 {
- "grpo":{"policy":"GRPO-only","adapter":"baseline","recipe":"grpo","teacher":"none","loss":"GRPO+reference","router":"B/1"},
- "m1":{"policy":"M1","adapter":"baseline","recipe":"m1","teacher":"B0+solution","loss":"OPSD","router":"B/1"},
- "m1-f":{"policy":"M1-F","adapter":"baseline","recipe":"m1-f","teacher":"B0+solution","loss":"OPSD","router":"B/1"},
- "isdpo":{"policy":"I-SDPO","adapter":"isdpo","recipe":"isdpo","teacher":"EMA+solution","loss":"SDPO","router":"B/1"}
+  "grpo": {
+    "policy": "GRPO-only",
+    "adapter": "baseline",
+    "recipe": "grpo",
+    "teacher": "none",
+    "loss": "GRPO+reference",
+    "router": "B/1",
+    "mixed": "kbat-grpo-v1"
+  },
+  "m1": {
+    "policy": "M1",
+    "adapter": "baseline",
+    "recipe": "m1",
+    "teacher": "B0+solution",
+    "loss": "OPSD",
+    "router": "B/1",
+    "mixed": "kbat-grpo-v1"
+  },
+  "m1-f": {
+    "policy": "M1-F",
+    "adapter": "baseline",
+    "recipe": "m1-f",
+    "teacher": "B0+solution",
+    "loss": "OPSD",
+    "router": "B/1",
+    "mixed": "kbat-grpo-v1"
+  },
+  "isdpo": {
+    "policy": "I-SDPO",
+    "adapter": "isdpo",
+    "recipe": "isdpo",
+    "teacher": "EMA+solution",
+    "loss": "SDPO",
+    "router": "B/1",
+    "mixed": "isdpo-original-v1"
+  },
+  "isdpo-kbat": {
+    "policy": "I-SDPO",
+    "adapter": "isdpo",
+    "recipe": "isdpo-kbat",
+    "teacher": "EMA+solution",
+    "loss": "SDPO",
+    "router": "B/1",
+    "display": "I-SDPO-KBAT (matched GRPO)",
+    "mixed": "kbat-grpo-v1"
+  }
 }

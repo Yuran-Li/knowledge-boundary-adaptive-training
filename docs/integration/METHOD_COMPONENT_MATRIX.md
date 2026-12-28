@@ -1,21 +1,15 @@
-# 冻结组件矩阵
+# Research v2 五个固定入口
 
-配置指可选择已核验配方。函数实验只代表 CPU 核心可做单变量测试，不代表可用原名正式训练。
+|CLI|Mixed 计算|八答全错|用途|
+|---|---|---|---|
+|grpo|kbat-grpo-v1|SKIP_ZERO|统一比较|
+|m1|kbat-grpo-v1|B0 完整解 OPSD Reverse|统一比较|
+|m1-f|kbat-grpo-v1|B0 完整解 OPSD Forward|统一比较|
+|isdpo-kbat|kbat-grpo-v1|EMA 完整解 SDPO BiKL|统一比较|
+|isdpo|isdpo-original-v1|同一 SDPO BiKL|matched-budget reproduction|
 
-|组件|GRPO-only|M1|M1-F|I-SDPO|独立模块|可配置|独立消融|CPU 覆盖|
-|---|---|---|---|---|---|---|---|---|
-|Reward|Native-Minimal|同|同|同|是|锁 0.8.0|否|三路 fixture、已提交回执|
-|Router|B/1|B/1|B/1|B/1|是|版本锁|需新版本|全排列及历史回放|
-|GRPO|标准化、参考项|同|同|仅中心化、无参考项|分两种|按方法|否|数值及回放|
-|Distillation Loss|无|OPSD|OPSD|SDPO|分两种|按方法|可比较整臂|数值、梯度|
-|Teacher|无蒸馏|B0+解答|B0+解答|EMA+解答|部分|按方法|否|prompt/状态，不含真模型前向|
-|EMA|无|无|无|新权重 0.05|部分|正式锁|CPU alpha|小状态与更新|
-|KL direction|无蒸馏|Reverse|Forward|各半|是|M1 / M1-F|两臂方向对照|数值、梯度|
-|Top-K|无蒸馏|128|128|128|部分|正式锁|CPU OPSD k|支持集与扰动|
-|KL cap|无蒸馏|0.06|0.06|无|是|正式锁|CPU OPSD cap|逐项截断|
-|Importance Sampling|无 SDPO IS|同|同|上界 2|部分|正式锁|CPU 上界|权重与梯度|
-|Entropy weighting|无|无|无|exp(−H)|部分|正式锁|CPU beta|全局均值、扰动|
-|Epoch|1|1|1|1|否|锁|否|固定计划|
-|History state|只读|只读|只读|只读，两批|导出器|无在线输入|否|已保存的实际行|
+所有入口绑定 Native-Minimal 0.8.0 与 B/1。8K 普通分训练，4K 和 Strict 只诊断。B/1 负责掩码、优势和活跃题分母。标准配方用样本标准差，开方后加 1e−6，负优势 dual-clip 3，裸题 B0 low_var_kl 0.001。原版仅中心化，无 dual-clip、无参考前向。两者同次学生前向，旧概率停梯度，ratio clip [0.8, 1.2]。
 
-GRPO-only 的“无蒸馏”并不排除 GRPO reference KL。两类方法之间的对照可能同时改变多项条件，需要逐字段核实。详见 [消融界限](ABLATION_CAPABILITY.md)。
+两版 I-SDPO 共用 Top-128、FP32 支持集重归一、双向各半、全局 exp(−H) 归一、IS 上限 2、λ=1、EMA 新权重 0.05，无 cap。Top-100 仅诊断。M1 和 M1-F 保留 0.06 cap。学习率 5e−6，按实际更新推进原 64 步曲线，全局裁剪 0.1。未新增自由组合、额外奖励或多轮算法。
+
+共享源在 src/kbat/grpo.py。独立 I 后端按原样嵌入受封条保护的 bikl.py，启动检查源码切片和整个 worker 的摘要。旧 I-SDPO-1024 私有目录名是后端约定，外层任务 ID、配置 method_id、派生提交、模型、报表及恢复链均独立。冻结清单见 configs/research/grpo-v2.lock.json 和两个 pin-a266b78 文件。v1 原矩阵可从 a266b78 读取。

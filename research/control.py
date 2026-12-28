@@ -89,6 +89,9 @@ def parse(argv):
             a.add_argument("--manifest", type=Path, required=True)
         if op == "smoke":
             a.add_argument("--execute-smoke", action="store_true")
+            a.add_argument(
+                "--isdpo-method", choices=r.ISD_METHODS, default="isdpo-kbat"
+            )
             a.add_argument("--target-report", type=Path)
         if op == "preflight":
             a.add_argument(
@@ -103,6 +106,9 @@ def parse(argv):
             a.add_argument("--tier", choices=(1, 2, 3), type=int, default=1)
         if op == "import":
             a.add_argument("folder", type=Path)
+        if op == "history-state":
+            a.add_argument("--store", type=Path, default=BASE / "runs/records")
+            a.add_argument("--run-id")
         if op == "list":
             for k in ("server", "seed", "protocol", "status"):
                 a.add_argument("--" + k, type=int if k == "seed" else str)
@@ -140,7 +146,7 @@ def resolve(a):
         "choose registered method, suite and model",
     )
     c = r.config(model, method, suite, a.platform)
-    if method != "isdpo":
+    if method not in r.ISD_METHODS:
         p = core.plan(model, method)
         check(
             p["config"] == c["recipe"] and p["order_sha"] == c["order"],
@@ -168,6 +174,25 @@ def guard(a):
             )
 
 
+def check_request(m, request):
+    cfg = r.config(m["model"], m["method"], request["suite"], request["platform"])
+    check(
+        request["method"] == m["method"]
+        and request["name"] == m["id"]
+        and request["model"] == m["model"]
+        and m["config"] == cfg
+        and request["plan_sha"] == digest(cfg),
+        "cross-method or changed plan",
+    )
+    if m["method"] in r.ISD_METHODS:
+        check(
+            m["adapter"]["method"] == m["method"]
+            and request["revision"] == m["adapter"]["revision"]
+            and request["recipe_sha"] == digest(cfg["recipe"]),
+            "wrong checkpoint recipe",
+        )
+
+
 def dispatch(a, m):
     key = m["id"]
     resume = a.op == "resume"
@@ -192,12 +217,15 @@ def dispatch(a, m):
     else:
         root = a.root or job
         check(site != "vast" or a.root, "restored root required")
-        check(method != "isdpo" or a.root, "I-SDPO requires fresh restored closure")
         check(
-            site != "lab" or method == "isdpo" or not a.root,
+            method not in r.ISD_METHODS or a.root,
+            "I-SDPO requires fresh restored closure",
+        )
+        check(
+            site != "lab" or method in r.ISD_METHODS or not a.root,
             "Lab baseline uses --assets",
         )
-        if site == "vast" or method == "isdpo":
+        if site == "vast" or method in r.ISD_METHODS:
             check(
                 len(str(root).encode()) <= 56, "short deployment path required for IPC"
             )
@@ -239,7 +267,7 @@ def dispatch(a, m):
             root=str(root),
             assets=str(core.private()),
             output=str(job),
-            checkout=str(job / "isdpo" if method == "isdpo" else code),
+            checkout=str(job / "isdpo" if method in r.ISD_METHODS else code),
             ids=list("01234567"),
             port=29537,
             formal=True,
@@ -247,7 +275,7 @@ def dispatch(a, m):
             limits=None,
             grace=20,
         )
-        if method == "isdpo":
+        if method in r.ISD_METHODS:
             info = json.loads(
                 sp.check_output(
                     [
@@ -257,6 +285,7 @@ def dispatch(a, m):
                         root,
                         job / "build",
                         site,
+                        method,
                     ],
                     text=True,
                 )
@@ -273,6 +302,7 @@ def dispatch(a, m):
             proof(code, a.manifest)
         write(job / "experiment.json", m, True)
         write(job / "launch.json", prev, True)
+    check_request(m, prev)
     op = prev | dict(
         resume=resume,
         mode="B" if resume else "A",
@@ -371,7 +401,9 @@ def observe(a):
         if a.op in ("pause", "stop"):
             check(v["status"] in ("RUNNING", "STARTING"), "not active")
             if a.op == "pause":
-                check(v["method"] == "isdpo", "only I-SDPO supports boundary pause")
+                check(
+                    v["method"] in r.ISD_METHODS, "only I-SDPO supports boundary pause"
+                )
             write(
                 d / ("STOP" if a.op == "stop" else "PAUSE_REQUEST"),
                 dict(token=d.name, time=time.time()),
@@ -415,6 +447,7 @@ def main(a):
         )
         os.environ["KBAT_DATA_ROOT"] = str(a.root / "stage0c/private")
     if k == "methods":
+        r.verify_bindings()
         return r.METHODS
     if k == "models":
         return {m: core.cfg(m)["base"] for m in core.MODELS}
@@ -442,6 +475,7 @@ def main(a):
             [sys.executable, "-IB", BASE / "scripts/kbat.py", "verify", "--cpu"],
             check=True,
         )
+        sp.run([sys.executable, "-IB", BASE / "tests/v2_lab.py"], check=True)
         if a.root:
             sp.run(
                 [
@@ -481,7 +515,12 @@ def main(a):
     if k == "history-state":
         check(a.model and a.method, "select model and method")
         rows = None
-        if a.method == "isdpo":
+        check(not a.run_id or a.method in r.ISD_METHODS, "--run-id is for I-SDPO jobs")
+        check(
+            a.method != "isdpo-kbat" or a.run_id,
+            "no archived isdpo-kbat run, supply the new job ID",
+        )
+        if a.method in r.ISD_METHODS:
             check(a.model == core.Q, "Qwen only")
             d = (
                 core.private()
@@ -490,6 +529,24 @@ def main(a):
                 / "worktree/runs/train"
                 / (r.ISD + "-" + r.ARM)
             )
+            if a.run_id:
+                rec = r.get(a.store, a.run_id)
+                check(
+                    rec["method"] == a.method and rec["model"] == a.model, "other job"
+                )
+                d = (
+                    a.store
+                    / "jobs"
+                    / r.valid(a.run_id)
+                    / "isdpo/runs/research"
+                    / r.ISD
+                    / "worktree/runs/train"
+                    / (r.ISD + "-" + r.ARM)
+                )
+                check(
+                    read(d / "plan.json")["config"] == rec["config"]["recipe"],
+                    "wrong ledger recipe",
+                )
             rows = []
             for f in sorted(d.glob("commit-???.json")):
                 c = read(f)
@@ -560,9 +617,13 @@ def main(a):
         )
         return sp.call(
             [
-                "/usr/bin/python3",
+                sys.executable,
                 "-IB",
-                a.kit / "stage1.py",
+                BASE / "research/stage1/stage1.py",
+                "--kit",
+                a.kit,
+                "--isdpo-method",
+                a.isdpo_method,
                 "run" if a.execute_smoke else "plan",
                 "--root",
                 a.root,

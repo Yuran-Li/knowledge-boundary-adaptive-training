@@ -83,7 +83,7 @@ def run(attempt,fd,runfd):
                 pulse();nextbeat=now+1
             time.sleep(.1)
         rc=proc.returncode
-        final=reason or ('SUCCEEDED' if rc==0 else 'BLOCKED' if rc==3 else 'NOT_COVERED' if rc==4 else 'PAUSED' if rc==5 and opts.get('method')=='isdpo' and (attempt/'paused.json').is_file() else 'FAILED')
+        final=reason or ('SUCCEEDED' if rc==0 else 'BLOCKED' if rc==3 else 'NOT_COVERED' if rc==4 else 'PAUSED' if rc==5 and opts.get('method') in ('isdpo','isdpo-kbat') and (attempt/'paused.json').is_file() else 'FAILED')
     except BaseException:
         traceback.print_exc()
         if proc and proc.poll() is None:

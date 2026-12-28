@@ -1,11 +1,13 @@
 # 研究者日常操作
 
+本页从 Research v2 分支根目录运行。统一比较第四臂用 `isdpo-kbat`。原 `isdpo` 仅用于复现，旧配置不会自动升级。两者要求 Qwen、Level 1 和 fresh 资源，正式运行时由各自的受锁后端交接模型并执行 Level 1。新臂可用 `./kbatctl history-state --model qwen3-4b --method isdpo-kbat --store "$STORE" --run-id "$ID" --dest "$HOME/trajectory.json"` 导出本次已提交轨迹。禁止把原版暂停记录作为新臂父状态。
+
 本页从整合分支根目录运行。没有 GPU 授权时只用前两节和只读管理命令。冻结协议不支持通过命令行改 seed、学习率、组大小和轮数。参数变化属于新研究版本。默认正式入口仍是原 main，尚未合并本分支。
 
 ## 1. Lab 快速开始
 
 ```bash
-cd /data/yuranli/LLM/2026.11/kbat-research-integration
+cd /data/yuranli/LLM/2026.11/kbat-research-grpo-v2
 export KBAT_PYTHON=/data/yuranli/miniconda3/bin/python
 export KBAT_DATA_ROOT=/data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
 export CUDA_VISIBLE_DEVICES=''
@@ -17,7 +19,9 @@ STORE="$HOME/kbat-records"
 ./kbatctl plan --config configs/research/example.json
 ./kbatctl plan --method grpo
 ./kbatctl plan --method m1-f --model gemma3-4b-it
-./kbatctl plan --method isdpo
+./kbatctl config --method isdpo
+./kbatctl config --method isdpo-kbat
+./kbatctl plan --method isdpo-kbat
 ./kbatctl cpu --platform lab
 ```
 
@@ -56,7 +60,7 @@ T=/workspace/k
 STORE=/workspace/results
 export KBAT_PYTHON="$T/runtime/env/bin/python"
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-./kbatctl train --platform vast --root "$T" --kit "$D/stage1" --method isdpo --name vast-isd --store "$STORE" --execute-formal --confirm-exclusive-gpu --timeout 86400
+./kbatctl train --platform vast --root "$T" --kit "$D/stage1" --method isdpo-kbat --name vast-isd --store "$STORE" --execute-formal --confirm-exclusive-gpu --timeout 86400
 ```
 
 不依赖 systemd。输出包含 supervisor PID 和 ID。SSH 断开后由独立会话管理。若容器退出或平台终止实例，进程不会继续。只在持有独立资源的另一台机器上启动第二个方法。同一方法不同 seed 目前仅支持索引和比较，冻结执行拒绝改 seed。

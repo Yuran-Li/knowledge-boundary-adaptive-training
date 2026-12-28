@@ -9,6 +9,7 @@
     "assemble",
     "associations",
     "audit_missing",
+    "bindings",
     "cachetools",
     "calibrate",
     "check6",
@@ -83,6 +84,7 @@
     "probe",
     "prompt",
     "protocol",
+    "protocol_audit",
     "protocol_e2",
     "protocol_g2",
     "psutil",
@@ -109,6 +111,7 @@
     "shared",
     "sklearn",
     "src",
+    "stage1",
     "stats5d",
     "status",
     "summarize",
@@ -129,6 +132,8 @@
     "training_audit",
     "transformers",
     "triton",
+    "v2_numeric",
+    "variant",
     "verify",
     "verify_worker",
     "verl",
@@ -141,12 +146,13 @@
     "zstandard"
   ],
   "pins": {
-    "configs/kbat1024/locks.json": "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834",
+    "configs/kbat1024/locks.json": "acde3c80e1ff793efc47e53f8016ecf792e28a0db10dcf817da670ec0548403b",
+    "configs/research/isdpo-kbat.json": "00678ccf07807c55c2d882f2607d1fe40f21039f102f9cffc78f1c1a19ed4865",
     "configs/research/isdpo.json": "b1ca34e8d705d66eb1c31c218a0a760378c500c4440a45a956ff892233976a2f",
-    "configs/research/methods.json": "19cb1b51a09cdf3bb626981390f8157b18ea5bf24e37ea5599c9db8a11c300e9",
+    "configs/research/methods.json": "29329bc4727c98ff7fca4bbf6a0acb3db206e313e76703ecb292b043ff25b876",
     "configs/research/native-b-v1.json": "ca9e2bfad70d983e6bdd070b7c8f57ed859041593e76138fdf0fa13562f119e9",
     "configs/research/platforms.json": "6a59efbf087039f4fdfa06c25a5f7cdbb1a8b92742ad80e8d8a38c2a42f77c89",
     "portable/PACKAGE.sha256": "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea",
-    "research/isdpo/adapter.py": "54f40c0591a07f6d67dc3f251fc1018254d14a9158e647b189496fea53c3d14a"
+    "research/isdpo/adapter.py": "003f8a35c4320bc8f1b77c991458de63822670c784f0912c3dd48973c2174e8d"
   }
 }

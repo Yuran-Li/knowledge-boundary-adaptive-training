@@ -11,9 +11,6 @@ def directions(logq,logp):
  return f,r,d,check
 def ratio(log, limit=2.0):
  return torch.exp(torch.minimum(log.detach(),log.new_tensor(math.log(limit))))
-def rl(lp,adv):
- r=(lp-lp.detach()).exp()
- return -torch.minimum(r*adv,r.clamp(.8,1.2)*adv),r
 def target(t):
  t=t.detach().float()
  vals,idx=t.topk(128,dim=-1,sorted=True)

@@ -54,7 +54,7 @@ def cpu(t):
                 "rollout"
             ] == [4, 5, 6, 7]
             assert c["recipe"] == r.config(core.Q, method, "level1", "lab")["recipe"]
-            if method == "isdpo":
+            if method in r.ISD_METHODS:
                 assert c["budget"]["shared_first"] == 128
     deny(lambda: r.config(core.G, "m1", "level1", "vast"), "BLOCKED")
     deny(lambda: r.config(core.G, "isdpo", "level1", "lab"), "requires")
@@ -137,7 +137,7 @@ def cpu(t):
         deny(lambda: r.ingest(dst, sub), "integrity")
     deny(lambda: r.export(loc, m | dict(status="RUNNING"), t / "active", 1), "active")
     print(
-        "CPU_PASS 2000 IDs, 8 site/method configs, guards, 5 comparison classes, three tiers, collisions and integrity",
+        "CPU_PASS 2000 IDs, 10 site/method configs, guards, 5 comparison classes, three tiers, collisions and integrity",
         flush=True,
     )
 

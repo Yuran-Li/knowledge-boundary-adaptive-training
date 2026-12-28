@@ -37,7 +37,8 @@ def main(attempt):
     require(opts['confirmed'] and action in ('preflight','gpu','shm','nccl','formal','smoke'),'explicit target confirmation')
     root=Path(opts['root'])
     if opts.get("integrated"):
-        require(action=="formal" and opts['formal'] and not opts.get('limits'),'formal authorization')
+        require((action=="formal" and opts['formal'] and not opts.get('limits')) or
+                (action=="smoke" and not opts['formal'] and not opts['resume'] and opts.get('limits') and opts['platform']=='vast'),'wrong authorization')
         script=HERE.parent/'research/job.py'
         os.execv(opts['python'],[opts['python'],'-IB',str(script),str(attempt)])
     from hardware import gate

@@ -61,9 +61,9 @@ def main(attempt):
     check(
         o["token"] == os.environ.get("KBAT_STAGE0C_JOB") == attempt.name
         and o["integrated"]
-        and o["formal"]
+        and o["formal"] == (o["action"] == "formal")
         and o["confirmed"]
-        and o["action"] == "formal",
+        and o["action"] in ("formal", "smoke"),
         "supervisor required",
     )
     site = o["platform"]
@@ -81,7 +81,7 @@ def main(attempt):
     )
     c = records.config(o["model"], o["method"], o["suite"], site)
     check(digest(c) == o["plan_sha"], "science changed")
-    isd = o["method"] == "isdpo"
+    isd = o["method"] in records.ISD_METHODS
     if isd:
         check(
             Path(sys.executable).is_file()
@@ -95,6 +95,12 @@ def main(attempt):
             ["/usr/bin/python3", "-IB", here / "research/target.py", attempt, "gate"],
             check=True,
         )
+    if o["action"] == "smoke":
+        from research import smoke
+
+        smoke.validate(o, c)
+        if not isd:
+            return smoke.bounded(attempt, o)
     env = inventory(c["platform"], ids)
     if isd:
         env["runtime"] = "Stage 0D restored"

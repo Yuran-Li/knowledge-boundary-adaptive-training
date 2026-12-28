@@ -7,18 +7,30 @@ from torch.nn import functional as F
 from ..objectives import hidden
 
 
+from .. import grpo as shared
+from pathlib import Path
+from ..common import ROOT, read, sha, check
+
+
+def verify_kernel():
+    path = ROOT / "src/kbat/grpo.py"
+    check(
+        Path(shared.__file__).resolve() == path
+        and Path(shared.policy.__code__.co_filename).resolve() == path
+        and sha(path) == read(ROOT / "configs/kbat1024/locks.json")["src/kbat/grpo.py"],
+        "unexpected GRPO worker source",
+    )
+
+
+verify_kernel()
+
+
 def policy_loss(lp, old, ref, adv):
-    ratio = (lp - old.detach()).clamp(-20, 20).exp()
-    pg = torch.maximum(-adv * ratio, -adv * ratio.clamp(0.8, 1.2))
-    pg = torch.where(adv < 0, torch.minimum(pg, -adv * 3), pg)
-    d = (ref.detach() - lp).clamp(-20, 20)
-    return pg, (d.exp() - d - 1).clamp(-10, 10)
+    return shared.policy(shared.STANDARD, lp, old, ref, adv)[2:]
 
 
 def frozen_teacher(model, h, y):
-    model.eval()
-    with torch.no_grad(), model.disable_adapter():
-        return hidden(model, h, y)
+    return shared.reference_hidden(model, hidden, h, y)
 
 
 def update_question(
@@ -46,6 +58,7 @@ def update_question(
     import os
 
     from .core import cfg
+
     protocol = cfg("common")
     chunk = int(os.getenv("KBAT_CHUNK", "128"))
     for start in range(0, len(y), chunk):
@@ -59,14 +72,19 @@ def update_question(
             idx = torch.as_tensor(y[sl], device=z.device)[:, None]
             lp = z.float().log_softmax(-1).gather(1, idx).flatten()
             ref = t.float().log_softmax(-1).gather(1, idx).flatten()
-            pg, kl = policy_loss(
-                lp, lp.detach(), ref.detach(), torch.as_tensor(adv, device=z.device)
+            position, _, pg, kl = shared.policy(
+                shared.STANDARD,
+                lp,
+                lp.detach(),
+                ref.detach(),
+                torch.as_tensor(adv, device=z.device),
             )
-            position = pg + 0.001 * kl
             policy_sum += pg.detach().sum().item()
             kl_sum += kl.detach().sum().item()
         else:
-            position = bounded_kl(z, t, forward, k=protocol["loss_k"], cap=protocol["cap"], stats=stats)
+            position = bounded_kl(
+                z, t, forward, k=protocol["loss_k"], cap=protocol["cap"], stats=stats
+            )
         loss = position.sum() / len(y)
         (loss * weight / denom).backward()
         total += loss.detach().item()

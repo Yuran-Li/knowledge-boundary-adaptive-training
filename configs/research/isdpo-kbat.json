@@ -1,0 +1,33 @@
+{
+  "G_distill": 8,
+  "arm": "I-SDPO-1024",
+  "cap": null,
+  "ema_new": 0.05,
+  "entropy_beta": 1.0,
+  "grpo": {
+    "correction": null,
+    "epochs": 1,
+    "eps_after_std": 1e-06,
+    "kl_clip": [
+      -10,
+      10
+    ],
+    "logratio": [
+      -20,
+      20
+    ],
+    "low_var_kl": 0.001,
+    "negative_dual_clip": 3,
+    "old": "R1/C2 pre-update lp.detach(), same actor forward, unfiltered T=1",
+    "ratio": [
+      0.8,
+      1.2
+    ],
+    "std_correction": 1
+  },
+  "guidance": "solution",
+  "is_max": 2.0,
+  "kl_direction": "0.5*forward+0.5*reverse",
+  "method_id": "qwen1024-isdpo-kbat-v2/I-SDPO-KBAT-1024",
+  "sdpo_lambda": 1.0
+}

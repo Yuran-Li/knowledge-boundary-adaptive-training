@@ -1,6 +1,6 @@
 """Exercise the integrated supervisor only with its CPU dummy entry."""
 
-import json, os, sys, time, secrets, signal
+import fcntl, json, os, sys, time, secrets, signal
 from pathlib import Path
 
 here = Path(__file__).resolve().parents[1]
@@ -68,6 +68,16 @@ def final(a, label):
     if (a / "child.json").exists():
         pid = json.loads((a / "child.json").read_text())["pid"]
         assert not Path("/proc", str(pid)).exists()
+    # The terminal event precedes process exit. Check real lock release separately.
+    def released():
+        with (base / "stage0c/control.lock").open("rb") as fd:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            return True
+
+    wait(a, released)
     print("CPU_PASS", label, flush=True)
 
 

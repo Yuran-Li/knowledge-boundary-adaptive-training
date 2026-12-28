@@ -76,6 +76,22 @@ def validate(target, kit):
         text=True,
     )
     info = json.loads(result)
+    matched = json.loads(
+        sp.check_output(
+            [
+                "/usr/bin/python3",
+                "-IB",
+                base / "research/isdpo/build.py",
+                target,
+                temp / "matched",
+                "vast",
+                "isdpo-kbat",
+            ],
+            env=env,
+            text=True,
+        )
+    )
+    info["matched"] = matched
     print(info, flush=True)
     sp.run([sys.executable, "-IB", __file__, target, temp], env=env, check=True)
     evidence = dict(
@@ -86,6 +102,11 @@ def validate(target, kit):
         status="CPU_PASS",
     )
     write(temp / "verified.json", evidence, True)
+    proof = target / "v2-cpu" / (evidence["source"]["commit"] + ".json")
+    write(
+        proof,
+        dict(path=str(temp / "verified.json"), sha256=sha(temp / "verified.json")),
+    )
     return dict(
         evidence=str(temp / "verified.json"),
         sha256=sha(temp / "verified.json"),
@@ -101,7 +122,7 @@ def isolated(t, temp):
     plans = {}
     for m in records.METHODS:
         c = records.config(core.Q, m, "level1", "vast")
-        if m != "isdpo":
+        if m not in records.ISD_METHODS:
             p = core.plan(core.Q, m)
             check(
                 (p["order_sha"], p["config"], p["online"])
@@ -119,7 +140,23 @@ def isolated(t, temp):
         ],
         check=True,
     )
+    for key in ("build", "matched"):
+        sp.run(
+            [
+                sys.executable,
+                "-IB",
+                base / "tests/v2_cache.py",
+                temp / key / "integrated",
+            ],
+            check=True,
+        )
+    import v2_numeric
+
+    numeric = v2_numeric.test(
+        temp / "build/integrated", temp / "matched/integrated", temp / "matched/bounded"
+    )
     result = dict(
+        numerical=numeric,
         frozen_receipt=sha(temp / "frozen/receipt_test.json"),
         landlock=abi,
         plans=plans,

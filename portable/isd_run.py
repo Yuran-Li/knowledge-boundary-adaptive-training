@@ -16,7 +16,7 @@ def inspect_resume(root,previous,options):
     return readcheck(root,tree,'state')
 def run(root,attempt,opts):
     smoke=opts['action']=='smoke';tree=safe(opts['checkout']);x=xdir(tree);w=x/'worktree';d=train(tree)
-    require(opts['method']=='isdpo' and opts['confirmed'] and opts['formal']==(not smoke),'bad action')
+    require(opts['method'] in ('isdpo','isdpo-kbat') and opts['confirmed'] and opts['formal']==(not smoke),'bad action')
     require(opts['action'] in ('formal','smoke') and opts['family']==opts['name'],'dedicated experiment only')
     rev=opts['revision'];py=root/'runtime/env/bin/python'
     if smoke:
@@ -60,7 +60,7 @@ def run(root,attempt,opts):
     if not opts['resume']:shutil.copyfile(x/'PREFLIGHT.json',x/'first-target-preflight.json')
     if smoke:cpu['KBAT_BOUNDED_BATCHES']=str(min(lim['batches'],(lim['generations']-1)//128))
     peer=spawn([x/'train_score.py'],True)
-    step([HERE/'isd_device.py',attempt,'bounded' if smoke else 'formal'],peer=peer)
+    step([Path(__file__).with_name('isd_device.py'),attempt,'bounded' if smoke else 'formal'],peer=peer)
     if smoke:
         before=load(attempt/'bounded.json');n=before['steps']
         require(1<=n<=lim['batches'] and 0<=before['updates']<=lim['updates'] and n*128+1<=lim['generations'],'smoke overrun')
@@ -72,12 +72,12 @@ def run(root,attempt,opts):
             peer.terminate();require(peer.wait(15) in (-15,0),'score exit')
         else:require(peer.wait(30)==0,'score exit')
         state=readcheck(root,tree,'state',True);dump(attempt/'verified.json',state)
-        step([HERE/'isd_device.py',attempt,'reload'])
+        step([Path(__file__).with_name('isd_device.py'),attempt,'reload'])
         after=load(attempt/'reload.json');proof,=d.glob('reload-*.json');v=load(proof)
         require(v['rng_equal'] and v['optimizer_equal'] and v['checkpoint']==state['checkpoint'] and
             all(after[k]==before[k]==state[k] for k in ('steps','updates','version')) and
             before['ema']==after['ema']==state['ledger'][-1]['ema_sha'],'reload drift')
-        step([HERE/'isd_device.py',attempt,'eval'])
+        step([Path(__file__).with_name('isd_device.py'),attempt,'eval'])
         ev=load(attempt/'eval.json')
         rows=state['ledger'];physical=sum(z['physical'] for z in rows)
         require(not (d/'complete.json').exists() and rows[0]['reused']==128 and ev['samples']==1 and n*128+1<=lim['generations'],'budget or artifact violation')

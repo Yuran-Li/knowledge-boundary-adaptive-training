@@ -79,7 +79,7 @@ def status(attempt):
     state['attempt']=str(attempt)
     if opts.get('checkout'):
         dest=Path(opts['checkout'])/'runs/train/1024'/opts.get('model',Q)/opts['family']/opts['method']
-        if opts['method']=='isdpo':dest=ia.train(Path(opts['checkout']))
+        if opts['method'] in ('isdpo','isdpo-kbat'):dest=ia.train(Path(opts['checkout']))
         commits=sorted(dest.glob('commit-???.json'))
         state['committed_batches']=len(commits)
         if commits:
@@ -157,7 +157,7 @@ def launch(root,out,options,bg):
         attempt.mkdir(mode=0o700,parents=True)
         dump(attempt/'request.json',options)
         lab=options.get('integrated') and options.get('platform')=='lab'
-        if lab and options['method']!='isdpo':
+        if lab and options['method'] not in ('isdpo','isdpo-kbat'):
             # A Lab worktree can be much longer than the AF_UNIX path limit.
             childenv=env(root,attempt)
             childenv['CUDA_VISIBLE_DEVICES']=','.join(options['ids'])

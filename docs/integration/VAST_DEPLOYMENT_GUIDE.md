@@ -1,4 +1,4 @@
-# 首次离线部署与后续增量
+# Research v2 首次离线部署与后续增量
 
 当前为本地 CPU 准备。以下上传、目标 GPU 和正式训练命令仅在后续获得相应授权后执行。第一次使用前先审查模型许可、私有数据、生成及结果的出境权限。
 
@@ -8,7 +8,7 @@
 
 ```bash
 # 未来从 Lab 端，仅先给目标发送轻量预检
-D=/data/yuranli/LLM/2026.11/kbat-integration-validation/KBAT-Research-v1
+D=/data/yuranli/LLM/2026.11/kbat-integration-validation/KBAT-Research-v2
 read -r -p 'SSH alias > ' HOST
 scp "$D/stage1/preflight.py" "$HOST:/workspace/kbat-preflight.py"
 ssh "$HOST" '/usr/bin/python3 -IB /workspace/kbat-preflight.py --target --path /workspace --save /workspace/early.json'
@@ -41,7 +41,7 @@ bash "$CODE/research/restore.sh" "$D" "$T" 2>&1 | tee /workspace/kbat-restore.lo
 export KBAT_PYTHON="$T/runtime/env/bin/python"
 cd "$CODE"
 ./kbatctl compat --platform vast --root "$T" --kit "$D/stage1"
-./kbatctl plan --method isdpo --platform vast --root "$T"
+./kbatctl plan --method isdpo-kbat --platform vast --root "$T"
 ./kbatctl smoke --platform vast --root "$T" --kit "$D/stage1" --store /workspace/s1-out
 ```
 
@@ -56,3 +56,37 @@ cd "$CODE"
 ```
 
 若已有 .stage1-cpu.json，会校验原始六项回执和当前资源，再实际复验整合源码与新增量。不会伪造一次新的冷恢复记录。兼容锁或软件层不符时停止，不在线安装。后续操作见 [GPU 计划](GPU_ACCEPTANCE_PLAN.md) 及 [双服务器工作流](DUAL_SERVER_WORKFLOW.md)。
+
+## 已有精确 v1 的目标端更新
+
+只传 `KBAT-Research-v1-to-v2`。新目录会在本机复制稳定层，另留至少 12 GB。旧包、恢复目录和新版 store 互不重叠。先确认无活动任务，使用独立的已恢复 fresh 环境。输入发布端记录的增量清单摘要。脚本完整核验版本、成员、散列、Git、路径、独占锁、旧实验状态和目录冲突。更新不删除任何旧文件。ACTIVE 是原子替换的文本路径，调用者每次从它选择版本。
+
+```bash
+set -euo pipefail
+cd /workspace
+OLD=/workspace/KBAT-Research-v1
+P=/workspace/KBAT-Research-v1-to-v2
+S=/workspace/releases
+T=/workspace/k
+read -r -p 'Trusted delta SHA256SUMS > ' H
+(cd "$P" && printf '%s  SHA256SUMS
+' "$H" | sha256sum -c - && sha256sum -c --quiet SHA256SUMS)
+bash "$P/apply.sh" "$OLD" "$S" "$T" "$H"
+D=$(cat "$S/ACTIVE")
+CODE="$D/code/$(cat "$D/REVISION")"
+unset PYTHONPATH PYTHONHOME KBAT_DATA_ROOT
+export CUDA_VISIBLE_DEVICES='' KBAT_PYTHON="$T/runtime/env/bin/python"
+cd "$CODE"
+./kbatctl cpu --platform vast --root "$T" --kit "$D/stage1"
+./kbatctl smoke --platform vast --root "$T" --kit "$D/stage1" --store /workspace/v2-proof
+```
+
+手动回退时保持上面变量。回退只切换后续入口，不改变源码、实验或断点。回退前再次核验两份包。已有同版本目录仅允许在上次明确回退后逐文件复核并重新选择。
+
+```bash
+cd /workspace
+bash "$P/rollback.sh" "$OLD" "$S" "$T" "$H"
+test "$(cat "$S/ACTIVE")" = "$OLD"
+```
+
+仅使用本次 [Stage 1 指令](STAGE1_CODEX_INSTRUCTIONS.md)。stage1 子目录保留 v1 签收工具和历史说明。不要直接运行其 GPU 控制器。
