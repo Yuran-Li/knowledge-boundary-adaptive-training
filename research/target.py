@@ -24,6 +24,7 @@ if sys.argv[2] == "gate":
     require(o["platform"] == "vast", "only Vast uses capacity tickets")
     dump(attempt / "gate.json", gate(root, attempt, o))
 elif sys.argv[2] == "isdpo":
+    import isd_adapt  # paired with this restored closure before loading the job adapter
     from research import get_revision
 
     sys.path.insert(0, str(base / "portable"))

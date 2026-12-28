@@ -2,6 +2,8 @@
 # Assemble immutable layers separately so code-only upgrades never touch the kit.
 set -euo pipefail
 umask 077
+here=$(dirname "$(realpath "$0")")
+runtime=$(realpath -e "${3:?verified v1 runtime/env}")
 src=$(realpath -e "${1:?Stage 1 deploy directory}")
 dest=${2:?new bundle directory}
 [[ "$dest" == /* && ! -e "$dest" && ! -L "$dest" ]]
@@ -15,5 +17,8 @@ while read -r hash name; do
   cp --parents --reflink=auto "$name" "$dest/stage1/"
 done <SHA256SUMS
 cd "$dest/stage1"
+sha256sum --quiet -c SHA256SUMS
+touch "$dest/.new-v2-assembly"
+/usr/bin/python3 -IB "$here/project_kit.py" "$(dirname "$src")" "$dest" "$runtime"
 sha256sum --quiet -c SHA256SUMS
 echo ASSETS_OK

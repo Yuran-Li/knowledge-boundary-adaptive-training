@@ -68,16 +68,11 @@ def command(a,k,seconds,execute=False):
     if k in METHODS:
         return [sys.executable,"-IB",str(BASE/"research/smoke.py"),str(a.root),str(a.output),k,
                 str(seconds),"execute" if execute else "plan",CURRENT]
-    cmd=['/bin/bash',str(KIT/'portable/kbatctl'),'--root',str(a.root),'--output',str(a.output),k]
+    cmd=['/bin/bash',str(a.root/'tools/portable/kbatctl'),'--root',str(a.root),'--output',str(a.output),k]
     if execute:cmd+=['--confirm-exclusive-gpu']
     return cmd+['--timeout',str(seconds)]
 def cpu_receipt(t):
-    r=load(t/'.stage1-cpu.json')
-    require(r['root']==str(t) and r['status']=='CPU_JOINT_PASS' and r['scope']=='fresh' and len(r['receipts'])==6,'CPU validation missing')
-    checked(KIT/'kit/SHA256SUMS',r['deployment']);checked(KIT/'portable/PACKAGE.sha256',r['tools'])
-    for name,h in r['receipts'].items():
-        p=safe(t/name);require(p.is_relative_to(t),'unexpected proof path');checked(p,h)
-    return r
+    return accept.fixed_receipt(t)
 def admission(a):
     require(a.command=='run' and a.execute_smoke and a.confirm_exclusive_gpu,'explicit run only')
     require(socket.gethostname().split('.')[0].lower()!='brandon','Lab execution prohibited')

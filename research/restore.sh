@@ -12,7 +12,7 @@ cd "$bundle"
 test "$(cat REVISION)" = "$rev"
 sha256sum -c --quiet SHA256SUMS
 sha256sum -c --quiet "$rev.sha256"
-echo "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c  stage1/SHA256SUMS" | sha256sum -c -
+echo "6e84f59fc8cc56b8d47888197ab0fb18fc6532159e3361ba22cbda7d90eaddc7  stage1/SHA256SUMS" | sha256sum -c -
 (cd stage1 && sha256sum -c --quiet SHA256SUMS)
 bash stage1/kit/restore.sh "$target"
 export TMPDIR="$target/tmp" HOME="$target/home"

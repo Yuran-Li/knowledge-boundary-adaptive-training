@@ -57,6 +57,20 @@ cd "$CODE"
 
 若已有 .stage1-cpu.json，会校验原始六项回执和当前资源，再实际复验整合源码与新增量。不会伪造一次新的冷恢复记录。兼容锁或软件层不符时停止，不在线安装。后续操作见 [GPU 计划](GPU_ACCEPTANCE_PLAN.md) 及 [双服务器工作流](DUAL_SERVER_WORKFLOW.md)。
 
+## 交付层与身份核对
+
+完整 v2 只携带从固定 v1 中抽出的 snapshot、checked、guard_train 和 publish 四个函数。控制器本体、队列与旧断点不随包传输。原 protocol.json、Native-Minimal、Router B、所有训练输入和另外 4,342 个 I-SDPO 条目未变。恢复器先验证历史协议，再将目标机器上的发布函数绑定到单独的 SHA。旧包独有的生产控制器 SHA 仍可用于审计。
+
+增量包在本机用已验证的 v1 环境自带 zstd 重建相同归档，拒绝未核准的压缩器或输出 SHA。不修改原 v1 运行目录，原始回执与新版回执各自按工具版本验证。升级路径仍会见到 v1 已有的冻结源码，运行时只取同一组函数。需要部署目录也无历史控制器时，在另一空目录冷恢复升级后的新包。
+
+在 Lab 复建时指定独立的新输出目录。两个脚本拒绝重复发布，固定层的重建使用 v1 已恢复的 runtime/env。
+
+```bash
+bash research/assets.sh "$V1/stage1" "$NEW" "$ROOT/runtime/env"
+bash research/release.sh "$NEW"
+/usr/bin/python3 -IB research/update.py make "$V1" "$NEW" "$DELTA"
+```
+
 ## 已有精确 v1 的目标端更新
 
 只传 `KBAT-Research-v1-to-v2`。新目录会在本机复制稳定层，另留至少 12 GB。旧包、恢复目录和新版 store 互不重叠。先确认无活动任务，使用独立的已恢复 fresh 环境。输入发布端记录的增量清单摘要。脚本完整核验版本、成员、散列、Git、路径、独占锁、旧实验状态和目录冲突。更新不删除任何旧文件。ACTIVE 是原子替换的文本路径，调用者每次从它选择版本。
@@ -69,8 +83,7 @@ P=/workspace/KBAT-Research-v1-to-v2
 S=/workspace/releases
 T=/workspace/k
 read -r -p 'Trusted delta SHA256SUMS > ' H
-(cd "$P" && printf '%s  SHA256SUMS
-' "$H" | sha256sum -c - && sha256sum -c --quiet SHA256SUMS)
+(cd "$P" && printf '%s  SHA256SUMS\n' "$H" | sha256sum -c - && sha256sum -c --quiet SHA256SUMS)
 bash "$P/apply.sh" "$OLD" "$S" "$T" "$H"
 D=$(cat "$S/ACTIVE")
 CODE="$D/code/$(cat "$D/REVISION")"

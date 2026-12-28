@@ -88,6 +88,7 @@
     "protocol_e2",
     "protocol_g2",
     "psutil",
+    "publication",
     "pyarrow",
     "pynvml",
     "ray_metrics",

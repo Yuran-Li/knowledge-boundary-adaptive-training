@@ -12,14 +12,38 @@ from src.kbat.baseline import core
 
 def kitcheck(kit):
     check(
-        sha(kit / "SHA256SUMS")
-        == "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c",
+        sha(kit / "SHA256SUMS") in (source.OLD_KIT, source.CLEAN_KIT),
         "wrong kit",
     )
     for row in (kit / "SHA256SUMS").read_text().splitlines():
         h, f = row.split(None, 1)
         if f.endswith((".py", ".sh", "kbatctl", "PACKAGE.sha256", "SHA256SUMS")):
             check(sha(kit / f) == h, "kit script drift: " + f)
+
+
+def fixed_receipt(target):
+    # A v1 installation keeps its original verified platform. Never relabel it v2.
+    source.check_tools(target)
+    proof = read(target / ".stage1-cpu.json")
+    tools = sha(target / "tools/portable/PACKAGE.sha256")
+    check(
+        proof["root"] == str(target)
+        and proof["scope"] == "fresh"
+        and proof["status"] == "CPU_JOINT_PASS"
+        and proof["tools"] == tools
+        and proof["deployment"] == source.LAYER_PAIRS[tools]
+        and len(proof["receipts"]) == 6,
+        "deployment/CPU receipt mismatch",
+    )
+    for name, expected in proof["receipts"].items():
+        path = target / name
+        check(
+            path.resolve() == path
+            and path.is_relative_to(target)
+            and sha(path) == expected,
+            "receipt drift " + name,
+        )
+    return proof
 
 
 def validate(target, kit):
@@ -39,17 +63,7 @@ def validate(target, kit):
     print(source.compatible(target, kit), flush=True)
     if not (target / ".stage1-cpu.json").exists():
         sp.run(["bash", kit / "cpu.sh", target], check=True)
-    sp.run(
-        [
-            "/usr/bin/python3",
-            "-IB",
-            "-c",
-            "import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);import stage1;stage1.cpu_receipt(Path(sys.argv[2]))",
-            kit,
-            target,
-        ],
-        check=True,
-    )
+    fixed_receipt(target)
     temp = Path(tempfile.mkdtemp(dir=target / "tmp", prefix="integrated-"))
     env = dict(
         os.environ,

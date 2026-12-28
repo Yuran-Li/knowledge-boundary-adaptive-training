@@ -5,6 +5,13 @@ from pathlib import Path
 from src.kbat.common import check, ROOT, sha, read, digest, write
 from .records import CFG
 
+OLD_KIT = "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
+CLEAN_KIT = "6e84f59fc8cc56b8d47888197ab0fb18fc6532159e3361ba22cbda7d90eaddc7"
+LAYER_PAIRS = {
+    "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea": "fc2d6e3e5c2a272d7e5d0450c05840550e5e996c169dc856c9a307924326d898",
+    "a09b0b41fbc25ff7e7cd4f21605ea580ce85dcd63ea56b8142b687df7794f6bb": "804dc16a42344b167458149fb352281fd5f84fe2c6252c63de9505209aba0a39",
+}
+
 
 def git(repo, *args, stdin=None):
     return sp.check_output(
@@ -122,14 +129,12 @@ def snapshot(dest, repo=ROOT):
 
 def compatible(target, kit):
     check(
-        sha(kit / "SHA256SUMS")
-        == "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c",
+        sha(kit / "SHA256SUMS") in (OLD_KIT, CLEAN_KIT),
         "unknown kit",
     )
     check_tools(target)
     check(
-        sha(target / "tools/portable/PACKAGE.sha256")
-        == sha(ROOT / "portable/PACKAGE.sha256"),
+        sha(target / "tools/portable/PACKAGE.sha256") in LAYER_PAIRS,
         "wrong platform",
     )
     check(
@@ -139,7 +144,13 @@ def compatible(target, kit):
     )
     for f in ["cpu.sh", "preflight.py"]:
         check(
-            sha(kit / f) == sha(ROOT / "research/stage1" / f), "stage1 script mismatch"
+            sha(kit / f)
+            == (
+                "c0aae3d16daad6d6ea77ddebba73bac05acbb795f47191c92ab1ff5108c9efc5"
+                if f == "cpu.sh" and sha(kit / "SHA256SUMS") == CLEAN_KIT
+                else sha(ROOT / "research/stage1" / f)
+            ),
+            "stage1 script mismatch",
         )
     check((target / ".stage0d").read_text().strip() == "fresh", "fresh deployment only")
     cmd = [
@@ -166,7 +177,7 @@ print(len(isd_assets.verify(t)))
 def check_tools(target):
     tools = target / "tools/portable"
     check(
-        sha(tools / "PACKAGE.sha256") == sha(ROOT / "portable/PACKAGE.sha256"),
+        sha(tools / "PACKAGE.sha256") in LAYER_PAIRS,
         "deployment manifest",
     )
     for row in (tools / "PACKAGE.sha256").read_text().splitlines():

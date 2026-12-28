@@ -97,6 +97,35 @@ def diff(a, b):
     }
 
 
+def projection(a, b, changes):
+    prefix = "stage1/"
+    fixed = {
+        prefix + k
+        for k in (
+            "SHA256SUMS",
+            "cpu.sh",
+            "kit/SHA256SUMS",
+            "kit/isdpo/fresh.json",
+            "kit/isdpo/fresh.tar.zst",
+            "kit/platform/PACKAGE.sha256",
+            "kit/platform/stage0d.tar.gz",
+            "portable/PACKAGE.sha256",
+            "portable/isd_assets.py",
+            "portable/isd_adapt.py",
+        )
+    }
+    need(
+        a[prefix + "SHA256SUMS"]
+        == "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
+        and b[prefix + "SHA256SUMS"]
+        == "6e84f59fc8cc56b8d47888197ab0fb18fc6532159e3361ba22cbda7d90eaddc7"
+        and {k for items in changes.values() for k in items if k.startswith(prefix)}
+        == fixed,
+        "fixed layer drift",
+    )
+    return "stage1/kit/isdpo/fresh.tar.zst"
+
+
 def make(old, new, out):
     need(not out.exists(), "delta path taken")
     a = parse(old, BASE_HASH)
@@ -105,15 +134,15 @@ def make(old, new, out):
     rev = (new / "REVISION").read_text().strip()
     need(re.fullmatch("[a-f0-9]{40}", rev) and rev != PIN, "wrong target revision")
     changes = diff(a, b)
-    need(
-        not any(s.startswith("stage1/") for v in changes.values() for s in v),
-        "fixed layer changed",
-    )
+    derived = projection(a, b, changes)
     out.mkdir()
     for k in changes["add"] + changes["replace"] + ["SHA256SUMS"]:
+        if k == derived:
+            continue
         p = out / "payload" / k
         p.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy(new / k, p)
+    shutil.copy(HERE / "publication.py", out / "publication.py")
     shutil.copy(Path(__file__), out / "update.py")
     (out / "delta.json").write_text(
         json.dumps(
@@ -123,6 +152,7 @@ def make(old, new, out):
                 revision=rev,
                 target_sha=h,
                 changes=changes,
+                derive_locally=derived,
             ),
             indent=2,
         )
@@ -186,9 +216,9 @@ def deploy(op, old, store, root, checksum):
     a = verify(old, BASE_HASH, PIN)
     b = parse(HERE / "payload", meta["target_sha"])
     changes = diff(a, b)
+    derived = projection(a, b, changes)
     need(
-        changes == meta["changes"]
-        and not any(s.startswith("stage1/") for v in changes.values() for s in v),
+        changes == meta["changes"] and meta["derive_locally"] == derived,
         "delta mismatch",
     )
     if not new.exists():
@@ -198,7 +228,14 @@ def deploy(op, old, store, root, checksum):
         for k in sorted(set(b) | {"SHA256SUMS"}):
             p = tmp / k
             p.parent.mkdir(exist_ok=True, parents=True)
-            shutil.copy((HERE / "payload" if k in changed else old) / k, p)
+            if k == derived:
+                sys.path.insert(0, str(HERE))
+                from publication import project
+
+                project(old / k, p, root / "runtime/env")
+                need(sha(p) == b[k], "local publication archive drift")
+            else:
+                shutil.copy((HERE / "payload" if k in changed else old) / k, p)
         verify(tmp, meta["target_sha"], rev)
         need(not new.exists(), "concurrent publish")
         tmp.rename(new)

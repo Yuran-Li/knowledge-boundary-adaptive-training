@@ -232,17 +232,7 @@ def dispatch(a, m):
             check(a.kit, "kit required")
             accept.kitcheck(a.kit)
             source.check_tools(root)
-            sp.run(
-                [
-                    "/usr/bin/python3",
-                    "-IB",
-                    "-c",
-                    "import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);import stage1;stage1.cpu_receipt(Path(sys.argv[2]))",
-                    a.kit,
-                    root,
-                ],
-                check=True,
-            )
+            accept.fixed_receipt(root)
             if site == "vast":
                 check(
                     Path(sys.prefix) == root / "runtime/env", "wrong Vast interpreter"

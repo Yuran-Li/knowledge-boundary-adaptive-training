@@ -2,6 +2,11 @@
 import os,sys,time,json,subprocess
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+if __name__ in ('__main__','__mp_main__') and os.getenv("KBAT_STAGE0C_JOB"):
+    ticket=json.loads((Path(sys.argv[1])/'request.json').read_bytes())
+    if ticket.get('integrated'):
+        assert ticket['token']==os.environ["KBAT_STAGE0C_JOB"]==Path(sys.argv[1]).name
+        sys.path.insert(0,str(Path(ticket["root"])/"tools/portable"))
 from foundation import HERE,require,dump,load,sha,safe
 from isd_assets import ARM,ID,xdir,train,sealed
 def context():
