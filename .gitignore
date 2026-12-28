@@ -105,3 +105,16 @@ venv/
 # Source package only. All run data stays ignored.
 !/src/kbat/evaluation/
 !/src/kbat/evaluation/*.py
+
+# Local deployment bundles, experiment exchanges and offline research layers
+*.pack
+*.tar.*
+*.zst
+/portable/pins/
+/bundle/
+/records/
+/deploy/
+/stage1/
+/jobs/
+**/experiment.json
+**/checks.json

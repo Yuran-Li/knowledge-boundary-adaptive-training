@@ -1,0 +1,22 @@
+{
+  "G_distill": 8,
+  "arm": "I-SDPO-1024",
+  "cap": null,
+  "ema_new": 0.05,
+  "entropy_beta": 1.0,
+  "grpo": {
+    "negative_dual_clip": null,
+    "old": "same pre-update actor logprob detached",
+    "ratio": [
+      0.8,
+      1.2
+    ],
+    "reference_kl": null,
+    "std_normalization": false
+  },
+  "guidance": "solution",
+  "is_max": 2.0,
+  "kl_direction": "0.5*forward+0.5*reverse",
+  "method_id": "qwen1024-isdpo-bikl-g8-8k-level1-v1/I-SDPO-1024",
+  "sdpo_lambda": 1.0
+}

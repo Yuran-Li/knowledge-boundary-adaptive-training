@@ -1,0 +1,4 @@
+{
+  "lab": {"device": "NVIDIA RTX 6000 Ada Generation", "models": ["qwen3-4b","gemma3-4b-it"], "runtime": "lab-conda", "supervisor":"subreaper", "train":[0,1,2,3], "rollout":[4,5,6,7]},
+  "vast": {"device": "NVIDIA L40S", "models": ["qwen3-4b"], "runtime":"restored", "supervisor":"subreaper", "train":[0,1,2,3], "rollout":[4,5,6,7]}
+}

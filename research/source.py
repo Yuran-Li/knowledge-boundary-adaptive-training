@@ -1,0 +1,168 @@
+"""Standalone single-commit snapshots. Never include the developer's .git/config or working files."""
+
+import os, sys, subprocess as sp, ast, hashlib, re
+from pathlib import Path
+from src.kbat.common import check, ROOT, sha, read, digest, write
+from .records import CFG
+
+
+def git(repo, *args, stdin=None):
+    return sp.check_output(
+        ["git", "--no-optional-locks", "-C", repo, *args], input=stdin
+    )
+
+
+def describe(repo=ROOT):
+    rev = git(repo, "rev-parse", "HEAD").decode().strip()
+    return dict(
+        commit=rev,
+        branch=git(repo, "branch", "--show-current").decode().strip() or "DETACHED",
+        content=hashlib.sha256(git(repo, "ls-tree", "-r", "-z", rev)).hexdigest(),
+        dirty=bool(git(repo, "status", "--porcelain", "-uall")),
+    )
+
+
+def inspect(repo=ROOT):
+    source = describe(repo)
+    check(
+        not source["dirty"],
+        "dirty Git tree: commit selected source first, or choose a clean fixed checkout",
+    )
+    allowed = read(repo / "configs/research/compatibility.json")
+    for name, v in allowed["pins"].items():
+        check(
+            sha(repo / name) == v,
+            "environment/assets or protocol change requires review: " + name,
+        )
+    for name in git(repo, "ls-files", "-z").decode().split("\0"):
+        if not name:
+            continue
+        if name == "configs/paths.example.env":
+            check(
+                sha(repo / name)
+                == "0710632ba357a5ad460f64e5065088742d77b0dfa6b16e20d5886e99c9a76eb1",
+                "nonempty credential template",
+            )
+            continue
+        f = repo / name
+        check(
+            f.resolve() == f and f.is_file() and f.stat().st_size < 4 * 1024**2,
+            "unsafe file " + name,
+        )
+        check(
+            f.parts[len(repo.parts)]
+            not in {"models", "runs", "data", "third_party", ".ssh", ".aws"}
+            and f.suffix
+            not in (
+                ".pt",
+                ".safetensors",
+                ".pack",
+                ".gz",
+                ".tar",
+                ".zst",
+                ".env",
+                ".pem",
+                ".sqlite",
+                ".jsonl",
+            ),
+            "private artifact " + name,
+        )
+        if f.suffix == ".py":
+            s = f.read_text()
+            deps = imports(s)
+            check(
+                deps <= set(allowed["imports"]) | sys.stdlib_module_names,
+                "new dependency review: "
+                + str(deps - set(allowed["imports"]) - sys.stdlib_module_names),
+            )
+        check(
+            not re.search(
+                rb"BEGIN [A-Z0-9 ]{0,20}PRIVATE KEY|gh[pousr]_\w{24}|github_pat_\w+|hf_\w{30}|sk-[A-Za-z0-9_-]{35}|AKIA[A-Z0-9]{16}",
+                f.read_bytes(),
+            ),
+            "possible secret: " + name,
+        )
+    return source
+
+
+def imports(src):
+    out = set()
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.Import):
+            out.update(k.name.split(".")[0] for k in n.names)
+        if isinstance(n, ast.ImportFrom) and not n.level:
+            out.add(n.module.split(".")[0])
+    return out
+
+
+def snapshot(dest, repo=ROOT):
+    source = inspect(repo)
+    rev = source["commit"]
+    dest.mkdir(parents=True, exist_ok=False)
+    objects = git(repo, "rev-parse", rev, rev + "^{tree}") + b"".join(
+        row.split(b"\t", 1)[0].split()[-1] + b"\n"
+        for row in git(repo, "ls-tree", "-rtz", rev).split(b"\0")
+        if row
+    )
+    data = git(repo, "pack-objects", "--threads=1", "--stdout", stdin=objects)
+    git(dest, "init", "-q", "--template=")
+    git(dest, "index-pack", "--stdin", stdin=data)
+    (dest / ".git/shallow").write_text(rev + "\n")
+    git(dest, "update-ref", "HEAD", rev)
+    git(dest, "read-tree", rev)
+    git(dest, "checkout-index", "-a")
+    check(
+        inspect(dest)["content"] == source["content"] and describe(repo) == source,
+        "concurrent edit",
+    )
+    return source
+
+
+def compatible(target, kit):
+    check(
+        sha(kit / "SHA256SUMS")
+        == "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c",
+        "unknown kit",
+    )
+    check_tools(target)
+    check(
+        sha(target / "tools/portable/PACKAGE.sha256")
+        == sha(ROOT / "portable/PACKAGE.sha256"),
+        "wrong platform",
+    )
+    for f in ["stage1.py", "cpu.sh", "preflight.py"]:
+        check(
+            sha(kit / f) == sha(ROOT / "research/stage1" / f), "stage1 script mismatch"
+        )
+    check((target / ".stage0d").read_text().strip() == "fresh", "fresh deployment only")
+    cmd = [
+        "/usr/bin/python3",
+        "-IB",
+        "-c",
+        """import sys
+from pathlib import Path
+t=Path(sys.argv[1]);sys.path.insert(0,str(t/'tools/portable'))
+import cli,isd_assets,hardware
+cli.verify_tool()
+print(hardware.software(t/'runtime'),hardware.assets(t))
+print(len(isd_assets.verify(t)))
+""",
+        target,
+    ]
+    return sp.check_output(
+        cmd,
+        text=True,
+        env=dict(os.environ, CUDA_VISIBLE_DEVICES="", NVIDIA_VISIBLE_DEVICES="void"),
+    ).strip()
+
+
+def check_tools(target):
+    tools = target / "tools/portable"
+    check(
+        sha(tools / "PACKAGE.sha256") == sha(ROOT / "portable/PACKAGE.sha256"),
+        "deployment manifest",
+    )
+    for row in (tools / "PACKAGE.sha256").read_text().splitlines():
+        h, f = row.split("  ")
+        p = tools / f
+        check(p.resolve() == p and sha(p) == h, "restored tool drift " + f)
