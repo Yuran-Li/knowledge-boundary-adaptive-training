@@ -96,6 +96,21 @@ def main(attempt):
             check=True,
         )
     env = inventory(c["platform"], ids)
+    if isd:
+        env["runtime"] = "Stage 0D restored"
+        env["versions"] = __import__("json").loads(
+            sp.check_output(
+                [
+                    root / "runtime/env/bin/python",
+                    "-IB",
+                    "-c",
+                    "import json,importlib.metadata as m;print(json.dumps({k:m.version(k) for k in ('torch','vllm','transformers','peft','tokenizers')}))",
+                ]
+            )
+        )
+        env["runtime_sha"] = sha(root / "runtime/.ready")
+    else:
+        env["runtime"] = c["execution_runtime"]
     if c["model"] == core.G:
         env["attention"] = "FLASH_ATTN"
     write(attempt / "environment.json", env, True)

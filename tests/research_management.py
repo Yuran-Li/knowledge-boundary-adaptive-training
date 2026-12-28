@@ -91,6 +91,10 @@ def cpu(t):
         )
 
     compare("MATCHED_PROTOCOL")
+    saved = copy.deepcopy(n["axes"]["evaluation"])
+    n["axes"]["evaluation"].pop("suite")
+    compare("INSUFFICIENT_EVIDENCE")
+    n["axes"]["evaluation"] = saved
     n["axes"]["method"] = "GRPO-only"
     compare("MATCHED_PROTOCOL", ["method"])
     compare("TRAINING_PROTOCOL_MISMATCH")

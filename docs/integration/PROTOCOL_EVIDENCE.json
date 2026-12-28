@@ -1,0 +1,157 @@
+{
+  "arms": {
+    "gemma3-4b-it/grpo": {
+      "actions": {
+        "GRPO": 308,
+        "SKIP_ALL_CORRECT": 225,
+        "SKIP_SCORER_ERROR": 2,
+        "SKIP_UNRESOLVED": 4,
+        "SKIP_ZERO": 485
+      },
+      "chain": "f393df78d32d3ee2bcfb303b4f9ce8692499a27f45052951c5a44506b3322338",
+      "config": "ddbe60919325f32a7d0aabb6fe99b4e58879fe4b6723283a4063362fe050733a",
+      "last": "88bf7d0c55ea04a83515054bb0d02a87910270ddf6ed728829b8e9069bdf32c9",
+      "order": "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+      "plan": "91dbb1eba522b2db8f62a1f098f0dfb2d617ed967534d4870c8252efc6cb0c8f",
+      "questions": 1024,
+      "status": "COMPLETE",
+      "steps": 64
+    },
+    "gemma3-4b-it/m1": {
+      "actions": {
+        "GRPO": 303,
+        "OPSD": 487,
+        "SKIP_ALL_CORRECT": 223,
+        "SKIP_SCORER_ERROR": 7,
+        "SKIP_UNRESOLVED": 4
+      },
+      "chain": "70b0d747e3937869957466691bbea19b89f829e44c29d6a534a3f947570bfd1a",
+      "config": "0cb996278ba0bf4403430a1c2e74465ba8a2100220b809ba4e45c8963ca985b1",
+      "last": "109c5ea9dda6a6aade1e21b37f3193eccadde116fbfbaf14ca7ed18a19458952",
+      "order": "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+      "plan": "6c113bc837fc21512de89860f10dfc83d8ab0d67edaea665b8e6e3e2fbad4033",
+      "questions": 1024,
+      "status": "COMPLETE",
+      "steps": 64
+    },
+    "gemma3-4b-it/m1-f": {
+      "actions": {
+        "GRPO": 311,
+        "OPSD": 481,
+        "SKIP_ALL_CORRECT": 222,
+        "SKIP_SCORER_ERROR": 6,
+        "SKIP_UNRESOLVED": 4
+      },
+      "chain": "61d0a53cc7d127e98bddae4d13e18bc2868b4de7107dccba44733558e56edd1a",
+      "config": "6c71f0ff629a044560f6b4273efb98540ae84b58c1374880e0d787de708af157",
+      "last": "2ac0ed64599731a2d4d8bb2605ba71d81f4eae47b8b70025b1d68801bfa0e4bc",
+      "order": "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+      "plan": "2f65e7010dcaad7585d7a0ad69d74033d865033d79324d547b17925e1bd1b874",
+      "questions": 1024,
+      "status": "COMPLETE",
+      "steps": 64
+    },
+    "qwen3-4b/grpo": {
+      "actions": {
+        "GRPO": 439,
+        "SKIP_ALL_CORRECT": 392,
+        "SKIP_SCORER_ERROR": 7,
+        "SKIP_UNRESOLVED": 9,
+        "SKIP_ZERO": 177
+      },
+      "chain": "9f43070ba82c4c2bd7f280bc4c873c62db2c10a49cf281ad29533b1c4c6390d3",
+      "config": "c43570a5937fc4796f44f15e25f25310bb6e12a6a067cc6525a342eb33021a2c",
+      "last": "51a9242c9eba4c696f545aeecd26bf1dffb3f667b7e952966a6a3d9a53ec45cd",
+      "order": "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+      "plan": "d5bb79aca93bbe2808f56790a64df812dac9bf51bb70af4579c5c4cc62383646",
+      "questions": 1024,
+      "status": "COMPLETE",
+      "steps": 64
+    },
+    "qwen3-4b/isdpo": {
+      "actions": {
+        "GRPO": 13,
+        "SDPO": 6,
+        "SKIP_ALL_CORRECT": 11,
+        "SKIP_SCORER_ERROR": 2
+      },
+      "chain": "0f3ca00ff8f5c0d593b87b854eda1343e4936571e30cbb96e30c4c5b26fe1d85",
+      "config": "39d1c97d1078df35884dce798de72749e11baa062d170ce4648bc1b861acb26e",
+      "last": "b72481512c868c1f56c558f5945393545d5704116623a54cca4ccb6fdbff2545",
+      "order": "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+      "plan": "07e96b47ef688a39aefbcea178914935169fa5c236f89e203315442b05742994",
+      "questions": 32,
+      "status": "PAUSED",
+      "steps": 2
+    },
+    "qwen3-4b/m1": {
+      "actions": {
+        "GRPO": 433,
+        "OPSD": 171,
+        "SKIP_ALL_CORRECT": 400,
+        "SKIP_SCORER_ERROR": 11,
+        "SKIP_UNRESOLVED": 9
+      },
+      "chain": "bbeed06b2f5f93d2094900a2e858165ca1050a0e7f6aac3eedfe3b660e2ed012",
+      "config": "1efe393317578cc972985200fdc166cdd4eb1651b4124419c5efa068056bde26",
+      "last": "050ec140af67a857e3f10fbb3d0eb738e666a9d890917aae61399fa8650d1ab1",
+      "order": "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+      "plan": "6bd2fd23a50bb4fd9d74f9d88006c776f1bd4c9361afbba9de506e1e943a2b9b",
+      "questions": 1024,
+      "status": "COMPLETE",
+      "steps": 64
+    },
+    "qwen3-4b/m1-f": {
+      "actions": {
+        "GRPO": 434,
+        "OPSD": 184,
+        "SKIP_ALL_CORRECT": 390,
+        "SKIP_SCORER_ERROR": 7,
+        "SKIP_UNRESOLVED": 9
+      },
+      "chain": "8662c55ecf4463cb8d987e8b230e64fcf1e3f163a9532041b6bac7bbe39b4c22",
+      "config": "b28a37b503b45698fa3c16a4a86b13560c4e8fb7b3a6e18a79b1284ae26950a0",
+      "last": "3a54e53c79a2e7c1f7c72067531df687c4c5ce048b703ce34154d0255edc5b46",
+      "order": "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+      "plan": "edcf0a2039dd967d8b4d8ecca369325a82c73d702981c34042b65a028e65828e",
+      "questions": 1024,
+      "status": "COMPLETE",
+      "steps": 64
+    }
+  },
+  "guard": "5c65d46cccf85d6b50a2ad31b30a53ce53e88157d8d4ed0f55488cb26605f0af",
+  "pin": "bd7ac393a2c8c2a10e9fc62c31aa1a4ad4b3a790ed3dfcb2ab8a162b02386cc5",
+  "projects": {
+    "gemma3-4b-it-1024-p1-native-minimal-b-g8-8k-level1-v1": {
+      "code": {
+        "g8.py": "25646f626bb3af299c8fef5bc31412ebf0b8394dc877d1844184f0c76b5cac9d",
+        "nm_worker.py": "2a9b43ae7366f2581dbc5d6c22e14711dc6afe1696fc303265247292b6b5dd48",
+        "phase1_routing.py": "640161864d8a7202f0e9c2ca41bbf177a1bb187080399865bcf069d2f54e212c",
+        "train_score.py": "6f9c774532a876ca691397b4081f7e3f8313aabe6046cc02cd1b0efc0992007d"
+      },
+      "commit": "326d221f540d73b921a35099b9f27c95313623d4",
+      "protocol": "0e09233c207424fa50b93ef81df2e6c8e79056a0e189c6f33b20c246d53699e9"
+    },
+    "qwen1024-isdpo-bikl-g8-8k-level1-v1": {
+      "code": {
+        "g8.py": "4e3739dbd9b75ee8051ce51a941172063a98334812e2d0a1a5765fc18593f86c",
+        "nm_worker.py": "2a9b43ae7366f2581dbc5d6c22e14711dc6afe1696fc303265247292b6b5dd48",
+        "phase1_routing.py": "640161864d8a7202f0e9c2ca41bbf177a1bb187080399865bcf069d2f54e212c",
+        "train_score.py": "e08bd07c0ec3fe64a3ed5565d6f1ce70963e277e2ce4c048749927dcd0ebf017"
+      },
+      "commit": "bec386bd9788baa42a89adc07d25fe13f279adf0",
+      "protocol": "83e07dcade168dfcf35a457339c3b2fd39635b80b5ff19174cbd1ea3dbc8e989"
+    },
+    "qwen1024-phase2-native-minimal-b-g8-8k-level1-v1": {
+      "code": {
+        "g8.py": "198355dffa77c09e10b384d541d4f5b6328fd13a3b8d642ee52b107bd9514f90",
+        "nm_worker.py": "2a9b43ae7366f2581dbc5d6c22e14711dc6afe1696fc303265247292b6b5dd48",
+        "phase1_routing.py": "640161864d8a7202f0e9c2ca41bbf177a1bb187080399865bcf069d2f54e212c",
+        "train_score.py": "6f9c774532a876ca691397b4081f7e3f8313aabe6046cc02cd1b0efc0992007d"
+      },
+      "commit": "790bdd86af9537214a1dbbd985438f471fe6bd00",
+      "protocol": "572bc22d75f68cc8e28d231df8ab738933a2e600cbad7cfa99f72ad6498c36d4"
+    }
+  },
+  "rule": "5fc1165d9c6310f9df4d7855892e8d6787976439b851faa5fc82637341dd3a66"
+}

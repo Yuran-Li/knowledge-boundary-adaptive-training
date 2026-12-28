@@ -37,7 +37,7 @@ def compose(repo):
     f.write_text(s)
 
 
-def install(root, scratch, compare=False):
+def install(root, scratch, compare=False, platform="vast"):
     tools = root / "tools/portable"
     sys.path.insert(0, str(tools))
     import isd_assets as ia, research as revisions
@@ -96,7 +96,7 @@ def install(root, scratch, compare=False):
         sys.path.insert(0, str(BASE / "research/isdpo"))
         import adapter
 
-        adapter.bind("vast")
+        adapter.bind(platform)
         trial = scratch / "integrated"
         x = ia.make(root, trial, rev)
         ia.sealed(trial, rev)
@@ -117,6 +117,7 @@ def install(root, scratch, compare=False):
         )
         info.update(
             fields=19,
+            platform=platform,
             plan_difference="code commit only",
             original_plan=prior["plan"],
             integrated_plan=actual["plan"],
@@ -125,4 +126,6 @@ def install(root, scratch, compare=False):
 
 
 if __name__ == "__main__":
-    print(json.dumps(install(Path(sys.argv[1]), Path(sys.argv[2]), True)))
+    print(
+        json.dumps(install(Path(sys.argv[1]), Path(sys.argv[2]), True, *sys.argv[3:]))
+    )

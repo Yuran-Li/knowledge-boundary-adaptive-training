@@ -1,5 +1,13 @@
 #!/bin/bash
+# Compatibility entry for the pinned tools, not the development subset.
 set -euo pipefail
 umask 077
-here=$(cd -- "$(dirname -- "$0")" && pwd -P)
-exec /usr/bin/python3 -IB "$here/cli.py" "$@"
+here=$(cd "$(dirname "$0")" && pwd -P)
+if [[ "$#" -lt 3 || "$1" != --root || "$2" != /* ]]; then
+  echo 'Use ./kbatctl --help or portable/kbatctl --root /absolute/restored/root ACTION ...' >&2
+  exit 2
+fi
+tool="$2/tools/portable"
+cmp "$here/PACKAGE.sha256" "$tool/PACKAGE.sha256"
+(cd "$tool" && sha256sum -c --quiet PACKAGE.sha256)
+exec bash "$tool/kbatctl" "$@"

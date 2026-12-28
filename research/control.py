@@ -198,6 +198,9 @@ def dispatch(a, m):
             "Lab baseline uses --assets",
         )
         if site == "vast" or method == "isdpo":
+            check(
+                len(str(root).encode()) <= 56, "short deployment path required for IPC"
+            )
             check(a.kit, "kit required")
             accept.kitcheck(a.kit)
             source.check_tools(root)
@@ -253,6 +256,7 @@ def dispatch(a, m):
                         code / "research/isdpo/build.py",
                         root,
                         job / "build",
+                        site,
                     ],
                     text=True,
                 )

@@ -36,6 +36,12 @@ def config(model, method, suite, platform):
         method in METHODS and suite in core.SUITES and platform in PLATFORMS,
         "unknown method/profile",
     )
+    for file in ("methods", "platforms", "isdpo"):
+        name = "configs/research/" + file + ".json"
+        check(
+            sha(ROOT / name) == read(CFG / "compatibility.json")["pins"][name],
+            "unreviewed recipe or profile: " + file,
+        )
     info = core.cfg(model)
     meta = METHODS[method]
     check(model in PLATFORMS[platform]["models"], "Gemma cloud BLOCKED")
@@ -135,6 +141,7 @@ def axes(plan, meta, ev, rule, tokenizer, template):
     return dict(
         model=plan["base"],
         initial=c["initial"],
+        behavior=c["behavior"],
         tokenizer=tokenizer,
         template=template,
         dataset=c["dataset"],
@@ -352,7 +359,8 @@ def compare(left, right, vary=()):
     def visit(key, x, y, category):
         if isinstance(x, dict) and isinstance(y, dict) and x and y:
             for k in sorted(x.keys() | y.keys()):
-                visit(key + "." + k, x.get(k, "N/A"), y.get(k, "N/A"), category)
+                absent = "N/A" if category == "VARIABLE" else UNKNOWN
+                visit(key + "." + k, x.get(k, absent), y.get(k, absent), category)
             return
         reason = (
             "MISSING" if missing(x) or missing(y) else "SAME" if x == y else category
@@ -410,6 +418,7 @@ def compare(left, right, vary=()):
             "可复用相同口径的历史结果，复核声明变量与源码差异",
         )
     return dict(
+        metric_snapshots=[left.get("metrics", []), right.get("metrics", [])],
         ids=[left["id"], right["id"]],
         status=status,
         advice=advice,
@@ -420,6 +429,30 @@ def compare(left, right, vary=()):
 
 def put(store, r):
     p = store / "index" / (valid(r["id"]) + ".json")
+    check(
+        {
+            "schema",
+            "id",
+            "protocol",
+            "axes",
+            "environment",
+            "method",
+            "source",
+            "model",
+            "seed",
+            "status",
+            "server",
+            "config",
+            "method_id",
+            "environment_id",
+        }
+        <= r.keys(),
+        "incomplete record",
+    )
+    check(
+        digest(r["environment"]) == r["environment_id"],
+        "invalid environment fingerprint",
+    )
     check(
         r["schema"] == 1 and r["protocol"] == protocol(r["axes"]),
         "invalid schema or protocol",
@@ -568,6 +601,7 @@ def manifest(c, server, source, label, parent, op="train"):
     )
     a = axes(plan, meta, c["evaluation"], c["scorer"], c["tokenizer"], c["template"])
     a["implementation"] = c["guard"]
+
     env = dict(
         gpu=UNKNOWN,
         count=UNKNOWN,
