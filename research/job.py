@@ -91,6 +91,10 @@ def main(attempt):
     if site == "vast" or isd:
         source.check_tools(root)
     if site == "vast":
+        if o["action"] == "smoke":
+            from research import accept
+
+            accept.kitcheck(Path(o["gate_kit"]))
         sp.run(
             ["/usr/bin/python3", "-IB", here / "research/target.py", attempt, "gate"],
             check=True,

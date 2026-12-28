@@ -66,7 +66,7 @@ def bounded(attempt, o):
     return 0
 
 
-def child(root, out, method, timeout, execute, parent_commit):
+def child(root, out, method, timeout, execute, parent_commit, kit):
     os.environ["KBAT_DATA_ROOT"] = str(root / "stage0c/private")
     src = source.inspect()
     check(
@@ -99,6 +99,7 @@ def child(root, out, method, timeout, execute, parent_commit):
         assets=os.environ["KBAT_DATA_ROOT"],
         source=src["content"],
         commit=src["commit"],
+        gate_kit=str(kit),
         checkout=str(job / "isdpo" if isd else code),
         python=sys.executable,
         token=secrets.token_hex(16),
@@ -161,8 +162,16 @@ def child(root, out, method, timeout, execute, parent_commit):
 
 
 if __name__ == "__main__":
-    _, root, out, method, seconds, mode, commit = sys.argv
+    _, root, out, method, seconds, mode, commit, kit = sys.argv
     check(mode in ("plan", "execute"), "unknown smoke mode")
     sys.exit(
-        child(Path(root), Path(out), method, int(seconds), mode == "execute", commit)
+        child(
+            Path(root),
+            Path(out),
+            method,
+            int(seconds),
+            mode == "execute",
+            commit,
+            Path(kit),
+        )
     )

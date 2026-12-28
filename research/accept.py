@@ -30,7 +30,7 @@ def fixed_receipt(target):
         proof["root"] == str(target)
         and proof["scope"] == "fresh"
         and proof["status"] == "CPU_JOINT_PASS"
-        and proof["tools"] == tools
+        and proof["tools"] == source.PROBE_TOOLS[tools]
         and proof["deployment"] == source.LAYER_PAIRS[tools]
         and len(proof["receipts"]) == 6,
         "deployment/CPU receipt mismatch",

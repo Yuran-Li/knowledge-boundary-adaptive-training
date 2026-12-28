@@ -67,8 +67,8 @@ def command(a,k,seconds,execute=False):
     require(k in GATES or k in METHODS,'unknown stage')
     if k in METHODS:
         return [sys.executable,"-IB",str(BASE/"research/smoke.py"),str(a.root),str(a.output),k,
-                str(seconds),"execute" if execute else "plan",CURRENT]
-    cmd=['/bin/bash',str(a.root/'tools/portable/kbatctl'),'--root',str(a.root),'--output',str(a.output),k]
+                str(seconds),"execute" if execute else "plan",CURRENT,str(KIT)]
+    cmd=['/bin/bash',str(KIT/'portable/kbatctl'),'--root',str(a.root),'--output',str(a.output),k]
     if execute:cmd+=['--confirm-exclusive-gpu']
     return cmd+['--timeout',str(seconds)]
 def cpu_receipt(t):

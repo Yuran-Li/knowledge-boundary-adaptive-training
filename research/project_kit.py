@@ -69,20 +69,39 @@ for p in [f, tools / "isd_assets.py"]:
     compile(p.read_bytes(), str(p), "exec")
 refresh(tools / "PACKAGE.sha256", {"isd_assets.py", "isd_adapt.py"})
 pkg = kit / "platform"
-shutil.copyfile(tools / "PACKAGE.sha256", pkg / "PACKAGE.sha256")
+# Stage 1 probes and the restored Stage 0D runtime have separate manifests.
+f = pkg / "PACKAGE.sha256"
+for name in ("isd_assets.py", "isd_adapt.py"):
+    sub(
+        f,
+        sha(old / "stage1/portable" / name) + "  " + name,
+        sha(tools / name) + "  " + name,
+    )
 archive = pkg / "stage0d.tar.gz"
 with tarfile.open(archive) as src:
     names = src.getnames()
+    previous = {name: src.extractfile(name).read() for name in names}
 with archive.open("wb") as out, gzip.GzipFile(
     filename="", fileobj=out, mode="wb", mtime=0
 ) as gz, tarfile.open(fileobj=gz, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
     for name in names:
-        p = s / name
+        import io
+
+        p = pkg / "PACKAGE.sha256" if name == "portable/PACKAGE.sha256" else s / name
+        data = (
+            p.read_bytes()
+            if name
+            in (
+                "portable/PACKAGE.sha256",
+                "portable/isd_adapt.py",
+                "portable/isd_assets.py",
+            )
+            else previous[name]
+        )
         info = tarfile.TarInfo(name)
-        info.size = p.stat().st_size
+        info.size = len(data)
         info.mode = 0o664 if name == "portable/PACKAGE.sha256" else 0o600
-        with p.open("rb") as f:
-            tar.addfile(info, f)
+        tar.addfile(info, io.BytesIO(data))
 changes = {
     "isdpo/fresh.json",
     "isdpo/fresh.tar.zst",
@@ -109,6 +128,7 @@ print(
             kit=sha(kit / "SHA256SUMS"),
             tools=sha(tools / "PACKAGE.sha256"),
             cpu=sha(s / "cpu.sh"),
+            restored=sha(pkg / "PACKAGE.sha256"),
             helpers=k,
             index=sha(idx),
             archive=sha(target),
@@ -119,6 +139,6 @@ print(
 
 require(
     sha(s / "SHA256SUMS")
-    == "6e84f59fc8cc56b8d47888197ab0fb18fc6532159e3361ba22cbda7d90eaddc7"
+    == "84cfad3d59632de448cdda9a866201bdf7fce482c5a9059f789a878fe5c564bb"
 )
 (dest / ".new-v2-assembly").unlink()

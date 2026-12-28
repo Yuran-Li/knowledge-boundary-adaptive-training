@@ -13,7 +13,18 @@ assert (
     and o["token"] == attempt.name == os.environ.get("KBAT_STAGE0C_JOB")
 )
 root = Path(o["root"])
-sys.path[:0] = [str(root / "tools/portable"), str(base / "research/isdpo")]
+tools = root / "tools/portable"
+if sys.argv[2] == "gate" and o["action"] == "smoke":
+    # The capacity tickets are issued by the Stage 1 probes, not the 0D installer.
+    tools = Path(o["gate_kit"]) / "portable"
+    import hashlib
+
+    if hashlib.sha256((tools / "PACKAGE.sha256").read_bytes()).hexdigest() not in (
+        "21f99901514bc013af46602a5991104724b5769119899a89b385941c5d56aee1",
+        "a09b0b41fbc25ff7e7cd4f21605ea580ce85dcd63ea56b8142b687df7794f6bb",
+    ):
+        raise ValueError("untrusted Stage 1 gate tools")
+sys.path[:0] = [str(tools), str(base / "research/isdpo")]
 from cli import verify_tool
 from foundation import load, dump, require, sha
 

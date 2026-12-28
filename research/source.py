@@ -6,10 +6,10 @@ from src.kbat.common import check, ROOT, sha, read, digest, write
 from .records import CFG
 
 OLD_KIT = "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
-CLEAN_KIT = "6e84f59fc8cc56b8d47888197ab0fb18fc6532159e3361ba22cbda7d90eaddc7"
+CLEAN_KIT = "84cfad3d59632de448cdda9a866201bdf7fce482c5a9059f789a878fe5c564bb"
 LAYER_PAIRS = {
     "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea": "fc2d6e3e5c2a272d7e5d0450c05840550e5e996c169dc856c9a307924326d898",
-    "a09b0b41fbc25ff7e7cd4f21605ea580ce85dcd63ea56b8142b687df7794f6bb": "804dc16a42344b167458149fb352281fd5f84fe2c6252c63de9505209aba0a39",
+    "698b3603f0b5cbb0d28aa55d7f18fe188e1a03d4ed37d5f8f36c6d6e71618d38": "bef57198a398f8368faaca672c7c65fedce183bd0a684cbb0cc0e4cb5780256a",
 }
 
 
@@ -146,7 +146,7 @@ def compatible(target, kit):
         check(
             sha(kit / f)
             == (
-                "c0aae3d16daad6d6ea77ddebba73bac05acbb795f47191c92ab1ff5108c9efc5"
+                "5fce81bc846b36dd66ea677901536f43592319181785099d5c1b1af2ad5657dc"
                 if f == "cpu.sh" and sha(kit / "SHA256SUMS") == CLEAN_KIT
                 else sha(ROOT / "research/stage1" / f)
             ),
@@ -184,3 +184,9 @@ def check_tools(target):
         h, f = row.split("  ")
         p = tools / f
         check(p.resolve() == p and sha(p) == h, "restored tool drift " + f)
+
+
+PROBE_TOOLS = {
+    "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea": "21f99901514bc013af46602a5991104724b5769119899a89b385941c5d56aee1",
+    "698b3603f0b5cbb0d28aa55d7f18fe188e1a03d4ed37d5f8f36c6d6e71618d38": "a09b0b41fbc25ff7e7cd4f21605ea580ce85dcd63ea56b8142b687df7794f6bb",
+}
