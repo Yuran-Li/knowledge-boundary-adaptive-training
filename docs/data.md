@@ -42,7 +42,9 @@ L2 增补按 `dedup_rules.json`、`decontamination.csv` 检查全部 1,024 题�
 私有安装与 Git 分离。默认由 `git rev-parse --git-common-dir` 的上级定位。新机从可信的原安装按字节还原上述目录及 `data/train/mixed_zero_512/v1/train.jsonl`、`third_party/mv080`、`third_party/mv090`。还原 Qwen 完整快照，用私有 `models/location.json` 的 `snapshot` 指向 revision 目录。Gemma 文本权重、签收 LoRA、初态、兼容依赖、逐槽回执和本地适配依赖在私有发布内，按 `inventory.json` 逐个核验。仅将已核验副本发布到空目标，遇冲突另建根目录。不得重写原始 manifest 或手改锁来消除失败。
 
 ```bash
-export KBAT_DATA_ROOT=/data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
+export KBAT_PYTHON="$(command -v python)"
+read -r -p 'Lab 私有资产绝对路径 > ' KBAT_DATA_ROOT
+export KBAT_DATA_ROOT="${KBAT_DATA_ROOT:?需要私有资产根}"
 python -IB scripts/kbat.py data verify --suite all
 python -IB scripts/kbat.py verify --cpu
 ```

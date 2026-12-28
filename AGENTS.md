@@ -19,7 +19,7 @@
 
 ## KBAT 1024 正式科研入口
 
-- 新方法统一从本项目的本地 `main` 派生，固定工程起点为 `kbat-v2.0-cpu-verified`。按 [首页](README.md) 从项目根目录调用 `scripts/kbat.py`，无需进入工程化工作树。
+- 双服务器 Research v2 从已核验的 `clean` 提交派生，入口为 `./kbatctl`。复现原三基线时，main 的固定工程起点为 `kbat-v2.0-cpu-verified`。按 [首页](README.md) 从项目根目录调用 `scripts/kbat.py`，无需进入工程化工作树。
 - 先读 [数据](docs/data.md)、[基线与扩展](docs/baselines.md) 和 [外评](docs/evaluation.md)。保留三条基线及其锁，为新方法单独注册并记录差异，复用生产训练循环和模型清单交接。
 - 用 `python -IB scripts/kbat.py verify --cpu` 或 `bash scripts/verify_train_eval.sh --cpu` 运行 1024 联合回归。CPU 通过只证明离线验收范围，任何真实设备活动仍须单独授权。
 

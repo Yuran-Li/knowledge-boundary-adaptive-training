@@ -7,9 +7,9 @@
 ## 1. Lab 快速开始
 
 ```bash
-cd /data/yuranli/LLM/2026.11/kbat-research-grpo-v2
-export KBAT_PYTHON=/data/yuranli/miniconda3/bin/python
-export KBAT_DATA_ROOT=/data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
+export KBAT_PYTHON="$(command -v python)"
+read -r -p 'Lab 私有资产绝对路径 > ' KBAT_DATA_ROOT
+export KBAT_DATA_ROOT="${KBAT_DATA_ROOT:?需要私有资产根}"
 export CUDA_VISIBLE_DEVICES=''
 STORE="$HOME/kbat-records"
 ./kbatctl --help

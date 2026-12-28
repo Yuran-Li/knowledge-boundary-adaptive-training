@@ -13,14 +13,29 @@
 
 ## 双服务器研究整合分支
 
-本 checkout 属于 `integration/unified-grpo-v2`。原有正式 main 与 `kbat-v2.0-cpu-verified` 保留，尚未合并或推送。此分支的日常入口是顶层 `./kbatctl`，下文 `scripts/kbat.py` 保留正式三基线兼容能力。
+本私库的 `clean` 是双服务器开发候选分支，继承 `main` 和 `integration/unified-grpo-v2` 的完整历史。默认分支仍为 main。GitHub 只管理源码、配置、测试及必要文档（含聚合摘要）。软件环境、模型、私有数据、历史回执、断点和实验输出独立保存。请在干净的 clean checkout 使用顶层 `./kbatctl`。下文 `scripts/kbat.py` 保留三基线兼容能力。
+
+|Qwen 入口|Mixed GRPO|八答全错|Teacher 与附加组件|
+|---|---|---|---|
+|`grpo`|KBAT|跳过|无蒸馏|
+|`m1`|KBAT|Reverse KL OPSD|B0 完整解，cap 0.06|
+|`m1-f`|KBAT|Forward KL OPSD|B0 完整解，cap 0.06|
+|`isdpo-kbat`|KBAT|双向各半 SDPO|EMA 0.05、Top-128、IS 上限 2、熵权，无 cap|
+|`isdpo`|原版，仅中心化|同上|同上，供原配方复现|
+
+训练判分固定 Native-Minimal（Math-Verify 0.8.0），外评独立用 0.9.0。Router B/1 只看当前八答。正负俱全只取明确判分，其余含未决组、八答全对和持续评分故障跳过。跳过题不进活跃题分母。KBAT 配方使用样本标准差加 1e−6、负优势 dual-clip 3、裸题 B0 KL 0.001。原版没有这三项。两版 ratio clip 均为 [0.8,1.2]。一轮 64 批，每批 16 题 × 8 答，按实际更新推进调度。冻结版本拒绝任意改参。新臂只有 CPU 一致性证据，尚无新训练成绩。
+
+### Lab 环境与验收
+
+激活已核准的 Python 3.12 环境。按[私有数据说明](docs/data.md)准备含 data、models、runs、third_party 的完整 Lab 资产根。以下命令从仓库根目录运行。
 
 **从 [研究者日常指南](docs/integration/DAILY_RESEARCH_GUIDE.md) 开始。** 另见 [v1 整合历史](docs/integration/PROJECT_INTEGRATION_REPORT.md)、[v1 验收历史](docs/integration/CPU_ACCEPTANCE.md)、[判分和 Router B](docs/integration/ROUTER_B_AUDIT.md)、[方法矩阵](docs/integration/METHOD_COMPONENT_MATRIX.md)、[跨机更新](docs/integration/DUAL_SERVER_WORKFLOW.md)、[部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md)。
 
 ```bash
 # 在本分支的仓库根目录，Lab 使用现有 Conda base
-export KBAT_PYTHON=/data/yuranli/miniconda3/bin/python
-export KBAT_DATA_ROOT=/data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
+export KBAT_PYTHON="$(command -v python)"
+read -r -p 'Lab 私有资产绝对路径 > ' KBAT_DATA_ROOT
+export KBAT_DATA_ROOT="${KBAT_DATA_ROOT:?需要私有资产根}"
 export CUDA_VISIBLE_DEVICES=''
 ./kbatctl methods
 ./kbatctl plan --config configs/research/example.json
@@ -40,14 +55,45 @@ export CUDA_VISIBLE_DEVICES=''
 |平台与完整性|`configs/research/{platforms,compatibility,native-b-v1}.json`、`configs/kbat1024/locks.json`|
 |执行、索引与源快照|`research/control.py`、`research/records.py`、`research/source.py`、`portable/`|
 
-## 原 1024 兼容入口
+### Vast 首次部署与 GPU smoke
 
-在 brandon 上使用现有 Conda base，Python 3.12.9，保留 `-IB`。默认从 Git 公共目录定位本项目的私有数据与模型清单。清除旧的 `KBAT_DATA_ROOT` 覆盖即可，无需复制权重、设置 `PYTHONPATH` 或进入其他工作树。迁移私有资源时见 [数据与恢复](docs/data.md)。
+使用核准的 Qwen fresh 完整包 `KBAT-Research-v2-clean`，按[部署指南](docs/integration/VAST_DEPLOYMENT_GUIDE.md)先执行轻量预检、校验和传输。精确 v1 另可用 `KBAT-Research-v1-to-v2-clean`。目标机器首次恢复到新短路径，保持当前 clean checkout 与包的 commit 相同。
 
 ```bash
-cd /data/yuranli/LLM/2026.11/kbat-research-grpo-v2
-export PATH=/data/yuranli/miniconda3/bin:"$PATH"
-unset KBAT_DATA_ROOT
+set -euo pipefail
+D=/workspace/kbat-dist
+T=/workspace/k
+OUT=/workspace/s1-clean
+read -r -p '可信 SHA256SUMS 摘要 > ' EXPECTED
+(cd "$D" && printf '%s  SHA256SUMS\n' "$EXPECTED" | sha256sum -c - && sha256sum -c --quiet SHA256SUMS)
+test "$(git rev-parse HEAD)" = "$(cat "$D/REVISION")"
+bash research/restore.sh "$D" "$T"
+export KBAT_PYTHON="$T/runtime/env/bin/python"
+./kbatctl compat --platform vast --root "$T" --kit "$D/stage1"
+./kbatctl cpu --platform vast --root "$T" --kit "$D/stage1"
+./kbatctl smoke --platform vast --root "$T" --kit "$D/stage1" --store "$OUT"
+```
+
+恢复脚本先验收包内快照，随后 CPU 命令在当前 Git checkout 复验。最后一行只预览。**GPU_RUNTIME_PENDING**。仅在目标机另获独占八卡授权、已按[GPU 计划](docs/integration/STAGE1_CODEX_INSTRUCTIONS.md)完成预检后执行下一段。累计上限 1+1+2+2 批，不转正式训练。Gemma 云端冻结清单问题仍为 BLOCKED。
+
+```bash
+export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+./kbatctl smoke --platform vast --root "$T" --kit "$D/stage1" --store "$OUT" \
+  --target-report /workspace/early.json --execute-smoke --confirm-exclusive-gpu
+```
+
+### 日常同步、开发与结果管理
+
+首次用 `git clone --branch clean --single-branch --no-tags https://github.com/Yuran-Li/knowledge-boundary-adaptive-training.git kbat-clean`。两端仅在空闲且干净的 clean 开发目录执行 `git pull --ff-only origin clean`，核对 `git rev-parse HEAD`。运行中的快照不切分支。用 `git switch -c exp/my-method` 开独立分支，按[扩展指南](docs/integration/HOW_TO_ADD_NEW_METHOD.md)添加版本、注册及回归。保留旧锁。源码见 `src/kbat/`，平台与方法在 `portable/`、`research/`，测试在 `tests/`，历史代码在 `experiments/`。
+
+用独立的 `--store` 管理运行，按 commit、配置摘要、方法与 run ID 区分实验。用 `./kbatctl list --store "$HOME/kbat-records"` 查询，见[结果管理](docs/integration/EXPERIMENT_MANAGEMENT.md)和[双机同步](docs/integration/DUAL_SERVER_WORKFLOW.md)。私有结果另行备份。禁止把原版状态恢复到新臂。
+
+## 原 1024 兼容入口
+
+在 Lab 继续使用上面已激活的环境和私有根，保留 `-IB`。以下命令需要完整 Lab 发布层，Qwen 云端精简包不含 Gemma 资产。
+
+```bash
+test -d "${KBAT_DATA_ROOT:?请先设置 Lab 私有根}/data"
 export CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 python -IB scripts/kbat.py --help
 python -IB scripts/kbat.py data list

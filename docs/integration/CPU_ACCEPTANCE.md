@@ -24,7 +24,7 @@
 # 先按日常指南设置 KBAT_PYTHON、KBAT_DATA_ROOT、D 和已恢复的短路径 T
 export CUDA_VISIBLE_DEVICES='' NVIDIA_VISIBLE_DEVICES=void
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-export KBAT_VERIFY_PYTHON=/data/yuranli/envs/PAG/bin/python
+export KBAT_VERIFY_PYTHON="${KBAT_VERIFY_PYTHON:?指定含 Math-Verify 0.9.0 的独立解释器}"
 I="$KBAT_DATA_ROOT/runs/research/qwen1024-isdpo-bikl-g8-8k-level1-v1"
 X=$(mktemp -d)
 "$KBAT_PYTHON" -B -m unittest discover -s tests -p 'test_*.py'

@@ -40,7 +40,7 @@ python -IB scripts/kbat.py train --model qwen3-4b --method grpo --run-id replica
 
 Qwen3-4B-Instruct-2507 用原生模板，停止 ID 151645/151643。Gemma-3-4B-IT 使用 `093f9f38…` 文本权重映射、BOS 2、回合结束 106 和 EOS 1，检查 34 层的七个投影，禁止视觉层。两者分别锁定配置、权重分片、tokenizer、模板、LoRA 初始指纹和容量。Gemma 的原始 `logits_chunk` 继承 128，实跑预检指定 `effective_chunk=64` 和 wave 8。Qwen 分别为 128 和 16。Gemma 使用 SDPA、vLLM V1 eager、关闭 prefix caching，并在派发前额外核验同步。
 
-生产解释器为 brandon Conda base `/data/yuranli/miniconda3/bin/python`，Python 3.12.9。两底座使用 torch 2.6.0、PEFT 0.15.2、vLLM 0.8.4。Qwen 使用 transformers 5.13.0 与 tokenizers 0.22.2。Gemma 真实执行前核验私有 overlay 的 transformers 4.51.3、tokenizers 0.21.4 和 huggingface-hub 0.30.2。`env` 与 `evidence/environment.json` 记录版本。训练奖励的独立 CPU 子进程只加载固定 math-verify 0.8.0 和 Native-Minimal 的获胜候选选项、别名适配。外评 math-verify 0.9.0 由另一个进程加载。依赖摘要见 [distribution 锁](../configs/eval/dependencies.json)。运行者不需要改动共享环境。
+生产解释器为 Lab Conda base 的 `$KBAT_PYTHON`，Python 3.12.9。两底座使用 torch 2.6.0、PEFT 0.15.2、vLLM 0.8.4。Qwen 使用 transformers 5.13.0 与 tokenizers 0.22.2。Gemma 真实执行前核验私有 overlay 的 transformers 4.51.3、tokenizers 0.21.4 和 huggingface-hub 0.30.2。`env` 与 `evidence/environment.json` 记录版本。训练奖励的独立 CPU 子进程只加载固定 math-verify 0.8.0 和 Native-Minimal 的获胜候选选项、别名适配。外评 math-verify 0.9.0 由另一个进程加载。依赖摘要见 [distribution 锁](../configs/eval/dependencies.json)。运行者不需要改动共享环境。
 
 显式执行入口要求八张已分配设备，通过共享私有根的 `runs/locks` 对卡号和空闲状况复查。每次计算前重新做本底座容量预检、有限值、空 rank、空批、同步和至少 4 GiB 空余检查。Gemma 另做零、扰动、恢复及禁用 adapter 对齐。历史 PASS 不用于放行新作业。训练单组互斥，按 `runs/train/1024/<model>/<run-id>/<method>/` 保存 `plan.json`、`experiment_config_diff.md`、`online/`、自动奖励、`step-*`、`timing-*`、`state-*`、`commit-*` 和 `final/model.json`。恢复校验计划、提交链、adapter、Adam 动量、随机状态、采样游标和 LR。遇无结果的 claim 需核账，不自动重复派发。保留原实验服务器的资源准入要求。
 

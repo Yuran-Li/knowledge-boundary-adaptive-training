@@ -8,7 +8,7 @@
 
 ```bash
 # 未来从 Lab 端，仅先给目标发送轻量预检
-D=/data/yuranli/LLM/2026.11/kbat-integration-validation/KBAT-Research-v2
+read -r -p 'KBAT-Research-v2-clean 完整包绝对路径 > ' D
 read -r -p 'SSH alias > ' HOST
 scp "$D/stage1/preflight.py" "$HOST:/workspace/kbat-preflight.py"
 ssh "$HOST" '/usr/bin/python3 -IB /workspace/kbat-preflight.py --target --path /workspace --save /workspace/early.json'
@@ -73,13 +73,13 @@ bash research/release.sh "$NEW"
 
 ## 已有精确 v1 的目标端更新
 
-只传 `KBAT-Research-v1-to-v2`。新目录会在本机复制稳定层，另留至少 12 GB。旧包、恢复目录和新版 store 互不重叠。先确认无活动任务，使用独立的已恢复 fresh 环境。输入发布端记录的增量清单摘要。脚本完整核验版本、成员、散列、Git、路径、独占锁、旧实验状态和目录冲突。更新不删除任何旧文件。ACTIVE 是原子替换的文本路径，调用者每次从它选择版本。
+只传 `KBAT-Research-v1-to-v2-clean`。新目录会在本机复制稳定层，另留至少 12 GB。旧包、恢复目录和新版 store 互不重叠。先确认无活动任务，使用独立的已恢复 fresh 环境。输入发布端记录的增量清单摘要。脚本完整核验版本、成员、散列、Git、路径、独占锁、旧实验状态和目录冲突。更新不删除任何旧文件。ACTIVE 是原子替换的文本路径，调用者每次从它选择版本。
 
 ```bash
 set -euo pipefail
 cd /workspace
 OLD=/workspace/KBAT-Research-v1
-P=/workspace/KBAT-Research-v1-to-v2
+P=/workspace/KBAT-Research-v1-to-v2-clean
 S=/workspace/releases
 T=/workspace/k
 read -r -p 'Trusted delta SHA256SUMS > ' H
