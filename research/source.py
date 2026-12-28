@@ -34,6 +34,8 @@ def inspect(repo=ROOT):
             sha(repo / name) == v,
             "environment/assets or protocol change requires review: " + name,
         )
+    for name, expected in read(repo / "configs/kbat1024/locks.json").items():
+        check(sha(repo / name) == expected, "frozen implementation drift: " + name)
     for name in git(repo, "ls-files", "-z").decode().split("\0"):
         if not name:
             continue

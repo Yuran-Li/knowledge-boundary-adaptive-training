@@ -198,7 +198,29 @@ def kernels():
             t[:, 5 if "is_max" in change else 10],
             trace[:, 5 if "is_max" in change else 10],
         )
-    assert torch.isfinite(torch.autograd.grad(cost.sum(), z)[0]).all()
+    # Independent expression. Compare the signed BiKL and full student gradient.
+    qraw, idx = teacher.topk(128, dim=-1)
+    q = qraw.log_softmax(-1)
+    p = z.gather(1, idx).log_softmax(-1)
+    # Construct both probabilities first to match production FP32 backward accumulation order.
+    teacher_prob, student_prob = q.exp(), p.exp()
+    f = (teacher_prob * (q - p)).sum(-1)
+    rev = (student_prob * (p - q)).sum(-1)
+    full = teacher.log_softmax(-1)
+    entropy = -(full.exp() * full).sum(-1)
+    expected = (-entropy).exp() * 2 * (0.5 * f + 0.5 * rev)
+    assert torch.equal(cost, expected)
+    g = torch.autograd.grad(cost.sum(), z)[0]
+    ref = torch.autograd.grad(expected.sum(), z)[0]
+    assert torch.isfinite(g).all() and torch.equal(g, ref)
+    assert torch.equal(trace[:, 0], f) and torch.equal(trace[:, 1], rev)
+    for bad in (dict(is_max=3.0), dict(is_max=0.0), dict(entropy_beta=-1.0)):
+        try:
+            b.terms(a, z, u, v, **bad)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("accepted out-of-domain weight")
     x = torch.zeros(2)
     b.ema_update(x, torch.ones(2))
     assert torch.equal(x, torch.full_like(x, 0.05))

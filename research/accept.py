@@ -23,6 +23,13 @@ def kitcheck(kit):
 
 
 def validate(target, kit):
+    os.environ.update(
+        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_OPTIONAL_LOCKS="0",
+        HOME=str(target / "home"),
+        TMPDIR=str(target / "tmp"),
+    )
     kitcheck(kit)
     source.check_tools(target)
     check(

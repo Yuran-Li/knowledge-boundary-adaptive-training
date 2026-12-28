@@ -32,6 +32,10 @@ def valid(v):
 
 
 def config(model, method, suite, platform):
+    check(
+        method in METHODS and suite in core.SUITES and platform in PLATFORMS,
+        "unknown method/profile",
+    )
     info = core.cfg(model)
     meta = METHODS[method]
     check(model in PLATFORMS[platform]["models"], "Gemma cloud BLOCKED")
@@ -48,7 +52,14 @@ def config(model, method, suite, platform):
             == "39d1c97d1078df35884dce798de72749e11baa062d170ce4648bc1b861acb26e",
             "I-SDPO frozen plan",
         )
-        order = read(core.asset(model + "/m1/plan.json"))["order_sha"]
+        from src.kbat.baseline.loader import dataset
+
+        _, ordered, _ = dataset(c)
+        order = digest(ordered)
+        check(
+            order == "df2849f0818ddfec4925452d6d9a8940dfbb86e09e5930840d3f3045bde720ee",
+            "I-SDPO sample order",
+        )
     else:
         check(meta["adapter"] == "baseline", "unknown adapter")
         c = core.recipe(model, method)[0]
@@ -79,6 +90,11 @@ def config(model, method, suite, platform):
         model=model,
         method=method,
         model_config=info,
+        execution_runtime=(
+            "restored I-SDPO backend"
+            if method == "isdpo"
+            else PLATFORMS[platform]["runtime"]
+        ),
         recipe=c,
         components=meta | dict(zero=zero, advantage=adv),
         order=order,
@@ -111,7 +127,11 @@ def config(model, method, suite, platform):
 def axes(plan, meta, ev, rule, tokenizer, template):
     c = plan["config"]
     alg = "arm method_id G_distill guidance grpo cap loss_k kl_direction ema_new entropy_beta is_max sdpo_lambda".split()
-    method = {k: c[k] for k in alg if k in c and k not in ["arm", "method_id"]}
+    method = {
+        k: c[k]
+        for k in alg
+        if k in c and k not in ["arm", "method_id", "ema_new", "guidance"]
+    }
     return dict(
         model=plan["base"],
         initial=c["initial"],
@@ -175,10 +195,15 @@ def protocol(a):
 
 def history(lab, include_isdpo=True):
     # Only evidence produced by that run. Never fill holes from today's configs.
-    folders = [lab / "runs/research" / ISD] if include_isdpo else []
+    folders = (
+        [lab / "runs/research" / ISD]
+        if include_isdpo and (lab / "runs/research" / ISD / "protocol.json").exists()
+        else []
+    )
     folders += sorted(
         (lab / "runs/research").glob("*-native-minimal-b-g8-8k-level1-v1")
     )
+    check(folders, "no historical project receipts under --assets")
     for x in folders:
         p = read(x / "protocol.json")
         s = read(x / "STATUS.json")
@@ -351,6 +376,13 @@ def compare(left, right, vary=()):
         right["source"].get("content", UNKNOWN),
         "SOURCE",
     )
+    if any(x.get("operation", "train") == "eval" for x in (left, right)):
+        visit(
+            "evaluation.weight",
+            left.get("input_weight", UNKNOWN),
+            right.get("input_weight", UNKNOWN),
+            "EVAL",
+        )
     if "TRAIN" in flags:
         status, advice = (
             "TRAINING_PROTOCOL_MISMATCH",
@@ -433,11 +465,29 @@ def export(store, r, out, tier):
                 k in rel.parts for k in ("runs", "eval", "checkpoints", "cache", "logs")
             ):
                 continue
-            if any(k in rel.parts for k in ("home", "tmp", "jit", "third_party")):
+            if (
+                any(
+                    k in rel.parts
+                    for k in (
+                        "home",
+                        "tmp",
+                        "jit",
+                        "third_party",
+                        ".ssh",
+                        ".cache",
+                        "build",
+                    )
+                )
+                or p.name.startswith(".env")
+                or p.suffix in (".pem", ".key")
+            ):
                 continue
             if tier == 2 and not (
                 (
                     "final" in rel.parts
+                    or "kbat1024" in rel.parts
+                    and "cache" in rel.parts
+                    or p.name in ("commit-064.json", "step-064.json", "result.json")
                     or "eval" in rel.parts
                     or "checkpoints" in rel.parts
                     or p in states[-1:]
@@ -580,6 +630,26 @@ def get(store, key):
         runtime=state.get("elapsed", UNKNOWN),
         attempt=token,
         heartbeat=state.get("heartbeat", UNKNOWN),
+        launch=dict(
+            timeout=req["timeout"],
+            action=req["operation"],
+            resume=req["resume"],
+            topology=req["ids"],
+            command=(
+                read(attempt / "command.json")
+                if (attempt / "command.json").exists()
+                else UNKNOWN
+            ),
+        ),
+        logs=dict(
+            console_bytes=(
+                (attempt / "console.log").stat().st_size
+                if (attempt / "console.log").exists()
+                else 0
+            ),
+            exit=state.get("returncode", UNKNOWN),
+            clean=state.get("children_clean", UNKNOWN),
+        ),
     )
     if (attempt / "environment.json").exists():
         record["environment"] = read(attempt / "environment.json")

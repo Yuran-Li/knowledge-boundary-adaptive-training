@@ -28,17 +28,28 @@ def inventory(profile, ids):
         and all(profile["device"] in r[1] and r[4] == "8.9" for r in rows),
         "platform mismatch",
     )
-    import torch
+    import torch, ctypes
+
+    lib = ctypes.CDLL(
+        str(
+            Path(sys.prefix)
+            / "lib/python3.12/site-packages/nvidia/cuda_runtime/lib/libcudart.so.12"
+        )
+    )
+    runtime = ctypes.c_int()
+    check(lib.cudaRuntimeGetVersion(ctypes.byref(runtime)) == 0, "CUDA runtime query")
 
     return dict(
         gpu=rows[0][1],
         count=len(rows),
         driver=rows[0][3],
-        cuda=torch.version.cuda,
+        cuda=runtime.value,
+        torch_cuda=torch.version.cuda,
         architecture=rows[0][4],
         topology=sp.check_output(["nvidia-smi", "topo", "-m"], text=True),
         versions={
-            k: md.version(k) for k in ("torch", "vllm", "transformers", "flash-attn")
+            k: md.version(k)
+            for k in ("torch", "vllm", "transformers", "peft", "tokenizers")
         },
         attention=os.environ.get("VLLM_ATTENTION_BACKEND", "UNKNOWN"),
         devices=ids,
@@ -71,6 +82,12 @@ def main(attempt):
     c = records.config(o["model"], o["method"], o["suite"], site)
     check(digest(c) == o["plan_sha"], "science changed")
     isd = o["method"] == "isdpo"
+    if isd:
+        check(
+            Path(sys.executable).is_file()
+            and (root / "runtime/env/bin/python").is_file(),
+            "missing I-SDPO closure",
+        )
     if site == "vast" or isd:
         source.check_tools(root)
     if site == "vast":

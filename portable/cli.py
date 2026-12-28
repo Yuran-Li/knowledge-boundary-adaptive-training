@@ -156,7 +156,18 @@ def launch(root,out,options,bg):
         attempt=safe(folder/'attempts'/options['token'])
         attempt.mkdir(mode=0o700,parents=True)
         dump(attempt/'request.json',options)
-        childenv=env(root,attempt,options['ids'])
+        lab=options.get('integrated') and options.get('platform')=='lab'
+        if lab and options['method']!='isdpo':
+            # A Lab worktree can be much longer than the AF_UNIX path limit.
+            childenv=env(root,attempt)
+            childenv['CUDA_VISIBLE_DEVICES']=','.join(options['ids'])
+            childenv['TMPDIR']=tempfile.mkdtemp(prefix='kbat-',dir='/tmp')
+            childenv.pop('KBAT_RUNTIME',None)
+            for k in ('LD_LIBRARY_PATH','SLURM_JOB_GPUS','SLURM_STEP_GPUS','NVIDIA_VISIBLE_DEVICES'):
+                if k in os.environ:childenv[k]=os.environ[k]
+            if 'NVIDIA_VISIBLE_DEVICES' not in os.environ:childenv['NVIDIA_VISIBLE_DEVICES']='all'
+        else:
+            childenv=env(root,attempt,options['ids'])
         childenv['KBAT_TICKET']=options['token']
         if options['ids'] and 'CUDA_VISIBLE_DEVICES' in os.environ:
             childenv['KBAT_ORIGINAL_CUDA']=os.environ['CUDA_VISIBLE_DEVICES']
