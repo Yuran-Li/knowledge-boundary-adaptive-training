@@ -7,16 +7,16 @@
 | `qwen3-4b` | `initial` 仅外评，`m1`、`m1-f`、`grpo` | 四个封存模型可回放 | 四个封存模型可回放 |
 | `gemma3-4b-it` | 同上 | 四个封存模型可回放 | 已有 L1 的 1,480 槽，另缺 22,568 槽 |
 
-本地交付在 `refactor/kbat-1024-baselines` 独立工作树。唯一命令入口是 `scripts/kbat.py`。本文所有命令均从下列目录执行。历史主线、400/512 实验及其控制器保持原状。
+**正式科研入口为 brandon 上的本地 `main`，KBAT 1024 的 CPU 验收版本为 `kbat-v2.0-cpu-verified`。** 在 VS Code 或新的 Codex 窗口只需打开下面的项目根目录。所有命令都从这里调用 `scripts/kbat.py`。历史 400/512 实验和原工程化工作树保留用于追溯。
 
 ## 五分钟开始
 
-在 brandon 上使用现有 Conda base，Python 3.12.9，保留 `-IB`。无需复制权重或设置 PYTHONPATH。私有安装默认由 Git 公共目录定位，也可显式指定其项目根目录。
+在 brandon 上使用现有 Conda base，Python 3.12.9，保留 `-IB`。默认从 Git 公共目录定位本项目的私有数据与模型清单。清除旧的 `KBAT_DATA_ROOT` 覆盖即可，无需复制权重、设置 `PYTHONPATH` 或进入其他工作树。迁移私有资源时见 [数据与恢复](docs/data.md)。
 
 ```bash
-cd /data/yuranli/LLM/2026.11/kbat-1024-baselines
+cd /data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
 export PATH=/data/yuranli/miniconda3/bin:"$PATH"
-export KBAT_DATA_ROOT=/data/yuranli/LLM/2026.11/knowledge-boundary-adaptive-training
+unset KBAT_DATA_ROOT
 export CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 python -IB scripts/kbat.py --help
 python -IB scripts/kbat.py data list
@@ -62,6 +62,14 @@ bash scripts/verify_train_eval.sh --cpu
 ```
 
 运行一个即可。每次生成独立的 `runs/integration/1024-*/`，内含 `摘要.md`、`verification.json`、六份解析计划、八份真实清单、四份评估报告、导入和访问记录。会读取完整权重做 SHA-256 校验，耗时取决于私有盘。通过标识是 `CPU_PASS` 和 `GPU_RUNTIME=NOT_RUN`。缺证据或不一致会非零退出。此命令不运行模型、判卷或任何 GPU 预检。
+
+## 从正式版本开发新方法
+
+后续新方法统一从包含本次验收版本的本地 `main` 派生研究分支。精确复现工程起点时使用标签 `kbat-v2.0-cpu-verified`。命令帮助中的 `KBAT 1024 v1` 对应冻结基线标识 `kbat1024/v1`，数据版本仍为 `kbat_1024_three_strata/v1`。
+
+1. 从 `m1`、`m1-f`、`grpo` 选择父基线，保存上面 `diff` 和 `train --plan` 的输出，明确唯一研究变量。
+2. 按 [方法扩展说明](docs/baselines.md#新增方法时从哪里开始) 注册独立方法和差异配置。复用固定训练集、六个外评基准、训练循环和模型清单接口，保留三条基线的原配置与锁。
+3. 补充 CPU 测试并运行一键回归。新实验使用独立的 `run_id` 和输出目录，评估直接读取训练导出的 `final/model.json`。CPU 验收范围见 [历史回归报告](docs/acceptance1024.md)。
 
 ## 将来的训练与外评
 

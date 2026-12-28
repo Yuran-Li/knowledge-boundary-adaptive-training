@@ -4,7 +4,7 @@
 
 ## 固定 1024 基线
 
-本地工程分支 `refactor/kbat-1024-baselines` 汇集 Qwen Phase2、Gemma P1 与 Qwen L2 的签收实现。复核范围见 [验收摘要](acceptance1024.md)，数据和调用见 [首页](../README.md)。历史 400/512 记录保留原口径，本轮未新增研究实验。
+本地 `main` 已快进合入工程提交 `39e5d8e6837f119937752382433b7ae6ad10b987`，汇集 Qwen Phase2、Gemma P1 与 Qwen L2 的签收实现。后续新方法统一从正式主线开发，起点由本地标签 `kbat-v2.0-cpu-verified` 标识。复核范围见 [验收摘要](acceptance1024.md)，数据和调用见 [首页](../README.md)。历史 400/512 记录保留原口径，本轮仅做 CPU 回归，未新增研究实验。
 
 ## 当前方向与进度
 

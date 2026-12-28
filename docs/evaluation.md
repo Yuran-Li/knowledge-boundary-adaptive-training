@@ -4,7 +4,7 @@
 
 ## 评估封存模型
 
-在本分支根目录按以下方式运行。B0 和 LoRA 走同一个导出器。禁止按模型显示名、最新目录或缺失权重回退 B0。
+在 [正式项目根目录](../README.md#五分钟开始) 按以下方式运行。B0 和 LoRA 走同一个导出器。禁止按模型显示名、最新目录或缺失权重回退 B0。
 
 ```bash
 python -IB scripts/kbat.py models list --model gemma3-4b-it

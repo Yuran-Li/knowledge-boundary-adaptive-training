@@ -17,8 +17,14 @@
 - 正式训练前，必须核对历史基线的真实实现及配置，优先复用已有且经过验证的代码，生成 `experiment_config_diff.md`，明确主动改变的研究变量、工程调整和潜在混杂因素。
 - 不得擅自修改与研究目标无关的训练配置。具体实验参数以用户批准的当次任务书为准。
 
-## Verified 400 研究接续
+## KBAT 1024 正式科研入口
+
+- 新方法统一从本项目的本地 `main` 派生，固定工程起点为 `kbat-v2.0-cpu-verified`。按 [首页](README.md) 从项目根目录调用 `scripts/kbat.py`，无需进入工程化工作树。
+- 先读 [数据](docs/data.md)、[基线与扩展](docs/baselines.md) 和 [外评](docs/evaluation.md)。保留三条基线及其锁，为新方法单独注册并记录差异，复用生产训练循环和模型清单交接。
+- 用 `python -IB scripts/kbat.py verify --cpu` 或 `bash scripts/verify_train_eval.sh --cpu` 运行 1024 联合回归。CPU 通过只证明离线验收范围，任何真实设备活动仍须单独授权。
+
+## 历史协议 · Verified 400 研究接续
 
 - 先读 docs/training.md 和 docs/evaluation.md。训练集固定从项目内 data/train/verified_zero_400/v1 读取，评估只使用本地版本和独立缓存。忽略目录保存私有快照，历史实验仅供显式迁移和溯源，不加入模块搜索路径。
 - 选择 verified400/full_opsd 或 verified400/full_sft，写明对照、唯一研究变量和预计改动文件。优先只改 src/kbat/methods.py、差异配置和测试。改公共流程须解释原因并补基线兼容性测试。区分旧 461、历史 R2 B2 和 Verified 400 B2。
-- 先对照完整 plan 和差异表。本地提交后执行 bash scripts/verify_train_eval.sh --cpu。任何真实设备活动仍须单独授权。只交接训练导出的原始 model.json 及独立评估配置，勿用显示名绑定模型。
+- 仅在明确接续 400 实验时使用对应历史版本的验收命令，先对照完整 plan 和差异表。只交接训练导出的原始 model.json 及独立评估配置，勿用显示名绑定模型。
