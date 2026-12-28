@@ -1,0 +1,38 @@
+{
+  "data": {
+    "answers.jsonl": "47813c418edbb25f9020113667f9734ad160e9942292c6ec188e048fadeecd22",
+    "manifest.json": "65b4e0acb864cc9371fedd69a076abf59959f01755ad8d65cc114a4234f19512",
+    "order.json": "573b084a08a017f8a02651f880c0771379d88fbef9c301a5e28ac625a65dce22",
+    "train.jsonl": "79f308a50972f07f2c4d04f4a4254416c3b98e3091bf72e781ebce97a7977834"
+  },
+  "distributions": {
+    "mv080": "bf2451fae5fe5c2bb7f1046ea8d72a1fb19253b826135971a66eb6af1532865a",
+    "mv090": "dfb09cff3ec8bfb235e513cf18c83748f2bf5e7cd523918a021937f4c745bb72"
+  },
+  "historical": {
+    "answers.jsonl": "47813c418edbb25f9020113667f9734ad160e9942292c6ec188e048fadeecd22",
+    "benchmark.py": "e76db09c57e3054cd3e56c1d22b626394550402b71e0e25e91e6af039d54bbf9",
+    "common.py": "acf90d79ae4b0efa29ba6bc7ee1f03dfb04b6a1aedfceb06fcf2efe5841c6334",
+    "config.json": "864485279b56c4712a89b30d86fe47bebfeb5eb369352f578c03c4d08792e5ab",
+    "distribution.json": "bf2451fae5fe5c2bb7f1046ea8d72a1fb19253b826135971a66eb6af1532865a",
+    "isolation.py": "9dedbc682a04bdd8250874ace01eefd6fa5e2823c08ed8315df382ea5dcff60b",
+    "native_minimal.py": "24702fbef280159ad3462dba5a0c652cb301cb7cd21f50eb081d247ebf6c601f",
+    "nm_worker.py": "2a9b43ae7366f2581dbc5d6c22e14711dc6afe1696fc303265247292b6b5dd48",
+    "phase1_routing.py": "640161864d8a7202f0e9c2ca41bbf177a1bb187080399865bcf069d2f54e212c",
+    "prefix.py": "60a44ab8a77ea0f91c6f893c3f12e3204ae3336b3f1363fcd44c6f27325e8ccd",
+    "verified.py": "e412b0991218c378d0ae13c70a4d11798dc390d2c3653cb4e6a089ca78c00c6e"
+  },
+  "pin": "bd7ac393a2c8c2a10e9fc62c31aa1a4ad4b3a790ed3dfcb2ab8a162b02386cc5",
+  "rule": "5fc1165d9c6310f9df4d7855892e8d6787976439b851faa5fc82637341dd3a66",
+  "source": {
+    "src/kbat/baseline/native.py": "f400060f4f46b0dcef94b7d4ab5b31c8547e41a1a8e79d3051621e7df39a3f69",
+    "src/kbat/baseline/prefix.py": "f840e2b28e1139aa66fe9a3b5abcac2168667691b0d5d381f30c9ecc1b0f89ef",
+    "src/kbat/baseline/reward.py": "13a5e42883e23e3afd707ca139791ceb3e8ddc4dd3d1f5a6d9362811017c9bbc",
+    "src/kbat/baseline/routing.py": "c0adeaab4defd515cccbb2c7990fc0af45beaab28cf3c6bf7b4715571fb6ee60",
+    "src/kbat/baseline/scoring_client.py": "695039aa291a9f3b5289e39a6c0685dd0140bd93e05a457a955452657790a4a4",
+    "src/kbat/baseline/worker.py": "bb1c972dd3f532a737771ea784356d31b431caaebf49d0de63f1897a7c707124",
+    "src/kbat/evaluation/score.py": "fea760c435e4e30070ee1bde8e78c99cbc52383f15f8d31c87b8ba8d3bc627cd",
+    "src/kbat/evaluation/verified.py": "e412b0991218c378d0ae13c70a4d11798dc390d2c3653cb4e6a089ca78c00c6e",
+    "src/kbat/router_b.py": "78c28294b1dbe8a7eb5ae4beccd0889412db2005f631b4292ab938fe47edc080"
+  }
+}

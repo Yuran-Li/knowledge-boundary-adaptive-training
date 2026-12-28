@@ -15,6 +15,12 @@ def policy_loss(lp, old, ref, adv):
     return pg, (d.exp() - d - 1).clamp(-10, 10)
 
 
+def frozen_teacher(model, h, y):
+    model.eval()
+    with torch.no_grad(), model.disable_adapter():
+        return hidden(model, h, y)
+
+
 def update_question(
     model, x, h, y, distill, denom, weight=1.0, diagnostics=None, stops=None
 ):
@@ -28,10 +34,8 @@ def update_question(
         assert weight[0] == "GRPO" and x == h and distill
         adv, weight = weight[1], 1.0
         policy_sum = kl_sum = 0.0
-    model.eval()
     if distill:
-        with torch.no_grad(), model.disable_adapter():
-            teacher = hidden(model, h, y)
+        teacher = frozen_teacher(model, h, y)
         assert not teacher.requires_grad
     model.train()
     student = hidden(model, x, y)
@@ -41,6 +45,8 @@ def update_question(
     stats = []
     import os
 
+    from .core import cfg
+    protocol = cfg("common")
     chunk = int(os.getenv("KBAT_CHUNK", "128"))
     for start in range(0, len(y), chunk):
         sl = slice(start, start + chunk)
@@ -60,7 +66,7 @@ def update_question(
             policy_sum += pg.detach().sum().item()
             kl_sum += kl.detach().sum().item()
         else:
-            position = bounded_kl(z, t, forward, stats=stats)
+            position = bounded_kl(z, t, forward, k=protocol["loss_k"], cap=protocol["cap"], stats=stats)
         loss = position.sum() / len(y)
         (loss * weight / denom).backward()
         total += loss.detach().item()

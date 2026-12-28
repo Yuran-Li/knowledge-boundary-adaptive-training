@@ -1,64 +1,25 @@
-"""Production policy B. The caller must join all ranks of a question first."""
-
-from typing import NamedTuple
-from math import sqrt
-
-NAMES = ("M1", "M1-F", "GRPO-only")
-
-
-class Plan(NamedTuple):
-    action: str
-    mask: tuple
-    direction: str
-    advantage: tuple
-
-
-def phase1(y, arm):
-    if arm not in NAMES:
-        raise ValueError("unknown policy or arm")
-    off = (False,) * 8
-    none = (None,) * 8
-    if len(y) != 8 or any(v not in ("0", "1", "U") for v in y):
-        return Plan("FAULT", off, "", none)
-    c, w, u = y.count("1"), y.count("0"), y.count("U")
-    valid = tuple(v != "U" for v in y)
-    if c == 8:
-        return Plan("SKIP_ALL_CORRECT", off, "", none)
-    if w == 8 and arm == "GRPO-only":
-        return Plan("SKIP_ALL_WRONG", off, "", none)
-    if w == 8:
-        return Plan("OPSD", valid, "Reverse" if arm == "M1" else "Forward", none)
-    if c and w:
-        n = c + w
-        mean = c / n
-        std = sqrt(c * w / (n * (n - 1)))
-        adv = tuple((int(v) - mean) / (std + 1e-6) if v != "U" else None for v in y)
-        return Plan("GRPO_PARTIAL" if u else "GRPO_FULL", valid, "", adv)
-    return Plan("SKIP_UNRESOLVED", off, "", none)
-
-
+"""Frozen baseline adapter over the shared Router B."""
+from ..router_b import Plan, decide, divisors
 from ..common import check, digest, read, write, lines, sha
 
+NAMES = ("M1", "M1-F", "GRPO-only")
 ARMS = tuple(prefix + a + "-1024" for prefix in ("", "Gemma-") for a in NAMES)
 
 
+def phase1(y, arm):
+    """Original public diagnostic vocabulary."""
+    if arm not in NAMES:
+        raise ValueError("unknown policy or arm")
+    if len(y) != 8 or any(v not in ("0", "1", "U") for v in y):
+        return Plan("FAULT", (False,)*8, "", (None,)*8)
+    plan = decide(y, arm)
+    name = {"SKIP_ZERO": "SKIP_ALL_WRONG", "GRPO": "GRPO_PARTIAL" if "U" in y else "GRPO_FULL"}
+    return plan._replace(action=name.get(plan.action, plan.action))
+
+
 def decision(rewards, arm):
-    check(
-        arm in ARMS
-        and len(rewards) == 8
-        and all(str(v) in ("0", "1", "U", "F") for v in rewards),
-        "invalid reward",
-    )
-    plan = phase1(
-        tuple(map(str, rewards)), arm.removeprefix("Gemma-").removesuffix("-1024")
-    )
-    action = {
-        "FAULT": "SKIP_SCORER_ERROR",
-        "SKIP_ALL_WRONG": "SKIP_ZERO",
-        "GRPO_FULL": "GRPO",
-        "GRPO_PARTIAL": "GRPO",
-    }.get(plan.action, plan.action)
-    return plan._replace(action=action)
+    check(arm in ARMS, "invalid arm")
+    return decide(rewards, arm.removeprefix("Gemma-").removesuffix("-1024"))
 
 
 def route(rewards, arm):
@@ -89,14 +50,6 @@ def jobs(cfg, pairs, ys, grades):
                 w = "forward" if cfg["kl_direction"] == "forward" else 1.0
             out.append((k, x, h, ys[k], w))
     return out
-
-
-def divisors(batch):
-    from collections import Counter
-
-    ns = Counter(v[0] // 8 for v in batch)
-    assert all(2 <= v <= 8 for v in ns.values())
-    return {j: len(ns) * ns[j // 8] for j, *_ in batch}
 
 
 def bind(cfg, step, version, fp, items, folder):

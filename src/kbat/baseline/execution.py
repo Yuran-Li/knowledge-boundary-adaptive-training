@@ -9,6 +9,8 @@ from .models import consume
 
 
 def prepare(model, folder, signature):
+    from .protocol_guard import verify
+    verify(model)
     info = cfg(model)
     os.environ.update(
         KBAT_1024_MODEL=model,
