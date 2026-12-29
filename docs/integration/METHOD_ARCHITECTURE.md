@@ -19,4 +19,4 @@
 
 每批 16 个独立问题，每题 8 个回答。每个 train rank 以一个回答为 microbatch，128/4=32 为每卡名义槽数，实际 job 数由 mask 决定。分母是有效题数乘题内有效回答数。没有把 32 当恒定有效回答数或额外累积参数。每批最多一次更新。全跳过时更新计数保持，schedule 以实际 updates 为游标、64 为总长度。1024×1=1024 题次，64 批，8192 个逻辑槽，I 首批共享，最多 8064 条新在线训练回答。`seed=42`，rollout 从 100000 起，temperature 1，top_p 0.95，采样 top_k 20，回答上限 8192，初始学习率 5e-6。更改上述值不属于冻结方法。
 
-原 I 有方法核心、状态和专用验证，部分实现仍在 runtime、controller 和历史封装中。新方法不能假定四臂有同样的统计量、缓存或监督语义。详见 [源码审计](METHOD_MODULARITY_AUDIT.md)、[路由审计](ROUTER_B_AUDIT.md)、[矩阵](METHOD_COMPONENT_MATRIX.md)。
+原 I 有方法核心、状态和专用验证，部分实现仍在 runtime、controller 和历史封装中。新方法不能假定四臂有同样的统计量、缓存或监督语义。详见 [源码审计](../RESEARCH_AUDIT.md)、[路由审计](ROUTER_B_AUDIT.md)、[矩阵](METHOD_COMPONENT_MATRIX.md)。

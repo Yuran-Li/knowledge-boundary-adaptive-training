@@ -70,5 +70,5 @@
 
 - 外层 `src/kbat/train.py、runtime.py、methods.py` 的历史 B1/B2 路径不负责五法训练。还原树中的同名文件仍可能执行。
 - 外层 `src/kbat/objectives.py:qloss、update_question` 的旧全词表目标不在当前三基线调用链，`hidden、aligned、aggregate、unpack` 仍被复用。`baseline/routing.py:phase1` 只是旧诊断词汇转换。
-- `experiments/` 的历史运行脚本、`tests/frozen1024.py` 的对照公式不负责当前更新。`W/mz.py:plan` 仍提供计划来源，`W/runtime.py` 的 G8 分支用 `g8.jobs`，不能据此删除整个历史模块。
+- [归档树](HISTORICAL_INDEX.md)里的历史运行脚本、`tests/frozen1024.py` 的对照公式不负责当前更新。`W/mz.py:plan` 仍提供计划来源，`W/runtime.py` 的 G8 分支用 `g8.jobs`，不能据此删除整个历史模块。
 - 历史补验依赖指定旧权重及回执，不能用作新实验入口。当前受限路径由 [stage1](../research/stage1/stage1.py) 与 [smoke](../research/smoke.py) 管理。

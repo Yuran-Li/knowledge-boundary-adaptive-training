@@ -4,7 +4,7 @@
 
 ## 评估封存模型
 
-在 [正式项目根目录](../README.md#五分钟开始) 按以下方式运行。B0 和 LoRA 走同一个导出器。禁止按模型显示名、最新目录或缺失权重回退 B0。
+在 [正式项目根目录](../README.md) 按以下方式运行。B0 和 LoRA 走同一个导出器。禁止按模型显示名、最新目录或缺失权重回退 B0。
 
 ```bash
 python -IB scripts/kbat.py models list --model gemma3-4b-it
@@ -35,7 +35,7 @@ L1 每模型 1,480 槽，L2 每模型 24,048 槽。先导是全量中精确的 I
 - 生成绑定实际权重、输入 ID、原生长度、引擎与停止语义、解码、seed、题号和 draw。改变 K、套件、目录或评分版本不会改变相同生成的键。训练另用更新前策略版本、实际同步 adapter 及封存槽表。
 - 预算视图绑定原始输出、切片 ID 摘要、可见长度、EOS 与边界。评分再绑定目标、核准别名或单位和精度选项、评分版本。封存回执保持原始 score_key，由私有分数表和锁校验。新增槽用独立 `cache/kbat1024/<model>/live.sqlite` 事务存储。
 - `--plan`、`--status` 和 `--cache-only --no-rescore` 均只读。`models.<arm>.missing` 列出题目 ID 和零基 draw，`score_gaps` 另列缺失的预算。Gemma L2 每模型只命中 1,480 个先导槽。缺口未覆盖时不发布整套成绩。权重或封存文件校验失败会直接退出。
-- 将来获准正式计算时按 [首页模板](../README.md#将来的训练与外评) 单模型执行。已有 L1 不再派发，新增任务先做容量检查，再使用共享锁和既有 stream 调度，当前增量外评使用一张卡。中断重入可用 `--resume --approved-gpu`。已完成项走缓存，inflight 或身份不明须人工核账。仅改报告或重读现有成绩无须授权计算。
+- 将来获准正式计算时按 [评估模板](integration/DAILY_RESEARCH_GUIDE.md) 单模型执行。已有 L1 不再派发，新增任务先做容量检查，再使用共享锁和既有 stream 调度，当前增量外评使用一张卡。中断重入可用 `--resume --approved-gpu`。已完成项走缓存，inflight 或身份不明须人工核账。仅改报告或重读现有成绩无须授权计算。
 
 ## 如何读结果
 
@@ -81,7 +81,7 @@ python -IB scripts/import_kbat.py omni --omni "$O"
 
 ## 自定义评估与复现
 
-[研究用法和逐步命令](../README.md#7-evaluation)覆盖初始模型、checkpoint、独立缓存、补缺和重新统计。套件文件由 `--suite` 选择。另用 `--config configs/eval/study.json` 提供扁平覆盖项，允许 suite 或 benchmarks 二选一，以及 samples、temperature、top_p、max_new_tokens、cache_namespace、gpu_id、output_dir、run_name。显式 CLI 同名参数优先。模型输入、模式、批准范围与 run ID 通过 CLI 传入。gpu_id 仅用于计划和实际生成，CPU 报告不要带它。
+[历史版本中的研究用法和逐步命令](HISTORICAL_INDEX.md)覆盖初始模型、checkpoint、独立缓存、补缺和重新统计。套件文件由 `--suite` 选择。另用 `--config configs/eval/study.json` 提供扁平覆盖项，允许 suite 或 benchmarks 二选一，以及 samples、temperature、top_p、max_new_tokens、cache_namespace、gpu_id、output_dir、run_name。显式 CLI 同名参数优先。模型输入、模式、批准范围与 run ID 通过 CLI 传入。gpu_id 仅用于计划和实际生成，CPU 报告不要带它。
 
 - `--initial` 置于模型列表开头，`--adapter` 置于末尾。多模型不允许重复 weight_id。生成和补缺只接受单模型。仅 plan 会预览，其他模式须显式指定。计划和报告均会创建独立证据目录。
 - resume 需要同一模型、协议、run 和父目录，读取已批准的键集合，并取与当前缺口的交集。原始 missing.json 保留，重扫结果保存为 missing-before-*.json。实际生成后再发起 score 和 report。verify 会读取已有回答检查终止状态。

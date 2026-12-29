@@ -10,7 +10,7 @@
 
 ## 多轮的下一步
 
-当前不接受 epoch 覆盖。先定义新协议的逐轮顺序、重新生成预算、优化器/EMA 和 scheduler 延续策略、每轮 checkpoint 与外评。使用 history-state 对齐 problem、epoch 和版本。修改点见 [审计末节](METHOD_MODULARITY_AUDIT.md)。这些决定属于后续研究，当前没有预选数值。
+当前不接受 epoch 覆盖。先定义新协议的逐轮顺序、重新生成预算、优化器/EMA 和 scheduler 延续策略、每轮 checkpoint 与外评。使用 history-state 对齐 problem、epoch 和版本。修改点见 [专项审计第 11 节](../RESEARCH_AUDIT.md)。这些决定属于后续研究，当前没有预选数值。
 
 CPU 验证命令见 [验收记录](CPU_ACCEPTANCE.md)。增加方法时至少覆盖全跳过、部分未决、损失方向、数值和梯度、教师无梯度、断点、掩码、跨方法缓存隔离及同配置历史回放。必须证明非目标字段没有漂移。
 

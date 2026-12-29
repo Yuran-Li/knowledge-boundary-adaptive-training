@@ -31,7 +31,7 @@
 
 ### 目录与交接
 
-根目录的 kbatctl 是五法入口，scripts/ 保存基线和历史命令，src/ 放训练、评估与通用算子，research/ 放计划、身份、恢复和方法适配，portable/ 放设备、进程与运行检查。configs/ 是版本化参数和锁，tests/ 提供离线测试，tools/ 和 experiments/ 保留历史辅助程序。docs/、LICENSES/ 分别提供文档和许可。运行资产不进 Git。
+根目录的 kbatctl 是五法入口，scripts/ 保存基线和历史命令，src/ 放训练、评估与通用算子，research/ 放计划、身份、恢复和方法适配，portable/ 放设备、进程与运行检查。configs/ 是版本化参数和锁，tests/ 提供离线测试，tools/ 保留发行包校验，历史实验见[归档索引](HISTORICAL_INDEX.md)。docs/、LICENSES/ 分别提供文档和许可。运行资产不进 Git。
 
 
 |阅读层次|优先打开的路径与锚点|输入 → 输出及下游|
@@ -43,7 +43,7 @@
 |公共科研算子|`src/kbat/baseline/native.py:native`，`src/kbat/router_b.py:Plan`，`src/kbat/grpo.py:policy`|回答 → 标签 → 任务 → 逐位置损失|
 |断点和独评|`research/journal.py:verify`，`src/kbat/baseline/evaluation.py:evaluate`|训练状态或权重清单 → 可恢复点或评估表|
 
-**重点**　先看 `records.config` 最后的返回值。科研身份为 `digest([model, method, c, fp, mixed, order])`，其中 `fp` 是协议核验结果。平台名、运行目录与方法身份分开。五种方法均按 1024 题、一轮、64 批、每批 16 题和每题 8 槽约束。`experiments/`、旧 `src/kbat/train.py` 不能用来解释这五个方法的主循环。
+**重点**　先看 `records.config` 最后的返回值。科研身份为 `digest([model, method, c, fp, mixed, order])`，其中 `fp` 是协议核验结果。平台名、运行目录与方法身份分开。五种方法均按 1024 题、一轮、64 批、每批 16 题和每题 8 槽约束。归档中的 `experiments/`、旧 `src/kbat/train.py` 不能用来解释这五个方法的主循环。
 
 ## 02. 启动一次训练后实际调用哪些文件和函数
 

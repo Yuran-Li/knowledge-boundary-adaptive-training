@@ -227,7 +227,7 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 
 **待验证建议。** 优先考虑一个从完整 Shared R1 跑单轮 R2 的均匀减权对照。仅将 A2 直接监督 CE 乘 0.4025，主比 E2 的 P Avg@8 和 All-correct Avg@4。该系数按历史损失量级校准，不能保证实际梯度匹配。尚未冻结或启动。
 
-**证据。** `$KBAT_RUNS/phase6ab-joint-20261218/` 下的 `PHASE6AB_JOINT_ANALYSIS_REPORT.md`、`EXECUTIVE_SUMMARY.md`、`paired_comparisons.csv`、`transition_analysis.csv` 及机制表。仓库 [CPU 复现脚本](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase6ab_joint/reproduce.sh) 默认写新目录，只读历史缓存。
+**证据。** `$KBAT_RUNS/phase6ab-joint-20261218/` 下的 `PHASE6AB_JOINT_ANALYSIS_REPORT.md`、`EXECUTIVE_SUMMARY.md`、`paired_comparisons.csv`、`transition_analysis.csv` 及机制表。[归档中的CPU 复现脚本](HISTORICAL_INDEX.md)（`experiments/numina15_boundary_r2/guidance_learning_pilot/phase6ab_joint/reproduce.sh`） 默认写新目录，只读历史缓存。
 
 ## Phase 6B · EAFT 机制诊断（探索性）
 
@@ -237,7 +237,7 @@ GRPO 使用组内标准化奖励、clipped policy loss 和系数 0.001 的 KL。
 - **获取。** P 组 400 道三臂完整题里，30 题 A2 成功而 E2 未成功，23 题 C2 也未成功。其中 A2 实际 SFT 17 题，两臂均直接监督 15 题，这 15 题有 14 题 A2 只成功一次。限定 E2 接受 EAFT 且 A2/E2 完整的 377 道 P 题，A2 独有与 E2 独有组题均权差 −0.0063 [−0.0810, +0.0628]。分组取决于训练后行为，不能因果归因或由 K8 未成功认定知识缺失。
 - **保留。** 同题同种子的 A2→E2 直接配对中，All-correct 净增 104 次正确，可解析错误、不可解析路径分别净增 49、55 次。Mixed 净增 190 次，分别为 141、49 次。两域全对比例提升 13.0、7.2 pp，截断均未减少。错误状态之间也会转移，以上分项与分别对 R1 作差的口径不同。
 - **建议，未实现或启动。** 本次优先建议逐题动态均权 SFT 作为唯一候选对照。沿用 A2 路由与完整 Shared R1 单轮 R2，在当前学生金标前缀上求整题停梯度均权，移除题内位置差异，主比 E2 的 P Avg@8 和 All-correct Avg@4。上节 0.4025 常数方案匹配的是历史损失量级，回答不同问题，暂不并行开展。
-- **证据。** `$KBAT_RUNS/phase6b-mechanism-20261218/` 下 `REPORT.md`、`eaft_weights.csv`、`joint_routes.csv`、`feature_contrasts.csv`、`forgetting.csv`。区间以题为单位重抽 10,000 次，seed 42，互斥组内分别抽题。[离线复现入口](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase6b_mechanism/reproduce.sh)。
+- **证据。** `$KBAT_RUNS/phase6b-mechanism-20261218/` 下 `REPORT.md`、`eaft_weights.csv`、`joint_routes.csv`、`feature_contrasts.csv`、`forgetting.csv`。区间以题为单位重抽 10,000 次，seed 42，互斥组内分别抽题。[归档中的离线复现入口](HISTORICAL_INDEX.md)（`experiments/numina15_boundary_r2/guidance_learning_pilot/phase6b_mechanism/reproduce.sh`）。
 
 ## Phase 6C · F2 · Finetuning with Sampling
 
