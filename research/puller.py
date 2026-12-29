@@ -196,8 +196,34 @@ def due(s, m, key, now):
         or m["phase"] in ("trained", "archived", "paused", "exit")
         or m["batch"] - s.get("batch", 0) >= 4
         or now - s.get("last_success", 0) >= 1800
-        or (m["phase"] in ("log", "evaluation") and now - s.get("last_log", 0) >= 300)
     )
+
+
+def rebuild(d, state, key, size):
+    """Recover the exact PEFT bytes locally or require the original object by SFTP."""
+    import torch, zipfile
+    from safetensors.torch import save_file
+
+    f = j.file(j.obj(d, state))
+    with zipfile.ZipFile(f) as z:
+        check(
+            len(z.infolist()) < 10000
+            and sum(e.file_size for e in z.infolist()) <= j.MAX
+            and all(e.compress_type == 0 for e in z.infolist()),
+            "unsupported state archive",
+        )
+    weights = torch.load(f, map_location="cpu", weights_only=True, mmap=True)["adapter"]
+    with tempfile.TemporaryDirectory(dir=d / "partial") as t:
+        p = Path(t) / "rebuilt"
+        for meta in ({"format": "pt"}, None):
+            save_file(weights, str(p), metadata=meta)
+            if p.stat().st_size == size and j.sha(p) == key:
+                with p.open("rb") as r:
+                    os.fsync(r.fileno())
+                p.rename(j.obj(d, key))
+                j.fs(d / "objects")
+                return True
+    return False
 
 
 def pull(c, d, force=False, probe=False):
@@ -211,6 +237,9 @@ def pull(c, d, force=False, probe=False):
         s.update(
             identity=c["identity"],
             payload=0,
+            science_bytes=0,
+            tensor_bytes=0,
+            rebuilt_bytes=0,
             skipped=0,
             remaining=0,
             reused_partial=0,
@@ -227,8 +256,12 @@ def pull(c, d, force=False, probe=False):
                 last_error=None,
             )
             j.put(d / "status", s)
-            if probe or (not force and not due(s, m, key, t)):
+            if probe or (not force and key == s.get("verified_head")):
                 return status(d)
+            # Archive immutable scientific observations every poll. Only a due
+            # recovery point may request optimizer tensors or move VERIFIED.
+            promote = force or due(s, m, key, t)
+
             prior = j.pointer(d)
             if prior == key:
                 if force:
@@ -244,29 +277,64 @@ def pull(c, d, force=False, probe=False):
             pending = []
             k = key
             wanted = {}
+            kinds = {}
+            rebuilds = {}
+            science_head = s.get("science_head")
+            passed = not science_head or science_head == prior
             while k != prior:
                 check(k and len(pending) < 1024, "missing parent or foreign fork")
-                b = meta(c, d, "points/" + k + "/manifest.json")
+                if k == science_head:
+                    passed = True
+                if (d / "points" / k / "COMPLETE").is_file():
+                    v = j.loadpoint(d, k)
+                    b = j.encode(v)
+                else:
+                    b = meta(c, d, "points/" + k + "/manifest.json")
                 check(
                     digest(b) == k
-                    and meta(c, d, "points/" + k + "/COMPLETE") == j.encode(k),
+                    and (
+                        (d / "points" / k / "COMPLETE").is_file()
+                        or meta(c, d, "points/" + k + "/COMPLETE") == j.encode(k)
+                    ),
                     "incomplete source",
                 )
                 v = j.validate(j.parse(b))
                 check(digest(v["identity"]) == c["identity"], "parent identity")
                 pending.append((k, v))
-                for a, size in v["files"].values():
+                n = v["batch"]
+                st = v["files"].get(f"train/state-{n:03}.pt")
+                sync = v["files"].get(
+                    f"train/online/step-{n+1:03}/adapter_model.safetensors"
+                )
+                if (
+                    st
+                    and sync
+                    and promote
+                    and j.needed(m["identity"], f"train/state-{n:03}.pt", m["batch"])
+                ):
+                    rebuilds[sync[0]] = st[0]
+                for rel, (a, size) in v["files"].items():
+                    tensor = j.is_tensor(rel)
+                    if tensor and (
+                        not promote or not j.needed(m["identity"], rel, m["batch"])
+                    ):
+                        continue
+                    kinds[a] = "tensor_bytes" if tensor else "science_bytes"
                     check(wanted.setdefault(a, size) == size, "inconsistent size")
                 check(
                     len(wanted) <= 200000 and sum(wanted.values()) <= j.LIMIT,
                     "excessive inputs",
                 )
                 k = v["parent"]
+            check(passed, "scientific archive fork")
             known = set()
             if prior:
                 # Only reuse material previously verified in this vault. Check storage stamps.
+                bound = j.loadpoint(d, prior)["batch"]
                 for parent in j.chain(d, prior):
-                    for a, size in j.loadpoint(d, parent)["files"].values():
+                    for rel, (a, size) in j.loadpoint(d, parent)["files"].items():
+                        if not j.needed(m["identity"], rel, bound):
+                            continue
                         o = j.file(j.obj(d, a))
                         st = o.stat()
                         check(st.st_size == size, "lost parent object")
@@ -296,38 +364,53 @@ def pull(c, d, force=False, probe=False):
                 shutil.disk_usage(d).free > s["remaining"] + (128 << 20),
                 "insufficient vault space",
             )
-            for start in range(0, len(todo), 64):
-                group = todo[start : start + 64]
-                try:
-                    items = [
-                        ("objects/" + a, p)
-                        for a, p, off, size in group
-                        if off < size or not p.exists()
-                    ]
-                    if items:
-                        receive(c, items, max(size for a, p, off, size in group))
-                finally:
+            normal = [r for r in todo if r[0] not in rebuilds or r[2]]
+            delayed = [r for r in todo if r[0] in rebuilds and not r[2]]
+            for seq in (normal, delayed):
+                for start in range(0, len(seq), 64):
+                    group = []
+                    for item in seq[start : start + 64]:
+                        a, p, off, size = item
+                        if seq is delayed and rebuild(d, rebuilds[a], a, size):
+                            s["rebuilt_bytes"] += size
+                            s["remaining"] -= size
+                        else:
+                            group.append(item)
+                    try:
+                        items = [
+                            ("objects/" + a, p)
+                            for a, p, off, size in group
+                            if off < size or not p.exists()
+                        ]
+                        if items:
+                            receive(c, items, max(size for a, p, off, size in group))
+                    finally:
+                        for a, p, off, size in group:
+                            if p.exists():
+                                amt = j.file(p).stat().st_size - off
+                                s["payload"] += amt
+                                s[kinds[a]] += amt
+                                s["remaining"] -= amt
+                        s["rate"] = round(s["payload"] / max(time.time() - t, 0.001), 1)
+                        s["eta"] = (
+                            round(s["remaining"] / s["rate"], 1) if s["rate"] else None
+                        )
+                        j.put(d / "status", s)
                     for a, p, off, size in group:
-                        if p.exists():
-                            amt = j.file(p).stat().st_size - off
-                            s["payload"] += amt
-                            s["remaining"] -= amt
-                    s["rate"] = round(s["payload"] / max(time.time() - t, 0.001), 1)
-                    s["eta"] = (
-                        round(s["remaining"] / s["rate"], 1) if s["rate"] else None
-                    )
-                    j.put(d / "status", s)
-                for a, p, off, size in group:
-                    check(j.file(p).stat().st_size == size, "incomplete transfer")
-                    if j.sha(p) != a:
-                        p.rename(p.with_suffix(".bad-" + str(time.time_ns())))
-                        raise ValueError("payload checksum " + a)
-                    with p.open("rb") as f:
-                        os.fsync(f.fileno())
-                    p.rename(j.obj(d, a))
-                j.fs(d / "objects")
+                        check(j.file(p).stat().st_size == size, "incomplete transfer")
+                        if j.sha(p) != a:
+                            p.rename(p.with_suffix(".bad-" + str(time.time_ns())))
+                            raise ValueError("payload checksum " + a)
+                        with p.open("rb") as f:
+                            os.fsync(f.fileno())
+                        p.rename(j.obj(d, a))
+                    j.fs(d / "objects")
             for k, v in reversed(pending):
                 check(j.publish(d, v, "STAGED") == k, "manifest mismatch")
+            s.update(science_head=key, last_log=time.time())
+            if not promote:
+                j.put(d / "status", s)
+                return status(d)
             j.verify(d, key, c["identity"], known=known)
             if m["phase"] == "archived":
                 # A closing acknowledgement always includes a fresh full read.
@@ -338,6 +421,7 @@ def pull(c, d, force=False, probe=False):
             )
             for k, v in reversed(pending):
                 j.put(d / "verified-parents" / k, dict(parent=v["parent"]))
+            j.put(d / "snapshots" / key, dict(point=key, batch=m["batch"], prior=prior))
             j.put(d / "VERIFIED", dict(point=key, batch=m["batch"], at=time.time()))
             s.update(
                 last_success=time.time(),
@@ -368,7 +452,9 @@ def select(d, key=None, expected=None):
             m = j.loadpoint(d, k)
             if initial is None:
                 initial = m["batch"]
-            if key is None or k == key:
+            if (key is None or k == key) and (
+                not (d / "snapshots").exists() or (d / "snapshots" / k).exists()
+            ):
                 m, files = j.verify(d, k, expected)
                 return k, m, files, failed
         except Exception as e:

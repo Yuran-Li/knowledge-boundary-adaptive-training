@@ -4,7 +4,7 @@ import argparse,csv,fcntl,json,math,os,shutil,signal,socket,subprocess as sp,sys
 from pathlib import Path
 BASE=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(BASE))
-from research import source,accept
+from research import source,accept,split,journal as journal
 KIT=Path(sys.argv[sys.argv.index('--kit')+1]).resolve()
 accept.kitcheck(KIT)
 sys.path[:0]=[str(KIT),str(KIT/'portable')]
@@ -29,6 +29,10 @@ def parser():
     ap.add_argument('--root',required=True,type=Path)
     ap.add_argument('--output',required=True,type=Path)
     ap.add_argument('--target-report',type=Path,help='JSON from preflight.py --target')
+    ap.add_argument('--split-resume',choices=['first','second'])
+    ap.add_argument('--smoke-id')
+    ap.add_argument('--lab-copy',type=Path)
+    ap.add_argument('--lab-receipt')
     ap.add_argument('--execute-smoke',action='store_true')
     ap.add_argument('--confirm-exclusive-gpu',action='store_true')
     ap.add_argument('--max-seconds',type=int,default=7200)
@@ -46,6 +50,14 @@ def parse(argv):
     require(len(str(a.root).encode())<=56,'use a short deployment root for IPC')
     require(300<=a.max_seconds<=7200,'wall time must be 300..7200 seconds')
     if a.skip_isdpo_reason is not None:require(0<len(a.skip_isdpo_reason.strip())<=256,'missing/long I-SDPO reason')
+    if a.split_resume:
+        require(ISD==split.ARM and not a.skip_isdpo_reason and a.smoke_id,"split requires isdpo-kbat and Lab smoke id")
+        journal.h(a.smoke_id)
+        require(bool(a.lab_copy)==bool(a.lab_receipt) and
+                (a.split_resume=="second" or not a.lab_copy) and
+                (a.command!="run" or a.split_resume=="first" or a.lab_copy),"return arguments")
+        if a.lab_copy:safe(a.lab_copy);journal.h(a.lab_receipt)
+    else:require(not (a.lab_copy or a.lab_receipt or a.smoke_id),"explicit split mode required")
     if a.command=='run':
         require(a.execute_smoke and a.confirm_exclusive_gpu and a.target_report,'run requires both confirmations and --target-report')
         require(socket.gethostname().split('.')[0].lower()!='brandon','Lab GPU authorization revoked')
@@ -58,9 +70,11 @@ def plan(a):
     jobs={k:dict(max_batches=v,max_updates=v,slots=128*v,training_live_max=128*v-(128 if k==ISD else 0),
                  history=128 if k==ISD else 0,eval_count=1,resume='reload after bounded batches')
           for k,v in METHODS.items() if not (a.skip_isdpo_reason and k==ISD)}
+    if a.split_resume:
+        jobs[ISD].update(resume="1 + Lab VERIFIED + 1",segment_limit=1,only_step=1 if a.split_resume=="first" else 2)
     n=sum(v['max_batches'] for v in jobs.values())
     require(n<=6,'invalid budget')
-    return dict(commit=CURRENT,status='GPU_RUNTIME_PENDING',gates=GATES,methods=jobs,max_batches=n,max_updates=n,max_seconds=a.max_seconds,
+    return dict(**(dict(split=a.split_resume,smoke_id=a.smoke_id,remaining_batch_ceiling=5 if a.split_resume=="first" else 1) if a.split_resume else {}),commit=CURRENT,status='GPU_RUNTIME_PENDING',gates=GATES,methods=jobs,max_batches=n,max_updates=n,max_seconds=a.max_seconds,
                 skip_reason=a.skip_isdpo_reason,formal=False,retries=0,train=[0,1,2,3],rollout=[4,5,6,7],
                 prompt_count=16,answers_each=8,max_new_tokens=8192,temperature=1.0,top_p=.95,top_k=20,full_schedule_steps=64,
                 root=str(a.root),output=str(a.output),cpu_receipt=(a.root/'.stage1-cpu.json').is_file())
@@ -145,6 +159,10 @@ def summary(a,k,path):
         r.update(batches=n,updates=u,steps=steps,rollout_s=sum(v['generation_s'] for v in steps),update_s=sum(v['update_s'] for v in steps))
         if s['status']=='SUCCEEDED':
             m=r['metrics']
+            if k==ISD and a.split_resume=="first":
+                require(n==m["batches"]==1 and m["status"]=="BOUNDARY" and m["updates"]==u and r["claims"]==0 and
+                        (path/"released.json").is_file() and len(load(path/"verified.json")["ledger"])==1,"invalid split boundary")
+                return r
             require(m['status']=='GPU_SMOKE_PASS' and m['updates']==u and n==m['batches']==METHODS[k] and
                     r['claims']==128*(n-int(k==ISD)) and (path/'released.json').is_file(),'missing smoke evidence')
             if n==2:require(m['evaluation']['samples']==1 and m['reload']['optimizer_equal'] and m['reload']['rng_equal'],'eval/reload')
@@ -224,34 +242,71 @@ def execute(a,p):
     doc=load(Path(proof["path"]))
     require(doc["source"]["commit"]==CURRENT and doc["status"]=="CPU_PASS" and
             set(doc["components"]["plans"])=={"grpo","m1","m1-f","isdpo","isdpo-kbat"},"v2 CPU acceptance required")
-    require(not (t/'.stage1-started').exists(),'already admitted')
+    if a.split_resume!="second":require(not (t/'.stage1-started').exists(),'already admitted')
     with (t/'.s1-validation.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         return transaction(a,p,cpu,want)
 def transaction(a,p,cpu,want):
     t=a.root;o=a.output
-    stamp(t,o)
+    early_report=load(a.target_report)
+    second=a.split_resume=="second"
+    if a.split_resume:
+        require(o.parent==Path("/workspace") and t.parent==Path("/workspace"),"split needs separate direct /workspace children")
+        if second:
+            budget_doc=journal.get(split.HOME/"budget")
+            require((budget_doc["id"],budget_doc["root"],budget_doc["out"],budget_doc["commit"],budget_doc["allocation"])==
+                    (a.smoke_id,str(t),str(o),CURRENT,json.loads(json.dumps(want))),"moved deployment or device")
+            anchor=journal.get(split.HOME/"boundary")
+            require(load(t/'.stage1-started')["output"]==str(o) and not (o/'STOP').exists() and
+                    load(o/'status.json')["status"]=="WAIT_LAB_VERIFIED" and not (split.HOME/"slot-5").exists(),"not resumable")
+            split.inactive(Path(anchor["attempt"]))
+            split.check_return(budget_doc,anchor,a.lab_copy,a.lab_receipt)
+            previous=load(o/"status.json")["stages"]
+            require(sum(r.get("batches",0) for r in previous.values())==5 and len(previous)==8,"missing receipts")
+            a.output=Path(str(o)+".return")
+            a.output.mkdir(mode=0o700,exist_ok=False)
+            journal.put(split.HOME/"resumed",dict(receipt=a.lab_receipt,point=anchor["point"]),True)
+            split.isolate(o,[t,BASE,KIT,split.HOME,a.output,a.lab_copy])
+            o=a.output
+        else:
+            budget_doc=split.create(split.HOME,a.smoke_id,t,o,CURRENT,a.max_seconds,json.loads(json.dumps(want)))
+            stamp(t,o)
+    else:stamp(t,o)
     for k in ('logs','evidence'):(o/k).mkdir()
-    dump(o/'plan.json',p);dump(o/'evidence/cpu.json',cpu);dump(o/'evidence/preflight.json',load(a.target_report))
+    dump(o/'plan.json',p);dump(o/'evidence/cpu.json',cpu);dump(o/'evidence/preflight.json',early_report)
     start=time.monotonic();s=dict(status='RUNNING',started=time.time(),start_monotonic=start,max_seconds=a.max_seconds,stages={},pid=os.getpid())
     remaining=lambda:a.max_seconds-(time.monotonic()-start)
+    if a.split_resume:
+        s.update(split=a.split_resume,smoke_id=a.smoke_id,started=budget_doc["started"],
+                 start_monotonic=budget_doc["start_monotonic"],deadline=budget_doc["deadline"],max_seconds=budget_doc["max_seconds"])
+        remaining=lambda:min(s["deadline"]-time.time(),s["max_seconds"]+s["start_monotonic"]-time.monotonic())
+        if second:
+            s.update(original_output=budget_doc["out"],point=anchor["point"],receipt=a.lab_receipt,restore=str(a.lab_copy),
+                     stages={k:r for k,r in previous.items() if k!=ISD})
     signal.signal(signal.SIGHUP,signal.SIG_IGN)
     for sig in [signal.SIGINT,signal.SIGTERM]:signal.signal(sig,lambda *_:(o/'STOP').touch())
     try:
-        for k in (*GATES,*p['methods']):
+        for k in ((ISD,) if second else (*GATES,*p['methods'])):
             s.update(current=k,current_log=None,heartbeat=time.time());dump(o/'status.json',s)
             d=perform(a,k,want,s,remaining);s['stages'][k]=d
             dump(o/'status.json',s)
             if (o/'STOP').exists():s['status']='STOPPED';break
+            if a.split_resume and k!=ISD and d["status"]=="NOT_COVERED" and d.get("released") and d.get("batches")==METHODS.get(k) and d.get("metrics",{}).get("status")=="GPU_SMOKE_PASS":continue
             if d['status']!='SUCCEEDED':
                 s['status']=d['status'];break
-        else:s['status']='PASS' if len(s['stages'])==8 and all(r['status']=='SUCCEEDED' for r in s['stages'].values()) else 'PARTIAL'
+        else:
+            s['status']='PASS' if len(s['stages'])==8 and all(r['status']=='SUCCEEDED' for r in s['stages'].values()) else 'PARTIAL'
+            if a.split_resume=="first":
+                anchor=split.close_first(Path(d["attempt"]),o/"exports")
+                journal.put(split.HOME/"boundary",anchor,True)
+                s.update(status="WAIT_LAB_VERIFIED",lab=anchor)
+            if a.split_resume:split.remaining(budget_doc)
     except BaseException as ex:
         s.update(status='BLOCKED' if isinstance(ex,Blocked) else 'FAILED',error=str(ex))
         stop_active(o);(o/'logs/exception.txt').write_text(traceback.format_exc())
     finally:finish(a,s)
     print(s['status'],o/'STAGE1_REPORT.md',flush=True)
-    return 0 if s['status']=='PASS' else 3
+    return 0 if s['status'] in ('PASS','WAIT_LAB_VERIFIED') else 3
 def main(argv):
     os.umask(0o077);a=parse(argv)
     if a.command in ('status','stop'):

@@ -4,7 +4,7 @@
 
 ## 准备
 
-沿用 [冷部署](VAST_DEPLOYMENT_GUIDE.md) 的预检、SHA256、恢复和 GPU 验收步骤，换为本次完整包。目标部署根须使用短路径。先验证两个位置可执行、支持 fsync、flock、同设备原子 rename、剩余配额与 inode。恢复集包含全部父状态。按已观测 I-SDPO 每批约 2.66 GB，64 批约 171 GB，原始运行与导出各一份，B 还可能同时存放一份导入集。512 GB 标称盘不能保证最坏情况。建议独立卷或至少 750 GB 可用容量，先量实际用量。Lab 每条独立完整链预留至少 250 GB，按并行链累加。默认保留全部版本。禁止直接删除内容寻址对象。
+沿用 [冷部署](VAST_DEPLOYMENT_GUIDE.md) 的预检、SHA256、恢复和 GPU 验收步骤，换为本次完整包。目标部署根须使用短路径。先验证两个位置可执行、支持 fsync、flock、同设备原子 rename、剩余配额与 inode。每个点保留完整父清单、事务证据及逐批评分。三基线的恢复集只展开末次状态及次批同步权重，历史哈希仍与原生回执核对。I-SDPO 两臂的冻结终审和 EMA 回放逐批检查完整状态，不能删去中间文件。按已观测 I-SDPO 每批约 2.66 GB，64 批约 171 GB，原始运行与导出各一份，B 还可能同时存放一份导入集。512 GB 标称盘不能保证最坏情况。建议独立卷或至少 750 GB 可用容量，先量实际用量。Lab 每条独立完整链预留至少 250 GB，按并行链累加。默认保留全部版本。禁止直接删除内容寻址对象。
 
 Lab 独立使用自己的专用密钥、网络和无人值守账号。提前由管理员或实例所有人通过可信通道提供实际 SSH host、映射 port、主机公钥指纹，另行授权后在 Lab 本地为拉取和恢复各准备一对独立密钥。不要把私钥复制给 Mac、Vast 或提交到 Git。推荐受控的非交互专用密钥，仅允许来源 Lab，目标为只读 internal-sftp -R，禁止 shell、转发、PTY，导出路径以只读映射开放给专用账号。B 写入身份只可写新的隔离收件目录。若实例只有 root 密钥，先落实只读隔离，避免授予全机控制权。下列准备命令尚未执行。
 
@@ -85,7 +85,7 @@ C="$HOME/.kbat-secure/pull-A.json"
 ./kbatctl backup stop --config "$C"
 ~~~
 
-每分钟轮询，首点、跨四批、30 分钟有新状态、暂停、退出和结束触发。五分钟日志和评估快照会连带拉取依赖，故可能提前收到训练状态。首次提交前暂无 HEAD，守护进程退避重试。暂停和停止在当次传输返回后生效。失败间隔从 5 秒增长到 300 秒。保留 .bad 文件供复核。报告 payload 为最近一次同步新增对象字节，不计控制报文和 SSH 开销。gc 只列出未被当前链引用的对象，不提供删除命令。若失败或断线，检查 alerts、observed、verified、gap、last_error、last_success、rate 和 eta，禁止自动终止实例。
+每分钟轮询，首点、跨四批、30 分钟有新状态、暂停、退出和结束触发。科研记录独立增量拉取，五分钟日志和评估不再单独触发张量传输。首个成功点后按上次已核验批号加四计算，例如 1、5、9。落后时直达最新点。若 Lab 能用已校验状态重建逐字节相同的同步副本就省去下载，否则下载原对象。强制 flush 可提前取点。首次提交前暂无 HEAD，守护进程退避重试。暂停和停止在当次传输返回后生效。失败间隔从 5 秒增长到 300 秒。保留 .bad 文件供复核。报告 payload 为最近一次同步新增对象字节，不计控制报文和 SSH 开销。gc 只列出未被当前链引用的对象，不提供删除命令。若失败或断线，检查 alerts、observed、verified、gap、last_error、last_success、rate 和 eta，禁止自动终止实例。
 
 ## 同机 / 换机预览与传输
 
@@ -133,3 +133,26 @@ export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 ## 关闭标准
 
 先停在已完成边界，确认旧任务状态、最后一批、模型交接和所需外评均完成，Lab 手动 flush 后 verify，核对来源、最终 weight_id 和目标点，确认 status 中 terminal 为 LAB_VERIFIED 且无告警。若校验回退、丢失尾部、存在未决请求、只到 trained 或处于分叉，保留原机并处理。工具没有云关机操作。
+
+## 受限短测
+
+仅供未来独占设备获授权后操作。Lab 先执行 `./kbatctl recover challenge --dest "$NONCE" --write`，将返回的 smoke_id 经受信通道传给目标机。每个 ID 仅用一次。Lab 保存挑战原文，不能预先交给目标机。此机制依赖独立受信的 Lab、手工核对摘要和受限传输账号，不能防御已控制双方系统的管理员。
+
+~~~bash
+# Vast，已恢复的 full 源码根。先设置部署根 T、完整包 D、Lab 给出的 ID。
+A=(--platform vast --kit "$D/stage1" --root "$T" --store /workspace/short --smoke-id "$ID")
+./kbatctl smoke "${A[@]}" --split-resume first
+./kbatctl smoke "${A[@]}" --split-resume second
+~~~
+
+预览只读。真实命令另加 `--target-report /workspace/early.json --execute-smoke --confirm-exclusive-gpu`。第一段依次执行四道预检和 1、1、2、1 批。在 WAIT_LAB_VERIFIED 读取 status.json 的 lab 字段。Lab 专用配置中 run 为 ID，instance 为 vastA，generation 为 s1，identity 为 lab.identity，source 对应 short/exports。执行 flush、verify 后核对 point，再执行以下命令。
+
+~~~bash
+# Lab 受信的相同提交，READY 为新路径，W 为独立写入身份
+./kbatctl recover certify --config "$C" --restore "$NONCE" --point "$POINT" --dest "$READY" --write
+./kbatctl recover send --config "$W" --restore "$READY" --receipt "$R" --dest /incoming/return --write
+# Vast，I 是 uploaded_to 对应的容器内路径，R 必须从 Lab 独立取得
+./kbatctl smoke "${A[@]}" --split-resume second --lab-copy "$I" --lab-receipt "$R"
+~~~
+
+第二段重新检查设备、原任务退出、Lab 一次性证明、父清单及全部对象，在 short.return 的全新 worker 中仅允许第 2 批。首段、核验与等待共享 7200 秒。固定 /workspace/.kbat-split-admission 在启动前逐臂预扣，失败不退回。禁止删除、复制账本或更换目录重试。两次启动必须在同一实例、同一引导与挂载环境，部署根和首段输出为 /workspace 的不同直接子目录。第二段要求 Landlock，旧目录不可读。不得将普通 smoke、split 和正式状态相互导入。查看两个目录下的 GPU_RUNTIME_RESULTS.json、evidence 和下一段的 resume-proof.json。未覆盖分支保留 NOT_COVERED。任何中断均停止审查，不自动新开实验。

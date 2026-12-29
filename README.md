@@ -9,6 +9,8 @@
 
 ## Vast 断点与 Lab 自动增量备份
 
+首次租机请使用与源码同一提交的独立 full 和随附 FIRST_RENT.md。普通 smoke 保持 fresh-only。新增 [1+1 断点短测](docs/integration/VERIFIED_BACKUP_RESUME.md#受限短测) 需要显式指定 `--split-resume`，只允许 Qwen 的 isdpo-kbat 从 Lab 核验副本接续。运行 `./kbatctl smoke --help` 查看参数。真实 GPU、SSH 与跨主机恢复仍待验。
+
 新实验可在 train 上显式指定 `--export-root`、`--instance`、`--generation`。Lab 使用 `./kbatctl backup --help`，核验、隔离恢复、接管使用 `./kbatctl recover --help`。先按[部署与恢复手册](docs/integration/VERIFIED_BACKUP_RESUME.md)检查连接、空间、身份、存活状态和许可。训练端不保存 Lab 凭据。普通训练及 smoke 不自动启动备份。旧 adapter 和旧版已暂停两批的 I-SDPO 不具备新版跨机清单。真实 SSH、换机和 GPU 续训均待验。
 
 ## Research v2 · 统一 GRPO

@@ -69,7 +69,7 @@ def nextdraw():
     return [random.random(), float(np.random.random()), float(torch.rand(()))]
 
 
-def run(d, method, start, end, root=None, crash=False):
+def run(d, method, start, end, root=None, crash=False, native_run=None):
     i = ident(method)
     cfg = config(method)
     isd = method.startswith("isdpo")
@@ -219,7 +219,7 @@ def run(d, method, start, end, root=None, crash=False):
             step=n,
             cursor=n,
             sampler=n,
-            run=i["run"],
+            run=native_run or i["run"],
             version=after,
             updates=u,
             method=dict(presentations=16 * n),
@@ -508,8 +508,17 @@ def faults(base):
     puller.pull(c, d, True)
     cfg = base / "local.json"
     j.put(cfg, c)
+    # Bounded in-process daemon exercise: no detached service in CPU validation.
+    import threading
+    class Local:
+        def __init__(self,*args,**kwargs):
+            self.pid=os.getpid()
+            self.thread=threading.Thread(target=puller.service,args=(cfg,"daemon"),daemon=True)
+            self.thread.start()
+        def poll(self):return None if self.thread.is_alive() else 1
     try:
-        puller.service(cfg, "start")
+        with patch.object(puller.sp,"Popen",Local):
+            puller.service(cfg, "start")
         fail(puller.service, cfg, "start")
         puller.service(cfg, "pause")
         time.sleep(3)

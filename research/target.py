@@ -76,6 +76,33 @@ elif sys.argv[2] == "isdpo":
         "modified derived code",
     )
     require(uid(rev["plan"]["config"]) == o["recipe_sha"], "wrong plan hash")
+    if o.get("split") == "second":
+        require(
+            not o["formal"]
+            and o["method"] == "isdpo-kbat"
+            and o["continuity"]["restore"],
+            "second segment only",
+        )
+        # The historical module named research is already loaded here.
+        # Derive the continuation in the controller interpreter, not this namespace.
+        import subprocess
+
+        limited = isd_adapt.limited
+
+        def continuation(src):
+            return subprocess.check_output(
+                [
+                    o["python"],
+                    "-IB",
+                    "-c",
+                    "import sys;sys.path.insert(0,sys.argv[1]);from research.split import continuation_code;sys.stdout.write(continuation_code(sys.stdin.read()))",
+                    str(base),
+                ],
+                input=limited(src),
+                text=True,
+            )
+
+        isd_adapt.limited = continuation
     adapter.bind(o["platform"], o["method"])
     if o["resume"]:
         prev = Path(o["previous"])

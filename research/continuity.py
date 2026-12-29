@@ -50,7 +50,17 @@ def materialize(d, expected, dest, key=None, local=False):
                 w.flush()
                 os.fsync(w.fileno())
             check(p.stat().st_size == n and j.sha(p) == a, "copy changed")
-        j.put(tmp / "RESTORED", dict(point=k, manifest=m, files=files), True)
+        ancestry = {
+            r: v
+            for key in j.chain(d, k)
+            for r, v in j.loadpoint(d, key)["files"].items()
+            if not j.needed(m["identity"], r, m["batch"])
+        }
+        j.put(
+            tmp / "RESTORED",
+            dict(point=k, manifest=m, files=files, ancestry=ancestry),
+            True,
+        )
         for dirpath, dirs, _ in os.walk(tmp, topdown=False):
             j.fs(Path(dirpath))
         tmp.rename(dest)
@@ -190,7 +200,7 @@ def send(a):
     )
     puller.ssh(c)
     result = audit_import(a.restore, a.receipt)
-    check(result["scope"] == "formal", "fixtures cannot be sent")
+    check(result["scope"] in ("formal", "split"), "fixtures cannot be sent")
     root = puller.quoted(a.dest)
     check(root != "/" and root == str(a.dest), "explicit destination")
     if a.write:
@@ -198,7 +208,11 @@ def send(a):
         files = j.get(a.restore / "RESTORED")["files"]
         dirs = sorted({str(p) for k in files for p in Path(k).parents if str(p) != "."})
         cmds = ["mkdir " + incoming] + ["mkdir " + incoming + "/" + d for d in dirs]
-        for k in [*files, "RESTORED"]:
+        for k in [
+            *files,
+            "RESTORED",
+            *(["LAB_VERIFIED"] if result["scope"] == "split" else []),
+        ]:
             cmds.append(
                 "put -f " + puller.quoted(a.restore / k) + " " + incoming + "/" + k
             )
@@ -210,7 +224,7 @@ def send(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    commands = "test once start daemon pause unpause stop flush status verify list gc plan restore permit probe check-import send seal watch legacy install-isd install-tail"
+    commands = "challenge certify test once start daemon pause unpause stop flush status verify list gc plan restore permit probe check-import send seal watch legacy install-isd install-tail"
     p.add_argument("action", choices=commands.split())
     for opt in "config archive dest restore job attempt".split():
         p.add_argument("--" + opt, type=Path)
@@ -221,6 +235,18 @@ def main():
         p.add_argument("--" + opt, action="store_true")
     a = p.parse_args()
     op = a.action
+    if op in ("challenge", "certify"):
+        from research import split
+
+        check(a.write and a.dest, "explicit --write --dest required")
+        if op == "challenge":
+            return split.challenge(a.dest)
+        c, d = puller.settings(j.direct(a.config))
+        check(
+            c["mode"] == "sftp" and a.restore,
+            "Lab SFTP vault and challenge path required",
+        )
+        return split.certify(c, d, a.dest, j.direct(a.restore), a.point)
     if op in "test once start daemon pause unpause stop flush status".split():
         return puller.service(j.direct(a.config), op)
     if op == "send":
@@ -235,7 +261,17 @@ def main():
         )
         o = j.get(a.attempt / "request.json")
         check(
-            o["formal"] and o["token"] == a.attempt.name and o["action"] == "formal",
+            o["token"] == a.attempt.name
+            and (
+                (o["formal"] and o["action"] == "formal")
+                or (
+                    o.get("split") == "second"
+                    and not o["formal"]
+                    and o["action"] == "smoke"
+                    and o["continuity"]["identity"]["scope"] == "split"
+                    and o["method"] == "isdpo-kbat"
+                )
+            ),
             "unauthorized",
         )
         d, x = bridge.locations(o)

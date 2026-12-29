@@ -89,7 +89,9 @@ def main():
         os.environ['KBAT_PAUSE_REQUEST']=str(a/'PAUSE_REQUEST')
         from src.kbat import stage0d_formal as rt
     if o.get('continuity'):
-        require(not smoke and o['formal'],'no smoke promotion')
+        require((not smoke and o['formal'] and o['continuity']['identity']['scope']=='formal') or
+                (smoke and o.get('split') in ('first','second') and o['method']=='isdpo-kbat'
+                 and o['continuity']['identity']['scope']=='split'),'no smoke promotion')
         import runpy
         runpy.run_path(str(Path(__file__).resolve().parents[1]/'research/worker_hook.py'))['attach'](rt,o['continuity'])
     resume=o['resume'] or phase=='reload' or bool(o.get('continuity',{}).get('restore'))

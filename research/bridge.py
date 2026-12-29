@@ -223,7 +223,7 @@ def seal(a, final=False):
     )
     d, x = locations(o)
     env = j.get(a / "environment.json")
-    prev = j.pointer(export, "HEAD")
+    prev = j.pointer(export, "HEAD") or j.pointer(export, "PREFIX")
     last = j.loadpoint(export, prev) if prev else None
     if last and last["phase"] == "archived":
         return prev
@@ -239,14 +239,42 @@ def seal(a, final=False):
         n += 1
         c = j.get(d / f"commit-{n:03}.json")
         paths = members(d, x, n)
+        refs = {}
+        rebuilding = False
+        if info.get("restore") and not x:
+            restored = Path(info["restore"])
+            check(
+                j.sha(restored / "RESTORED") == info["receipt"],
+                "restore identity changed",
+            )
+            meta = j.get(restored / "RESTORED")
+            rebuilding = n < meta["manifest"]["batch"]
+            refs = {k: v for k, v in meta.get("ancestry", {}).items() if k in paths}
+            for k in refs:
+                check(
+                    not paths.pop(k).exists(),
+                    "unexpected shadow of historical evidence",
+                )
+        state = "train/" + c["file"]
         check(
-            c["sha"] == j.sha(paths["train/" + c["file"]])
+            c["sha"] == (refs[state][0] if state in refs else j.sha(paths[state]))
             and c["version"] == j.get(d / f"step-{n:03}.json")["post_version"],
             "bad native checkpoint",
         )
-        prev = j.spool(export, paths, i, env, a.name, n, c["updates"], c["version"])
+        prev = j.spool(
+            export,
+            paths,
+            i,
+            env,
+            a.name,
+            n,
+            c["updates"],
+            c["version"],
+            references=refs,
+            rebuilding=rebuilding,
+        )
         last = j.loadpoint(export, prev)
-    if not last:
+    if not last or not j.pointer(export, "HEAD"):
         return None
     if last["environment"] != env:
         raise ValueError("changed observation within one attempt")
@@ -272,13 +300,19 @@ def seal(a, final=False):
         if console.exists():
             with console.open("rb") as f:
                 f.seek(offset)
-                data = f.read(8 << 20)
-            length = data.rfind(b"\n") + 1
-            if length:
-                seg = tmp / "part"
-                seg.write_bytes(data[:length])
-                more[f"log/console-{offset}.txt"] = seg
-                offset += length
+                boundary = console.stat().st_size
+                while offset < boundary:
+                    data = f.read(min(8 << 20, boundary - offset))
+                    check(data, "log truncated")
+                    length = len(data) if final else data.rfind(b"\n") + 1
+                    if not length:
+                        break
+                    seg = tmp / f"part-{offset}"
+                    seg.write_bytes(data[:length])
+                    more[f"log/console-{offset}.txt"] = seg
+                    offset += length
+                    if not final:
+                        break
         phase = "paused" if (a / "paused.json").exists() else "exit" if final else "log"
         if trained:
             other, unknown = report_files(d, x, o, a, tmp)
@@ -342,6 +376,16 @@ def watch(a):
 
 def job(a, main):
     o = j.get(a / "request.json")
+    if o.get("split"):
+        check(
+            o["split"] in ("first", "second")
+            and not o["formal"]
+            and o["action"] == "smoke"
+            and o["method"] == "isdpo-kbat"
+            and o["continuity"]["identity"]["scope"] == "split",
+            "invalid split",
+        )
+        return main(a)
     if "continuity" not in o:
         return main(a)
     check(
@@ -380,7 +424,12 @@ def stage(d, x, o, plan):
     check(
         stamp(i) == stamp(new)
         and meta["point"] == new["fork"]
-        and i["scope"] == "formal",
+        and (
+            i["scope"] == "formal"
+            or (
+                i["scope"] == "split" and o.get("split") == "second" and not o["formal"]
+            )
+        ),
         "wrong parent",
     )
     check(j.sha(root / "RESTORED") == info["receipt"], "changed restore receipt")
@@ -453,7 +502,13 @@ def stage(d, x, o, plan):
     )
     for b in range(1, n + 1):
         c = j.get(tmp / f"commit-{b:03}.json")
-        check(j.sha(tmp / c["file"]) == c["sha"], "checkpoint corruption")
+        if j.needed(i, "train/" + c["file"], n):
+            check(j.sha(tmp / c["file"]) == c["sha"], "checkpoint corruption")
+        else:
+            check(
+                meta["ancestry"]["train/" + c["file"]][0] == c["sha"],
+                "historical transaction digest",
+            )
     tmp.rename(d)
     j.fs(d.parent)
     if (root / "evaluation/live.sqlite").exists():

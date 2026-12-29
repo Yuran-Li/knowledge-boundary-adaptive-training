@@ -3,7 +3,7 @@
 import hashlib, json
 from pathlib import Path
 
-CONTINUITY = "081610b514fb152bc11a59599bbc2563f61f2b8f689a69c94ef70978cbe34b7c"
+CONTINUITY = "c7fee29115608be0f76fa46a60dba6ffbe7f59badd6980f1f9fc299c66f73e71"
 PIN_LOCK = "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834"
 PIN_COMPAT = "42d42daa6002ab9ad2b682f7c1efc4a30825b32c276cb67beba54a095ec9c1c5"
 BINDING = "83521939c135c02154a9408d1a7f9b5c7b0187ce8e41e460477d5eb3fe17a98d"
@@ -31,6 +31,9 @@ def check_files(root):
     allowed = {
         "research/control.py",
         "research/job.py",
+        "research/smoke.py",
+        "research/stage1/stage1.py",
+        "research/target.py",
         "portable/isd_run.py",
         "portable/isd_device.py",
     }

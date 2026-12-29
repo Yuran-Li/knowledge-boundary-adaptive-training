@@ -97,6 +97,10 @@ def parse(argv):
             a.add_argument("--manifest", type=Path, required=True)
         if op == "smoke":
             a.add_argument("--execute-smoke", action="store_true")
+            a.add_argument("--split-resume", choices=("first", "second"))
+            a.add_argument("--smoke-id")
+            a.add_argument("--lab-copy", type=Path)
+            a.add_argument("--lab-receipt")
             a.add_argument(
                 "--isdpo-method", choices=r.ISD_METHODS, default="isdpo-kbat"
             )
@@ -740,6 +744,10 @@ def main(a):
                 a.kit,
                 "--isdpo-method",
                 a.isdpo_method,
+                *(["--split-resume", a.split_resume] if a.split_resume else []),
+                *(["--smoke-id", a.smoke_id] if a.smoke_id else []),
+                *(["--lab-copy", a.lab_copy] if a.lab_copy else []),
+                *(["--lab-receipt", a.lab_receipt] if a.lab_receipt else []),
                 "run" if a.execute_smoke else "plan",
                 "--root",
                 a.root,

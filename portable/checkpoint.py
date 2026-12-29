@@ -2,7 +2,7 @@
 from foundation import Path,uid,sha,load,require,checked,safe
 import re
 
-def validate(dest,plan):
+def validate(dest,plan,history=None):
     dest=safe(dest)
     require(not (dest/'complete.json').exists() and not (dest/'pending.pt').exists(),'complete or pending checkpoint')
     require(not (dest/'PAUSE').exists(),'paused marker requires explicit operator review')
@@ -31,10 +31,17 @@ def validate(dest,plan):
         updates+=int(c['updated'])
         require(row['updates']==updates==c['updates'] and c['updated']==(previous!=c['version']),'invalid update counter')
         require(row['keys']==load(dest/f'bound-{tag}.json')['keys'] and len(set(row['keys']))==128 and row['online']==128,'incomplete roster')
-        checked(dest/'online'/('step-'+format(i+1,'03'))/'adapter_model.safetensors',row['sync_sha'])
-        checked(dest/c['file'],c['sha'])
+        sync='online/step-%03d/adapter_model.safetensors'%(i+1)
+        if history and i<len(paths):
+            # Only imported, non-resumable baseline ancestry. Both digests
+            # must match the sealed exporter inventory AND the native receipts.
+            for rel,key in ((sync,row['sync_sha']),(c['file'],c['sha'])):
+                require(history['train/'+rel][0]==key and not (dest/rel).exists(),'wrong historical witness')
+        else:
+            checked(dest/sync,row['sync_sha'])
+            checked(dest/c['file'],c['sha'])
         previous=c['version']
-    require(len(list(dest.glob('state-*.pt')))==len(paths) and len(list(dest.glob('step-*.json')))==len(paths),'unsigned checkpoint or row')
+    require(len(list(dest.glob('state-*.pt')))==(1 if history else len(paths)) and len(list(dest.glob('step-*.json')))==len(paths),'unsigned checkpoint or row')
     for claim in (dest/'online').glob('*/*.claim'):
         safe(claim)
         r=load(claim.with_suffix('.json'))

@@ -177,7 +177,14 @@ def main(attempt):
             from checkpoint import validate, verify_tensors
 
             d = Path(p["directory"])
-            state = validate(d, p)
+            ancestry = None
+            if recovering:
+                check(
+                    journal.sha(data / "RESTORED") == ticket["receipt"],
+                    "changed dependency manifest",
+                )
+                ancestry = journal.get(data / "RESTORED").get("ancestry")
+            state = validate(d, p, ancestry)
             verify_tensors(d, p, state)
         cmd += [
             "train",

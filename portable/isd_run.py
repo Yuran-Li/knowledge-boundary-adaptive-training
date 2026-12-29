@@ -77,8 +77,25 @@ def run(root,attempt,opts):
             peer.terminate();require(peer.wait(15) in (-15,0),'score exit')
         else:require(peer.wait(30)==0,'score exit')
         state=readcheck(root,tree,'state',True);dump(attempt/'verified.json',state)
+        if opts.get("split")=="first":
+            require(n==1 and len(list(d.glob('commit-*.json')))==1 and not (d/'bound-002.json').exists()
+                    and state['ledger'][0]['reused']==128 and not (d/'complete.json').exists(),"wrong pause")
+            dump(attempt/'metrics.json',dict(status="BOUNDARY",batches=1,updates=before['updates'],
+                distillation="COVERED" if state['ledger'][0]['D'] else "NOT_COVERED",
+                optimizer="COVERED" if before["updates"] else "NOT_COVERED"))
+            return
+        if opts.get("split")=="second":
+            ack=load(d/'recovery-sync-002.json')
+            require(n==2 and ack['ranks']==4 and ack["step"]==2 and ack['sync_sha']==state['ledger'][0]['sync_sha']
+                    and ack['version']==load(d/'commit-001.json')['version'] and
+                    state['ledger'][1]['physical']==128 and state['ledger'][1]['rollout_sha']==ack['sync_sha'],"split LoRA continuity")
+            prior,=d.glob("reload-001-*.json")
+            first=load(prior)
+            require(first["cursor"]==1 and first["rng_equal"] and first["optimizer_equal"] and
+                    first["checkpoint"]==load(d/"commit-001.json")["sha"] and first["schedule"]["lr"]==load(d/"step-002.json")["lr"],"first reload failed")
+            dump(attempt/'resume-proof.json',dict(sync=ack,reload=first,step=2,first_seed=100128,last_seed=100255))
         step([Path(__file__).with_name('isd_device.py'),attempt,'reload'])
-        after=load(attempt/'reload.json');proof,=d.glob('reload-*.json');v=load(proof)
+        after=load(attempt/'reload.json');proof,=d.glob(f'reload-{n:03}-*.json');v=load(proof)
         require(v['rng_equal'] and v['optimizer_equal'] and v['checkpoint']==state['checkpoint'] and
             all(after[k]==before[k]==state[k] for k in ('steps','updates','version')) and
             before['ema']==after['ema']==state['ledger'][-1]['ema_sha'],'reload drift')
@@ -89,6 +106,7 @@ def run(root,attempt,opts):
         flags=dict(SDPO=any(z['D'] for z in rows),GRPO=any(z['R'] for z in rows),
             teacher_KL_probability=any(z['raw_read'] for z in rows),live_training=physical>0,
             post_update=(n==2 and rows[0]['updated'] and rows[1]['physical']==128),EMA_optimizer=state['updates']>0)
+        if opts.get("split")=="second":flags.update(first_update=rows[0]["updated"],first_distill=bool(rows[0]["D"]))
         result='GPU_SMOKE_PASS' if all(flags.values()) else 'NOT_COVERED'
         dump(attempt/'metrics.json',dict(status=result,batches=n,updates=state['updates'],training_slots=128*n,physical_training=physical,
             total_generations=physical+1,first_live='NOT_COVERED',branches={k:'COVERED' if v else 'NOT_COVERED' for k,v in flags.items()},

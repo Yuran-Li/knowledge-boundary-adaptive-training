@@ -192,8 +192,16 @@ def validate(m):
     if i["fork"]:
         h(i["fork"])
     check(
-        i["scope"] in ("formal", "fixture")
-        and i["total"] == (64 if i["scope"] == "formal" else 8)
+        i["scope"] in ("formal", "fixture", "split")
+        and (
+            (i["scope"] == "formal" and i["total"] == 64)
+            or (i["scope"] == "fixture" and i["total"] in (8, 64, 2))
+            or (
+                i["scope"] == "split"
+                and i["total"] == 2
+                and i["method"] == "isdpo-kbat"
+            )
+        )
         and i["method"] in METHODS
         and i["model"] == "qwen3-4b"
         and i["world"] == [4, 4]
@@ -292,9 +300,12 @@ def spool(
     version,
     phase="batch",
     inflight=(),
+    references=None,
+    rebuilding=False,
 ):
     with locked(root / "writer.lock"):
-        old = pointer(root, "HEAD")
+        # Restaging an imported prefix must not advertise a partial checkpoint.
+        old = pointer(root, "HEAD") or pointer(root, "PREFIX")
         if old:
             prev = loadpoint(root, old)
             check(
@@ -303,7 +314,16 @@ def spool(
                 and prev["phase"] != "archived",
                 "stream fork or terminal",
             )
-        files = {}
+        files = dict(references or {})
+        check(
+            not files
+            or (
+                identity["fork"]
+                and not identity["method"].startswith("isdpo")
+                and all(is_tensor(k) for k in files)
+            ),
+            "invalid imported references",
+        )
         for k, p in paths.items():
             pathkey(k)
             p = file(p)
@@ -319,7 +339,12 @@ def spool(
                 with tempfile.NamedTemporaryFile(
                     dir=dst.parent, delete=False
                 ) as f, p.open("rb") as src:
-                    shutil.copyfileobj(src, f, 1 << 20)
+                    # CoW where supported, with the same independent hash and
+                    # no shared writable inode. Full copy on ext4 or cross-device.
+                    try:
+                        fcntl.ioctl(f.fileno(), 0x40049409, src.fileno())
+                    except OSError:
+                        shutil.copyfileobj(src, f, 1 << 20)
                     f.flush()
                     os.fsync(f.fileno())
                 t = Path(f.name)
@@ -345,7 +370,7 @@ def spool(
             attempt=token,
             inflight=list(inflight),
         )
-        return publish(root, m, "HEAD")
+        return publish(root, m, "PREFIX" if rebuilding else "HEAD")
 
 
 def tensors(p, i, n, u, v, c, extra):
@@ -428,6 +453,10 @@ def tensors(p, i, n, u, v, c, extra):
     return s
 
 
+def qwen_shape(adapter):
+    return len(adapter) == 504 and sum(t.numel() for t in adapter.values()) == 132120576
+
+
 def inspect_step(root, m, files, prev, deep=True):
     i = m["identity"]
     n = m["batch"]
@@ -475,7 +504,7 @@ def inspect_step(root, m, files, prev, deep=True):
         and extra["batch"] == n,
         "sidecar mismatch",
     )
-    if i["scope"] == "formal":
+    if i["scope"] in ("formal", "split"):
         check(
             extra["run"]
             == (ID + "-" + ARM if i["method"].startswith("isdpo") else i["run"]),
@@ -570,13 +599,12 @@ def inspect_step(root, m, files, prev, deep=True):
                 )
     if deep:
         state = tensors(path(c["file"]), i, n, u, c["version"], c, extra)
-        if i["scope"] == "formal":
+        if i["scope"] in ("formal", "split"):
             from safetensors.torch import load_file
             import torch
 
             check(
-                len(state["adapter"]) == 504
-                and sum(t.numel() for t in state["adapter"].values()) == 132120576,
+                qwen_shape(state["adapter"]),
                 "wrong Qwen adapter size",
             )
             for rank, shard in enumerate(r["shards"]):
@@ -597,7 +625,28 @@ def inspect_step(root, m, files, prev, deep=True):
             )
 
 
+def is_tensor(k):
+    return bool(
+        re.fullmatch(
+            r"train/(state-\d{3}\.pt|online/step-\d{3}/adapter_model\.safetensors)", k
+        )
+    )
+
+
+def needed(i, k, n):
+    # The frozen I-SDPO verifier and final audit read EVERY AdamW/EMA file.
+    # Baselines consume only the last transaction and its next rollout copy.
+    if not is_tensor(k) or i["method"].startswith("isdpo") or i["total"] == 8:
+        return True
+    return k in {
+        f"train/state-{n:03}.pt",
+        f"train/online/step-{n+1:03}/adapter_model.safetensors",
+    }
+
+
 def verify(root, key, expected=None, deep=True, known=None):
+    top = loadpoint(root, key)
+    target = top["batch"]
     files = {}
     last = None
     step = None
@@ -612,6 +661,8 @@ def verify(root, key, expected=None, deep=True, known=None):
             if k in files and not k.startswith(("results/", "evaluation/", "log/")):
                 check(files[k] == [a, b], "immutable file changed")
             files[k] = [a, b]
+            if not needed(m["identity"], k, target):
+                continue
             o = obj(root, a)
             check(file(o).stat().st_size == b, "truncated object")
             if a not in seen:
@@ -630,6 +681,7 @@ def verify(root, key, expected=None, deep=True, known=None):
                 files,
                 step,
                 deep
+                and needed(m["identity"], f"train/state-{m['batch']:03}.pt", target)
                 and (
                     not known
                     or m["files"].get("train/state-%03d.pt" % m["batch"], [None])[0]
@@ -687,4 +739,4 @@ def verify(root, key, expected=None, deep=True, known=None):
             )
         last = m
     check(last is not None, "no verified checkpoint")
-    return last, files
+    return last, {k: v for k, v in files.items() if needed(top["identity"], k, target)}

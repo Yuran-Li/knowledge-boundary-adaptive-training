@@ -98,7 +98,10 @@ def diff(a, b):
 
 
 def projection(a, b, changes):
-    if PIN == "a3a4e0eb3aa4687f339b3ad666784dd812eb38ae":
+    if PIN in (
+        "cd10665a67441b28c01cd9b96e73042bb6c8a9e0",
+        "a3a4e0eb3aa4687f339b3ad666784dd812eb38ae",
+    ):
         need(
             not any(
                 k.startswith("stage1/") for items in changes.values() for k in items
@@ -150,6 +153,13 @@ def projection(a, b, changes):
 
 def choose_base(old):
     global PIN, BASE_HASH
+    if (
+        sha(old / "SHA256SUMS")
+        == "12336f803352126e3377ff96567443f75893780bf36c34c47729ea68cd0c27ae"
+    ):
+        PIN = "cd10665a67441b28c01cd9b96e73042bb6c8a9e0"
+        BASE_HASH = "12336f803352126e3377ff96567443f75893780bf36c34c47729ea68cd0c27ae"
+        return
     if (
         sha(safe(old / "SHA256SUMS"))
         == "bbdb7097d265c7886993306179ceb14a0e061dd38e5797b92a0cc9c2d9a74146"
