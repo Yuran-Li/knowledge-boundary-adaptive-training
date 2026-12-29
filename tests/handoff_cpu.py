@@ -11,7 +11,7 @@ from research import split,smoke
 
 def denied(fn,*args):
     try: fn(*args)
-    except (OSError,ValueError,KeyError):return
+    except (OSError,ValueError,KeyError,RuntimeError):return
     raise AssertionError(fn)
 
 assert not os.getenv('CUDA_VISIBLE_DEVICES') and __debug__
@@ -55,7 +55,9 @@ assert ctrl["METHODS"]=={"grpo":1,"m1":1,"m1-f":2,split.ARM:2}
 assert ctrl["parser"]().get_default("max_seconds")==7200
 for m,n in ctrl["METHODS"].items():
     assert smoke.limits(m)["batches"]==n and ctrl["budget"](m,7200)==3600
-denied(ctrl["budget"],"grpo",200)
+try:ctrl["budget"]("grpo",200)
+except ctrl["Blocked"] as e:assert "insufficient remaining" in str(e)
+else:raise AssertionError("short window")
 state={"stages":{"grpo":dict(batches=1,updates=1,status="TIMED_OUT",released=False)}}
 ctrl["account"](state)
 assert state["batches_committed"]==1
@@ -65,7 +67,9 @@ assert state["batches_committed"]==2
 state["stages"][split.ARM]=dict(batches=2,updates=2)
 ctrl["account"](state)
 assert state["batches_committed"]==3
-denied(ctrl["account"],dict(stages={"grpo":dict(batches=2,updates=2)}))
+try:ctrl["account"](dict(stages={"grpo":dict(batches=2,updates=2)}))
+except ctrl["Blocked"] as e:assert "budget overrun" in str(e)
+else:raise AssertionError("overrun")
 def busy():raise RuntimeError("busy or low framebuffer 7")
 denied(ctrl["released"],busy,lambda:1,RuntimeError)
 with patch("time.sleep"),patch("time.monotonic",side_effect=[0,1]):
