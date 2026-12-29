@@ -1,3 +1,87 @@
+# 从 Lab 向新节点部署
+
+## 建立信任
+
+实例须已创建，容器提供 SSH、SFTP、/usr/bin/python3 和 flock。在可信管理终端核对 ED25519 主机指纹，再把核对过的公钥放到 Lab 专用 known_hosts。不要信任未经核对的 ssh-keyscan 输出。Lab 私有配置示例只用占位值。
+
+~~~text
+Host kbat-new
+    HostName HOST
+    User USER
+    Port PORT
+    IdentityFile ~/.ssh/kbat-new/deploy
+    UserKnownHostsFile ~/.ssh/kbat-new/hosts
+    GlobalKnownHostsFile /dev/null
+    IdentityAgent none
+    IdentitiesOnly yes
+    ForwardAgent no
+    StrictHostKeyChecking yes
+    HostKeyAlgorithms ssh-ed25519
+~~~
+
+部署、只读拉取和恢复写入分别授权。只向目标登记必要公钥。独立备份账号须限制为导出目录的只读 SFTP，恢复账号只能写入新接收区。禁止向目标发送私钥。请先从受信任终端核查别名映射与实际租约。以下命令在 Lab 同版本源码根执行。
+
+~~~bash
+ssh -G kbat-new | grep -E '^(hostname|user|port|identityfile|userknownhostsfile) '
+ssh -o BatchMode=yes -T kbat-new 'hostname; id -u'
+read -r -p '私有 full 绝对路径 > ' FULL
+read -r -p '独立渠道 SHA256SUMS 摘要 > ' H
+./kbatctl deploy --target kbat-new --bundle "$FULL" --sha256 "$H" --root /workspace/k
+./kbatctl deploy --target kbat-new --bundle "$FULL" --sha256 "$H" --root /workspace/k --cpu-only
+~~~
+
+第一条 deploy 不联网。第二条先做轻量探测，只有 TARGET_CAPACITY_PASS、Landlock ABI ≥2、满足原资源门槛和空间余量才传包。缺少 zstd、libfribidi0 或 rsync 时，仅在明确授权的 Ubuntu 容器可附加 --install-missing-system-deps。默认不安装。遇到不在白名单内的依赖就停止。保留 96 GiB 共享内存下限与后续 72 GiB 读写、NCCL 验收。用同一个根和摘要重跑以续传，完整同版跳过上传并复核 CPU。中断后若遗留非空恢复根，先确认无活动进程并在新目录重建或人工隔离旧根，不能清空后直接重试。失败时查看 .deploy-k/ 下的 capacity、cpu 日志及 failed-*。ACTIVE 仅在 CPU 和两段预览均成功后发布。部署命令不启动 GPU 计算。
+
+目标端设置以下变量。手动部署时 D 可改为实际包目录。正式模型执行和短测须分别获授权。
+
+~~~bash
+T=/workspace/k
+STATE=/workspace/.deploy-k
+D="$STATE/$(cat "$STATE/ACTIVE")"
+cd "$D/code/$(cat "$D/REVISION")"
+export KBAT_PYTHON="$T/runtime/env/bin/python"
+./kbatctl compat --platform vast --root "$T" --kit "$D/stage1"
+./kbatctl plan --method isdpo-kbat --platform vast --root "$T"
+~~~
+
+容量报告是 $STATE/capacity.json。只在新设备上单独授权后按[分段验收](VERIFIED_BACKUP_RESUME.md#受限短测)运行，不能复用旧授权或旧账本。第一段启动前检查 ABI、端口、显存、磁盘、GPU 独占和四道强制准入。总时限 7200 秒，方法单项上限 3600 秒，传输等待也计时。超时必须保留证据，不得刷新预算。正式备份另行启用。停止拉取、停止实验、停止计费分别操作。销毁前必须异地核验最后状态和完整归档，并由用户明确操作。
+
+## 精确增量
+
+本次 delta 只支持 77da2918d8f699bb1c7d440d43071c462415c3c1 的已核验完整包。同名散目录、旧版单参考包都不适用。换服务器优先用新版 full。已在 Lab 制作私有 delta 后，只向经确认的空目标目录传输。
+
+~~~bash
+rsync -rtp --partial --checksum -e 'ssh -oStrictHostKeyChecking=yes -oForwardAgent=no' "$OUT/delta/" kbat-new:/workspace/new-delta/
+~~~
+
+下面在空闲目标机执行。OLD 指向原精确包。检查真实路径与终态后再执行，禁止在活动训练目录更新。
+
+~~~bash
+set -euo pipefail
+P=/workspace/new-delta
+T=/workspace/k
+RELEASES=/workspace/releases
+read -r -p '旧 full 绝对路径 > ' OLD
+read -r -p '可信 delta 摘要 > ' H
+(cd "$P" && printf '%s  SHA256SUMS\n' "$H" | sha256sum -c - && sha256sum -c --quiet SHA256SUMS)
+bash "$P/apply.sh" "$OLD" "$RELEASES" "$T" "$H"
+D=$(cat "$RELEASES/ACTIVE")
+cd "$D/code/$(cat "$D/REVISION")"
+export KBAT_PYTHON="$T/runtime/env/bin/python"
+./kbatctl cpu --platform vast --root "$T" --kit "$D/stage1"
+~~~
+
+如复验失败，在同一环境中执行回滚，随后重新读取 ACTIVE 并校验旧包。不会删除新目录或修改历史实验。
+
+~~~bash
+bash "$P/rollback.sh" "$OLD" "$RELEASES" "$T" "$H"
+(cd "$OLD" && sha256sum --quiet -c SHA256SUMS)
+~~~
+
+## 历史手工流程
+
+以下记录对应早期发行版，保留供恢复时追溯。本版以以上命令为准。
+
 # Research v2 首次离线部署与后续增量
 
 当前为本地 CPU 准备。以下上传、目标 GPU 和正式训练命令仅在后续获得相应授权后执行。第一次使用前先审查模型许可、私有数据、生成及结果的出境权限。

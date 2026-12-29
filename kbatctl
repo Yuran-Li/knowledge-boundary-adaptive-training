@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
+if [[ ${1:-} == deploy ]]; then
+    shift
+    exec "${KBAT_PYTHON:-python3}" -IB "$here/research/deploy.py" "$@"
+fi
 if [[ ${1:-} == backup || ${1:-} == recover ]]; then
     shift
     exec "${KBAT_PYTHON:-python3}" -IB "$here/research/continuity.py" "$@"

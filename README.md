@@ -1,5 +1,15 @@
 # Knowledge Boundary Adaptive Training
 
+[30 分钟阅读路线](docs/READ_CODE_FIRST.md) · [科研代码导读与五法公式](docs/RESEARCH_CODE_GUIDE.md) · [源码审计](docs/RESEARCH_AUDIT.md) · [新方法与 RQ3](docs/integration/HOW_TO_ADD_NEW_METHOD.md) · [部署与回滚](docs/integration/VAST_DEPLOYMENT_GUIDE.md)
+
+Lab 负责开发和归档，Vast 仅执行核验过的版本。clean 是审阅候选，main 尚未合并。完整包和可信摘要由 Lab 私下保存。首次部署可在该版本源码根执行以下命令。省略 --cpu-only 时只预览。
+
+~~~bash
+read -r -p "输入 full 绝对路径 > " FULL
+read -r -p "输入独立提供的 SHA256SUMS 摘要 > " H
+./kbatctl deploy --target kbat-new --bundle "$FULL" --root /workspace/k --sha256 "$H" --cpu-only
+~~~
+
 研究问题是，模型独立解题时表现不同，能否据此选择训练信号。当前固定版用 1,024 道题，每题在线生成 8 个回答。已判回答正负俱全时三个方法做相同的 GRPO，八答确定全错时，GRPO-only 跳过，M1 和 M1-F 分别做完整解 Reverse KL 和 Forward KL 蒸馏。Initial 只用于对照。
 
 | 底座 | `--method` | Level 1 · 每模型 660 题 × 变长 K | Level 2 · 每模型 3,006 条目 × 8 |
@@ -9,9 +19,9 @@
 
 ## Vast 断点与 Lab 自动增量备份
 
-首次租机请使用与源码同一提交的独立 full 和随附 FIRST_RENT.md。普通 smoke 保持 fresh-only。新增 [1+1 断点短测](docs/integration/VERIFIED_BACKUP_RESUME.md#受限短测) 需要显式指定 `--split-resume`，只允许 Qwen 的 isdpo-kbat 从 Lab 核验副本接续。运行 `./kbatctl smoke --help` 查看参数。真实 GPU、SSH 与跨主机恢复仍待验。
+首次租机请使用与源码同一提交的独立 full 和随附 FIRST_RENT.md。普通 smoke 保持 fresh-only。新增 [1+1 断点短测](docs/integration/VERIFIED_BACKUP_RESUME.md#受限短测) 需要显式指定 `--split-resume`，只允许 Qwen 的 isdpo-kbat 从 Lab 核验副本接续。运行 `./kbatctl smoke --help` 查看参数。L40S 累计受限验收已验证 Lab 核验后回到同一节点新进程恢复。换机 GPU 恢复和每台新节点的实测仍待验。
 
-新实验可在 train 上显式指定 `--export-root`、`--instance`、`--generation`。Lab 使用 `./kbatctl backup --help`，核验、隔离恢复、接管使用 `./kbatctl recover --help`。先按[部署与恢复手册](docs/integration/VERIFIED_BACKUP_RESUME.md)检查连接、空间、身份、存活状态和许可。训练端不保存 Lab 凭据。普通训练及 smoke 不自动启动备份。旧 adapter 和旧版已暂停两批的 I-SDPO 不具备新版跨机清单。真实 SSH、换机和 GPU 续训均待验。
+新实验可在 train 上显式指定 `--export-root`、`--instance`、`--generation`。Lab 使用 `./kbatctl backup --help`，核验、隔离恢复、接管使用 `./kbatctl recover --help`。先按[部署与恢复手册](docs/integration/VERIFIED_BACKUP_RESUME.md)检查连接、空间、身份、存活状态和许可。训练端不保存 Lab 凭据。普通训练及 smoke 不自动启动备份。旧 adapter 和旧版已暂停两批的 I-SDPO 不具备新版跨机清单。部署身份的一次性回传不替代正式只读备份账号或长期服务验收。
 
 ## Research v2 · 统一 GRPO
 
@@ -65,7 +75,7 @@ export CUDA_VISIBLE_DEVICES=''
 
 目标为单机同型号八卡，支持 NVIDIA L40S 或 NVIDIA RTX 6000 Ada Generation（SM 8.9）。保持 0–3 训练、4–7 rollout。两种卡均需通过目标机实测，CPU_PASS 不提供 GPU 授权。驱动须满足 550.54.15 门槛，软件保持 CUDA 12.4。切换到双型号版本时，用匹配的新包恢复至空目录，不复用旧设备回执。设备规则可用 `python -IB tests/ada_admission.py` 在 `CUDA_VISIBLE_DEVICES=''` 下离线复验。
 
-使用核准的 Qwen fresh 完整包 `KBAT-Research-v2-clean`，按[部署指南](docs/integration/VAST_DEPLOYMENT_GUIDE.md)先执行轻量预检、校验和传输。精确 v1 另可用 `KBAT-Research-v1-to-v2-clean`。目标机器首次恢复到新短路径，保持当前 clean checkout 与包的 commit 相同。
+优先在 Lab 使用[新机部署命令](docs/integration/VAST_DEPLOYMENT_GUIDE.md)，执行到 CPU 验收与双段预览为止。下面是已单独完成预检和上传的手动部署路径，与一键命令二选一。
 
 ```bash
 set -euo pipefail
@@ -92,7 +102,7 @@ export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 
 ### 日常同步、开发与结果管理
 
-首次用 `git clone --branch clean --single-branch --no-tags https://github.com/Yuran-Li/knowledge-boundary-adaptive-training.git kbat-clean`。两端仅在空闲且干净的 clean 开发目录执行 `git pull --ff-only origin clean`，核对 `git rev-parse HEAD`。运行中的快照不切分支。用 `git switch -c exp/my-method` 开独立分支，按[扩展指南](docs/integration/HOW_TO_ADD_NEW_METHOD.md)添加版本、注册及回归。保留旧锁。源码见 `src/kbat/`，平台与方法在 `portable/`、`research/`，测试在 `tests/`，历史代码在 `experiments/`。
+仅 Lab 需要 GitHub 认证。首次可用 `git clone --branch clean --single-branch --no-tags https://github.com/Yuran-Li/knowledge-boundary-adaptive-training.git kbat-clean`。Vast 只接收核验后的快照。不得在活动实验源码中执行 git pull。人工批准后再将 clean 合入 main。后续方法从稳定 main 的独立 exp/ 工作树开发，见[开发约定](docs/DEVELOPMENT_WORKFLOW.md)。
 
 用独立的 `--store` 管理运行，按 commit、配置摘要、方法与 run ID 区分实验。用 `./kbatctl list --store "$HOME/kbat-records"` 查询，见[结果管理](docs/integration/EXPERIMENT_MANAGEMENT.md)和[双机同步](docs/integration/DUAL_SERVER_WORKFLOW.md)。私有结果另行备份。禁止把原版状态恢复到新臂。
 

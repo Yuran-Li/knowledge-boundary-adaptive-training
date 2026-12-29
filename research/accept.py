@@ -46,6 +46,37 @@ def fixed_receipt(target):
     return proof
 
 
+PROFILES = {
+    "AVX2": "6ddfbf334bbf499126118666cfe534e1c76675b52da5c84280fd35b49e1bfbc3",
+    "AVX512": "72c226217d153a153e0c879ca0865d10b45505a2f9bbc17c50d7b73993de098a",
+}
+
+
+def capability():
+    import torch
+
+    cap = torch.backends.cpu.get_cpu_capability()
+    flags = [set(row.split(":", 1)[1].split()) for row in
+             Path("/proc/cpuinfo").read_text().splitlines() if row.startswith("flags") and ":" in row]
+    check(cap in PROFILES and flags and all("avx2" in f and
+          ("avx512f" in f) == (cap == "AVX512") for f in flags),
+          "unknown or inconsistent ATen CPU profile")
+    return cap
+
+
+def check_profile(target, proof, cap):
+    import hashlib
+
+    report, = [target / k for k in proof["receipts"] if k.endswith("/portable.json")]
+    result = read(report)
+    scope = report.parent / "scope.json"
+    check(scope.resolve() == scope and sha(scope) == result["checks"]["scope"]["sha"],
+          "scope receipt drift")
+    measured = hashlib.sha256(json.dumps(read(scope)["synthetic"], sort_keys=True).encode()).hexdigest()
+    check(measured == PROFILES[cap], "frozen synthetic profile mismatch: " + cap)
+    return dict(capability=cap, sha256=measured)
+
+
 def validate(target, kit):
     os.environ.update(
         GIT_CONFIG_GLOBAL="/dev/null",
@@ -61,9 +92,10 @@ def validate(target, kit):
         "use restored interpreter KBAT_PYTHON",
     )
     print(source.compatible(target, kit), flush=True)
+    cap = capability()
     if not (target / ".stage1-cpu.json").exists():
         sp.run(["bash", kit / "cpu.sh", target], check=True)
-    fixed_receipt(target)
+    profile = check_profile(target, fixed_receipt(target), cap)
     temp = Path(tempfile.mkdtemp(dir=target / "tmp", prefix="integrated-"))
     env = dict(
         os.environ,
@@ -110,6 +142,7 @@ def validate(target, kit):
     sp.run([sys.executable, "-IB", __file__, target, temp], env=env, check=True)
     evidence = dict(
         source=source.inspect(),
+        cpu_reference=profile,
         revision=info,
         components=read(temp / "evidence.json"),
         gpu="GPU_RUNTIME_PENDING",

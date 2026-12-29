@@ -155,4 +155,7 @@ A=(--platform vast --kit "$D/stage1" --root "$T" --store /workspace/short --smok
 ./kbatctl smoke "${A[@]}" --split-resume second --lab-copy "$I" --lab-receipt "$R"
 ~~~
 
-第二段重新检查设备、原任务退出、Lab 一次性证明、父清单及全部对象，在 short.return 的全新 worker 中仅允许第 2 批。首段、核验与等待共享 7200 秒。固定 /workspace/.kbat-split-admission 在启动前逐臂预扣，失败不退回。禁止删除、复制账本或更换目录重试。两次启动必须在同一实例、同一引导与挂载环境，部署根和首段输出为 /workspace 的不同直接子目录。第二段要求 Landlock，旧目录不可读。不得将普通 smoke、split 和正式状态相互导入。查看两个目录下的 GPU_RUNTIME_RESULTS.json、evidence 和下一段的 resume-proof.json。未覆盖分支保留 NOT_COVERED。任何中断均停止审查，不自动新开实验。
+第二段重新检查设备、原任务退出、Lab 一次性证明、父清单及全部对象，在 short.return 的全新 worker 中仅允许第 2 批。首段、核验与等待共享 7200 秒。固定 /workspace/.kbat-split-admission 在启动前逐臂预扣，失败不退回。禁止删除、复制账本或更换目录重试。两次启动必须在同一实例、同一引导与挂载环境，部署根和首段输出为 /workspace 的不同直接子目录。第二段要求 Landlock ABI ≥2，旧目录不可读。只授予全新的 .compiler 子树跨目录 REFER，保留 Triton 原子替换。Lab ABI 1 可验证拒绝行为，不能直接执行该恢复段。不得将普通 smoke、split 和正式状态相互导入。查看两个目录下的 GPU_RUNTIME_RESULTS.json、evidence 和下一段的 resume-proof.json。未覆盖分支保留 NOT_COVERED。任何中断均停止审查，不自动新开实验。
+
+
+使用一键部署后，请先按[部署指南](VAST_DEPLOYMENT_GUIDE.md)解析 D 和 T，示例中的 /workspace/kbat-dist 替换为该 D，容量回执使用 $STATE/capacity.json。连续性验证通过后仍需另行配置只读拉取身份、验证首份快照、演练恢复并独立授权正式启动。确认最后一个 VERIFIED 与最终科研归档都已异地保存后再人工决定停机。

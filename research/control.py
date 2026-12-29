@@ -13,7 +13,7 @@ from src.kbat.common import check, read, write, sha, digest
 def parse(argv):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     sub = p.add_subparsers(dest="op", required=True)
-    p.epilog = "See ./kbatctl backup --help and ./kbatctl recover --help for opt-in durable jobs."
+    p.epilog = "Run ./kbatctl deploy --help for CPU deployment. See ./kbatctl backup --help and ./kbatctl recover --help for opt-in durable jobs."
     actions = "methods models config plan train eval resume cpu compat snapshot history list status progress logs stop pause export import compare history-state preflight smoke"
     for op in actions.split():
         a = sub.add_parser(op, allow_abbrev=False)

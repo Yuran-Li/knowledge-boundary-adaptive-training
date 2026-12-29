@@ -1,3 +1,5 @@
+> 当前 clean 的部署和分支约定见[开发工作流](../DEVELOPMENT_WORKFLOW.md)。下文保留早期方案。仅 Lab 访问私有 GitHub，Vast 使用不可变快照。
+
 # 双服务器开发与回退
 
 Research v2 以同一顶层 commit 及每臂独立的派生版本运行。已部署精确 v1 的首次升级用[离线更新和回滚](VAST_DEPLOYMENT_GUIDE.md)，不在活动 checkout 切换分支。修改冻结代码前建立新协议及独立测试，旧锁保留。
