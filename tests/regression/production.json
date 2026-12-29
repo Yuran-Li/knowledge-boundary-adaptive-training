@@ -1,0 +1,43 @@
+{
+  "grpo": {
+    "config": "5e51ad88e1a50a483a0b3d6c98b28b38d4b123aa33d946a13a83566a201c78d7",
+    "routes": "db2726aba0536afa8abd81cb0b7e54f1924a73713ee8ac7d9daba213b5be2448",
+    "scientific_id": "aec409447ae32137cb224b9f54b9d259f3e218e3f9ba4783eee30e2a8601b78d"
+  },
+  "isdpo": {
+    "batches": {
+      "joint": "f533d212920ab38c9be26fd7f7524ae32caf47c24c8392df95c33ac9f7c961c5",
+      "mixed": "faa1b479b54450e16dc234dfb3998fc152580c0b7fd89a3beb0c8a36ad3fb8dd",
+      "partial": "941e8f5625b7c0d49f12c042c221523c471ce5ec4804536c9a436cc97f242f91",
+      "skip": "c00b57b8fd735c2173b62664a6509cf3f350435051f883c776a243b316bb47cd",
+      "uneven": "f23886bfc95449fa02f38f8896ba0bda5a3460b4f5c09c204aeb2d5374d78622",
+      "zero": "5f3fc069fdef826f6c167067ec045a41a5cf580699adcad18c33161d569d0429"
+    },
+    "config": "cdead90ebcd5c1a367e4e6c5a4ebcf43401bdf736e11d2de6a357ca0003dfee6",
+    "routes": "b0e621ccf7646c3a66b05df5110cc422edc0972eb3e6eda2a085ced1a544a2a6",
+    "scientific_id": "1132d27a09b757b7d71d574827c48fc26348db392fef401aeef32a8879a6d3fe"
+  },
+  "isdpo-kbat": {
+    "batches": {
+      "joint": "23c1605af37200e6fec174345b405a0d8b9788533e3ef61764a5440a558cbf4c",
+      "mixed": "24a36cc95fb9d7ce8dfcc53adb734f8b5620efaf50922e0721abaf3f6fdec6c3",
+      "partial": "bb949ca50b2bc3c8b44b5c5ee707522f9c29602c357d820c94b52b644a7015ca",
+      "skip": "481302d1bdd1b6c69138b64e30dc0afe2c241b3ec1363510cb0871b6923b7c1f",
+      "uneven": "5dd1a997cbe67f003809ae9e99f864faee03b6f044bec5ebead97ce0e40ae466",
+      "zero": "8e22ae8e7e973bb606bf5c32e30ace4451ca1937a584510dbff2d3fa9e61c19e"
+    },
+    "config": "c61d109269a9492d68b0fb5ad0b21f86d5ce0c9f2fe2dea86aeb9db1aaf43897",
+    "routes": "0eba34fa790cf7d39c388b7fc0c552eff2e3e8c2c66563c1827a8591e6e3b5b8",
+    "scientific_id": "5406f9e2350dec69ac8b7b4171a3cd756beade252d850e42b41567c1dbc508c1"
+  },
+  "m1": {
+    "config": "7e0a1ffdbc67956aa711acffc87514240d993908756c364e259fd3db858620dd",
+    "routes": "a4d380c257ae28a3d1a43740fde6907c4e5169533ddc9c83dd5d9f94d2e39bc6",
+    "scientific_id": "c5e552f54875ab463e4fe9c7ebdc554ec09b9aa876f74d893d00f45ee398baec"
+  },
+  "m1-f": {
+    "config": "50b83eb9f36337c5a07007d7eff2acdf158b80135b1bce80892845be582b61d5",
+    "routes": "5632d327404501f967795b5062e042d02c315228896e2791edaada8375424f80",
+    "scientific_id": "74f42a12a210ef50d3d7ac4a968614a84d766e2a21a8304b886d32c3213b18fc"
+  }
+}
