@@ -39,7 +39,7 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 
 2026-12-23，brandon 上的 `qwen-m1-omni1500-k8-v1` 已完成独立 CPU 验收。沿用 Qwen3-4B-Instruct-2507 和第 32 步权重，仅补 M1 第 3–8 抽 9,000 条，复用 27,000 条。全部 1,500 题均有原件，5 个历史超时视图集中在同一题，无新增未知。耗用 8.368 GPU 小时。
 
-8K 共同完整 1,499 题，B0、M1、M1-F 的 Avg@8 分别为 53.29%、53.77%、53.95%，Pass@8 为 69.51%、69.51%、69.11%。M1 相对 B0 净增 58 抽，配对差 +0.48 [−0.18, 1.18] 个百分点，净覆盖为零。M1-F 相对 M1 的前两抽差为 +1.47，第 3–8 抽为 −0.24，合计 +0.18 [−0.46, 0.83] 个百分点。现有证据不足以确认 Forward KL 优于 Reverse KL。该开发题单已多次使用，题级区间不包含训练种子波动。详见 [报告](../runs/research/qwen-m1-omni1500-k8-v1/REPORT.md)、[统一外评](../runs/research/qwen-m1-omni1500-k8-v1/EXTERNAL_EVAL.md) 和 [验收索引](../runs/research/qwen-m1-omni1500-k8-v1/INDEX.md)。
+8K 共同完整 1,499 题，B0、M1、M1-F 的 Avg@8 分别为 53.29%、53.77%、53.95%，Pass@8 为 69.51%、69.51%、69.11%。M1 相对 B0 净增 58 抽，配对差 +0.48 [−0.18, 1.18] 个百分点，净覆盖为零。M1-F 相对 M1 的前两抽差为 +1.47，第 3–8 抽为 −0.24，合计 +0.18 [−0.46, 0.83] 个百分点。现有证据不足以确认 Forward KL 优于 Reverse KL。该开发题单已多次使用，题级区间不包含训练种子波动。详见 报告（外置 `runs/research/qwen-m1-omni1500-k8-v1/REPORT.md`）、统一外评（外置 `runs/research/qwen-m1-omni1500-k8-v1/EXTERNAL_EVAL.md`） 和 验收索引（外置 `runs/research/qwen-m1-omni1500-k8-v1/INDEX.md`）。
 
 ## 512 题 · KL 方向与在线 Mixed 路由
 
@@ -61,10 +61,12 @@ Knowledge Boundary Adaptive Training（KBAT）是工作名称。论文中的方�
 
 **运行和证据。** brandon，8 张 RTX 6000 Ada，训练与采样各四卡。Python 3.12.9、PyTorch 2.6.0、vLLM 0.8.4、Transformers 5.13.0、PEFT 0.15.2。训练沿用 formal400、Math-Verify 0.8.0 和匿名复核，外评沿用 Math-Verify 0.9.0 与 AIME 整数标签。合计 48.33 GPU 卡时。CPU 从落盘记录复算指标与配对统计，未重复判分。
 
-- Reverse 运行 [mixed-zero512-m0-m1-level1-v1](../runs/research/mixed-zero512-m0-m1-level1-v1/INDEX.md)，代码 `7b82b1e709f71115c583ae24d46e287463f8b718`，[完成回执](../runs/research/mixed-zero512-m0-m1-level1-v1/LEVEL1_COMPLETE.json)。
-- Forward 运行 [mixed-zero512-forward-level1-v1](../runs/research/mixed-zero512-forward-level1-v1/INDEX.md)，代码 `dde04117c2dce8fb154399fb3d24201cf1bbab59`，[联合报告](../runs/research/mixed-zero512-forward-level1-v1/REPORT.md)、[独立核验](../runs/research/mixed-zero512-forward-level1-v1/VALIDATION.json)、[完成回执](../runs/research/mixed-zero512-forward-level1-v1/COMPLETE.json)。
+- Reverse 运行 mixed-zero512-m0-m1-level1-v1（外置 `runs/research/mixed-zero512-m0-m1-level1-v1/INDEX.md`），代码 `7b82b1e709f71115c583ae24d46e287463f8b718`，完成回执（外置 `runs/research/mixed-zero512-m0-m1-level1-v1/LEVEL1_COMPLETE.json`）。
+- Forward 运行 mixed-zero512-forward-level1-v1（外置 `runs/research/mixed-zero512-forward-level1-v1/INDEX.md`），代码 `dde04117c2dce8fb154399fb3d24201cf1bbab59`，联合报告（外置 `runs/research/mixed-zero512-forward-level1-v1/REPORT.md`）、独立核验（外置 `runs/research/mixed-zero512-forward-level1-v1/VALIDATION.json`）、完成回执（外置 `runs/research/mixed-zero512-forward-level1-v1/COMPLETE.json`）。
 
 ## 研究演进与证据
+
+> 历史代码路径以[归档恢复树](HISTORICAL_INDEX.md)为准。下文的运行记录及原始结果保持外置。
 
 下文用 `E` 代表 `experiments/numina15_boundary_r2`，`G` 代表其下的 `guidance_learning_pilot`。历史报告、回执和评估文件从 `KBAT_HISTORY` 下读取，代码路径从当前仓库读取。阶段目录和资源映射见 [环境说明](environment.md#资源映射)。历史结果摘自已有报告，没有重新运行实验或重新评分。
 

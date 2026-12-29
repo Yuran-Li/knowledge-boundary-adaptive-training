@@ -1,3 +1,5 @@
+> **历史协议**　涉及 Numina、461、Phase 0–7、旧 `tools/` 或旧 `src/` 的源码和命令，均以[独立恢复的原树](HISTORICAL_INDEX.md)为根。当前五法操作见[首页](../README.md)。
+
 > 本页为历史协议说明。固定 1024 基线的使用方式见 [首页](../README.md) 与 [方法说明](baselines.md)。
 
 # 本地环境与外部边界

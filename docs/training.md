@@ -1,3 +1,5 @@
+> **历史协议**　涉及 Numina、461、Phase 0–7、旧 `tools/` 或旧 `src/` 的源码和命令，均以[独立恢复的原树](HISTORICAL_INDEX.md)为根。当前五法操作见[首页](../README.md)。
+
 > 本页为历史协议说明。固定 1024 基线的使用方式见 [首页](../README.md) 与 [方法说明](baselines.md)。
 
 # Verified Zero 400 训练与交接
@@ -23,16 +25,16 @@ python -IB scripts/isolated.py "$d/trace.json" tests/offline_cases.py "$d"
 
 ## 入口审计
 
-正式科研入口为项目根目录的 `main`，已包含 `kbat-v1.1`。以下为历史审计记录。归位前原项目目录曾检出 `analysis/phase7b-truncation-recovery`（6c51313）。该版本的 README 以接管为主，缺少 scripts/kbat.py、训练和评估指南及统一配置。补充交付前，本地 main 和 refactor/train-eval-v1 同为 f3175e5，已有独立清单、plan、差异白名单、恢复、增量缓存与统计。[旧首页](legacy-readme.md) 保留当时用法。
+当时的科研入口为项目根目录的 `main`，已包含 `kbat-v1.1`。以下为历史审计记录。归位前原项目目录曾检出 `analysis/phase7b-truncation-recovery`（6c51313）。该版本的 README 以接管为主，缺少 scripts/kbat.py、训练和评估指南及统一配置。补充交付前，本地 main 和 refactor/train-eval-v1 同为 f3175e5，已有独立清单、plan、差异白名单、恢复、增量缓存与统计。[旧首页](legacy-readme.md) 保留当时用法。
 
 - 旧 `--delta` 可改设备、学习率、指导和 method_id，需显式 allow。旧 `--seed` 只控制 tiny。题批 8、分片梯度槽数、在线长度 4096、种子与调度、部分优化器和 LoRA 选项在运行层写死。评估依赖套件默认解码与原生种子，没有通用覆盖入口。
-- 现用 [参数表](../README.md#5-hyperparameters) 和 [速查](quick-reference.md)。`options.parse_options` 校验训练或评估的扁平 JSON 和 CLI，`train.plan` 校验封存摘要，`budget.resolve` 用同一份数据顺序推导预算，`runtime.launch` 直接接收该计划。自定义训练集必须另建版本。缺少正式快照时需先恢复本地安装。
+- 历史参数表及速查见[归档索引](HISTORICAL_INDEX.md)。`options.parse_options` 校验训练或评估的扁平 JSON 和 CLI，`train.plan` 校验封存摘要，`budget.resolve` 用同一份数据顺序推导预算，`runtime.launch` 直接接收该计划。自定义训练集必须另建版本。缺少正式快照时需先恢复本地安装。
 - `max_prompt_length` 是检查上限，`max_new_tokens` 是实际采样上限。温度、top_p、top_k 作用于学生。B1 固定同基座关闭 adapter 的教师，token 平均后按固定 G 平均，所有题等权。高于单序列的微批、其他 optimizer、rank、dropout、TP、独立教师和改 loss 仍需改源码。采样进程与训练进程使用不同设备。
 - 旧 `B2`、旧 SFT 和 Verified400 B2 不可按名字互换。此次没有为历史方法重写入口。未恢复历史私有环境时，下面是入口核对结果，不能视为当前安装已通过旧版运行验收。
 
 ### GRPO 与旧 SFT 的实际入口
 
-[历史 train.sh](../experiments/numina15_boundary_r2/scripts/train.sh) 的 `rlvr` 分支将 `algorithm.adv_estimator=grpo` 等参数直接传给私有 CURE/verl。需要 `KBAT_CURE_ENV` 指向对应环境，`KBAT_MODEL` 指向当时的本地模型。可先解析 Hydra 配置。
+历史 train.sh（归档 `experiments/numina15_boundary_r2/scripts/train.sh`） 的 `rlvr` 分支将 `algorithm.adv_estimator=grpo` 等参数直接传给私有 CURE/verl。需要 `KBAT_CURE_ENV` 指向对应环境，`KBAT_MODEL` 指向当时的本地模型。可先解析 Hydra 配置。
 
 ```bash
 bash experiments/numina15_boundary_r2/scripts/train.sh rlvr smoke --config
@@ -41,13 +43,13 @@ bash experiments/numina15_boundary_r2/scripts/train.sh sft smoke --config
 
 旧流程的真实 GPU 调用是 `bash experiments/numina15_boundary_r2/scripts/train.sh rlvr smoke run`，SFT 将 `rlvr` 换为 `sft`。仅在已恢复历史输入和校验记录的独立运行树执行。需要 `CUDA_VISIBLE_DEVICES` 分配 2 或 4 张卡、`BOUNDARY_WALL_MINUTES` 为正整数，脚本校验 inputs 下的 Parquet 等文件和 logs/input_hashes.json。pilot 需要 4 张卡和两臂 smoke gate。历史输出目录固定，勿复用活动目录。
 
-[历史配置目录](../experiments/numina15_boundary_r2/configs) 中 rlvr_smoke.yaml、rlvr_pilot.yaml、sft_smoke.yaml、sft_pilot.yaml 为解析快照。实际值由 train.sh 组装。GRPO smoke 每批 4 题 × 4 回答、2 步，pilot 每批 16 题 × 4 回答、125 步。脚本设 actor lr=1e-6、KL loss 系数 0.001、TP=1、生成上限 4096。优势、优化器步数和裁剪由当时的 verl 实现解释，不能套用本版 OPSD 的 scheduler 和梯度公式。
+历史配置目录（归档 `experiments/numina15_boundary_r2/configs`） 中 rlvr_smoke.yaml、rlvr_pilot.yaml、sft_smoke.yaml、sft_pilot.yaml 为解析快照。实际值由 train.sh 组装。GRPO smoke 每批 4 题 × 4 回答、2 步，pilot 每批 16 题 × 4 回答、125 步。脚本设 actor lr=1e-6、KL loss 系数 0.001、TP=1、生成上限 4096。优势、优化器步数和裁剪由当时的 verl 实现解释，不能套用本版 OPSD 的 scheduler 和梯度公式。
 
 | 历史入口 | 运行边界 |
 |---|---|
-| [Phase 2 461](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase2_learning_comparison_461/launch_train.sh) | 5 个独立物理卡号作为位置参数，启动 relation OPSD、full-solution OPSD、SFT。脚本通过 smoke 后自动进入正式段 |
-| [Phase 3](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase3_primitive_opsd/run_training.sh) | 2 个物理卡号，历史 primitive OPSD 专用准备和门禁 |
-| [Phase 5A](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase5a_kbat/launch_train.sh)、[5B](../experiments/numina15_boundary_r2/guidance_learning_pilot/phase5b_no_sft/launch_train.sh) | 旧动态路由与混合监督，依赖原阶段的独立运行树、父权重和账本。其他阶段及 D2/E2 见[实验索引](experiments.md)和[恢复说明](recovery.md) |
+| Phase 2 461（归档 `experiments/numina15_boundary_r2/guidance_learning_pilot/phase2_learning_comparison_461/launch_train.sh`） | 5 个独立物理卡号作为位置参数，启动 relation OPSD、full-solution OPSD、SFT。脚本通过 smoke 后自动进入正式段 |
+| Phase 3（归档 `experiments/numina15_boundary_r2/guidance_learning_pilot/phase3_primitive_opsd/run_training.sh`） | 2 个物理卡号，历史 primitive OPSD 专用准备和门禁 |
+| Phase 5A（归档 `experiments/numina15_boundary_r2/guidance_learning_pilot/phase5a_kbat/launch_train.sh`）、5B（归档 `experiments/numina15_boundary_r2/guidance_learning_pilot/phase5b_no_sft/launch_train.sh`） | 旧动态路由与混合监督，依赖原阶段的独立运行树、父权重和账本。其他阶段及 D2/E2 见[实验索引](experiments.md)和[恢复说明](recovery.md) |
 
 ## 首次准备和恢复
 
@@ -90,7 +92,7 @@ B1 第 1–50 步为 1 训练 + 1 采样，第 51–100 步为 4 + 4。B2 为 4 
 
 ## 训练与断点恢复
 
-先按 experiment_protocol.md 记录假设和唯一变量。运行 ID 必须全新，按批准的卡数显式设置 CUDA_VISIBLE_DEVICES。父分叉加 --parent 指向兼容 LoRA 清单，从指定权重重新初始化优化器。续跑保持相同计划、代码、父清单和 ID。以下是正式运行模板，须按 [README](../README.md#4-training) 准备 ID 和设备。
+先按 experiment_protocol.md 记录假设和唯一变量。运行 ID 必须全新，按批准的卡数显式设置 CUDA_VISIBLE_DEVICES。父分叉加 --parent 指向兼容 LoRA 清单，从指定权重重新初始化优化器。续跑保持相同计划、代码、父清单和 ID。以下是正式运行模板，须按 [历史说明](HISTORICAL_INDEX.md) 准备 ID 和设备。
 
 ```bash
 python -IB scripts/kbat.py train --arm B1 --run "$ID" --approved-gpu
