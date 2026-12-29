@@ -232,7 +232,7 @@ def main():
     if k=='isd-cpu':return subprocess.call(['/usr/bin/python3','-IBu',HERE/'isd_cpu.py',root])
     if k=='cpu':
         kit=safe(a.kit)
-        require(sha(kit/'SHA256SUMS.qwen')=='37c155917ac698ec50db085220be7101380d22ebf456d08c7199168557731e2d','unverified Stage 0B manifest')
+        require(sha(kit/'SHA256SUMS.qwen')=='b1c82bf33b039270cc9344c4af88f8e5d3e030cbe3fa8ed8b6951f8f87915896','unverified Stage 0B manifest')
         for line in (kit/'SHA256SUMS.qwen').read_text().splitlines():
             h,f=line.split('  ')
             if not f.startswith(('artifacts/','inputs/stage0a/artifacts/')):checked(kit/f,h)

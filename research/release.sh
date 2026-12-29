@@ -6,7 +6,7 @@ src=$(cd "$(dirname "$0")/.." && pwd -P)
 rev=$(git -C "$src" rev-parse HEAD)
 cd "$bundle"
 [[ ! -e REVISION && ! -e SHA256SUMS && ! -L REVISION && ! -L SHA256SUMS ]]
-echo "b515d2d6e25c99af3120e7e1774e67ec3c7245adc14b5dc7669ce6ec47241f60  stage1/SHA256SUMS" | sha256sum -c -
+echo "b391043dc939d7e5847b537e066c4cde7bf6c21bed2d21d76573a8b46b2a3c3e  stage1/SHA256SUMS" | sha256sum -c -
 "$src/kbatctl" snapshot --dest "$bundle/code/$rev"
 test "$(git -C "code/$rev" rev-parse HEAD)" = "$rev"
 find "code/$rev" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$rev.sha256"

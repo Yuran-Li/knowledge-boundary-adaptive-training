@@ -22,6 +22,6 @@ touch "$dest/.new-v2-assembly"
 /usr/bin/python3 -IB "$here/project_kit.py" "$(dirname "$src")" "$dest" "$runtime"
 sha256sum --quiet -c SHA256SUMS
 /usr/bin/python3 -IB "$here/ada_kit.py" "$dest/stage1"
-echo "b515d2d6e25c99af3120e7e1774e67ec3c7245adc14b5dc7669ce6ec47241f60  SHA256SUMS" | sha256sum -c -
+echo "b391043dc939d7e5847b537e066c4cde7bf6c21bed2d21d76573a8b46b2a3c3e  SHA256SUMS" | sha256sum -c -
 sha256sum --quiet -c SHA256SUMS
 echo ASSETS_OK

@@ -113,6 +113,7 @@ def projection(a, b, changes):
             "kit/base/inputs/stage0a/scripts/verify_environment_gpu.sh",
             "kit/base/scripts/entry.py",
             "kit/platform/kbat-stage0c.tar.gz",
+            "portable/cli.py",
             "portable/hardware.py",
             "portable/vendor/gpu_probe.py",
             "portable/vendor/preflight.py",
@@ -131,7 +132,7 @@ def projection(a, b, changes):
         a[prefix + "SHA256SUMS"]
         == "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
         and b[prefix + "SHA256SUMS"]
-        == "b515d2d6e25c99af3120e7e1774e67ec3c7245adc14b5dc7669ce6ec47241f60"
+        == "b391043dc939d7e5847b537e066c4cde7bf6c21bed2d21d76573a8b46b2a3c3e"
         and {k for items in changes.values() for k in items if k.startswith(prefix)}
         == fixed,
         "fixed layer drift",

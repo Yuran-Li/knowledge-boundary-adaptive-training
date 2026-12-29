@@ -104,7 +104,12 @@ def project(stage):
     seal(vendor / "SHA256SUMS")
     f = kit / "base/scripts/entry.py"
     put(f, change(f.read_text(), old, sha(vendor / "SHA256SUMS")).encode())
-    seal(kit / "base/SHA256SUMS.qwen")
+    base_manifest = kit / "base/SHA256SUMS.qwen"
+    previous = sha(base_manifest)
+    seal(base_manifest)
+    current = sha(base_manifest)
+    f = tools / "cli.py"
+    put(f, change(f.read_text(), previous, current).encode())
 
     # Preserve Stage 1's extra kernels and capacity binding, and 0D's helper-only overlay.
     def splice(name, start, stop):
@@ -135,7 +140,23 @@ def project(stage):
         n: (src / n).read_bytes()
         for n in ("hardware.py", "vendor/preflight.py", "vendor/gpu_probe.py")
     }
-    d = {"isd_adapt.py": (tools / "isd_adapt.py").read_bytes()}
+
+    # Both archives contain their own edition of cli.py. Preserve each edition.
+    def cli(archive_name):
+        with tarfile.open(pkg / archive_name) as tar:
+            text = tar.extractfile("portable/cli.py").read().decode()
+        return change(text, previous, current).encode()
+
+    c["cli.py"] = cli("kbat-stage0c.tar.gz")
+    d = {
+        "isd_adapt.py": (tools / "isd_adapt.py").read_bytes(),
+        "cli.py": cli("stage0d.tar.gz"),
+    }
+    if any(
+        current.encode() not in body
+        for body in (c["cli.py"], d["cli.py"], (src / "cli.py").read_bytes())
+    ):
+        raise ValueError("restored launcher mismatch")
     f = pkg / "PACKAGE.sha256"
     put(f, manifest(f.read_bytes(), {n: digest(b) for n, b in (c | d).items()}))
     f = pkg / "kbat-stage0c.tar.gz"

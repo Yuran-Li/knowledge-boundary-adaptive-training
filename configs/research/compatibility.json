@@ -155,7 +155,7 @@
     "configs/research/methods.json": "29329bc4727c98ff7fca4bbf6a0acb3db206e313e76703ecb292b043ff25b876",
     "configs/research/native-b-v1.json": "ca9e2bfad70d983e6bdd070b7c8f57ed859041593e76138fdf0fa13562f119e9",
     "configs/research/platforms.json": "d99aaef8cb641ccbac6b1dca3dc6d4f1eda093448d7e8a0277ba6ff838f68040",
-    "portable/PACKAGE.sha256": "565da7779921b29a563d6c0b7b237019dc0f8c7582bf5bf7a35c8ee112551df2",
+    "portable/PACKAGE.sha256": "40a0e2e66c8096bb3b40d759e095ad508ec30ba55df9f37b20315dfbcf47554c",
     "research/isdpo/adapter.py": "e34386ebc3e5438c2b17ffad81c33781f8e585158c800125c8c39b2f05ddb213"
   }
 }
