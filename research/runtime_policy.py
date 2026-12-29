@@ -58,7 +58,9 @@ def guarded(path):
         and st.st_size < 2**20,
         "unsafe evidence",
     )
-    return json.loads(path.read_bytes())
+    from .journal import parse
+
+    return parse(path.read_bytes())
 
 
 def publish(path, obj):
@@ -301,7 +303,7 @@ def prior_clean(body):
     )
 
 
-def lookup(path, key, days, now):
+def lookup(path, key, days, now, epoch):
     try:
         doc = guarded(path)
         body = doc["body"]
@@ -311,7 +313,8 @@ def lookup(path, key, days, now):
             and body["key"] == key
             and type(body["days"]) is int
             and 1 <= body["days"] <= 14
-            and body["state"] == "VERIFIED",
+            and body["state"] == "VERIFIED"
+            and body["epoch"] == epoch,
             "wrong capability",
         )
         verify_results(body["results"])
@@ -334,7 +337,7 @@ def lookup(path, key, days, now):
         return None
 
 
-def admit(directory, attempt, policy, observe, probe, now=clock, seed=None):
+def admit(directory, attempt, policy, observe, probe, now=clock, seed=None, epoch=None):
     """Use only under the supervisor lock. A crash leaves a denial or an unclean owner."""
     with exclusive(directory):
         path = directory / "capability.json"
@@ -349,7 +352,9 @@ def admit(directory, attempt, policy, observe, probe, now=clock, seed=None):
         publish(path, {"state": "CHECKING", "attempt": str(attempt)})
         key, observable = observe()
         prior = (
-            lookup(old, key, policy["ttl_days"], now()) if old and observable else None
+            lookup(old, key, policy["ttl_days"], now(), epoch)
+            if old and observable
+            else None
         )
         if seed is not None:
             began, results = seed(key)
@@ -376,6 +381,7 @@ def admit(directory, attempt, policy, observe, probe, now=clock, seed=None):
             start=began,
             last=end,
             days=days,
+            epoch=epoch,
             results=results,
             state="VERIFIED" if observable else "ONE_SHOT",
         )

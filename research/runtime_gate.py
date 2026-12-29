@@ -90,6 +90,40 @@ def context(root, tools):
     )
 
 
+def check_used(cards):
+    # Inventory already checks utilization, applications and free memory. Driver
+    # reservations make total minus free an unreliable proxy for memory.used.
+    text = sp.check_output(
+        ["nvidia-smi", "--query-gpu=uuid,memory.used", "--format=csv,noheader,nounits"],
+        text=True,
+        timeout=10,
+    )
+    rows = [list(map(str.strip, line.split(","))) for line in text.splitlines()]
+    require(
+        len(rows) == 8
+        and {v[0] for v in rows} == {v["uuid"] for v in cards.values()}
+        and all(len(v) == 2 and v[1].isdigit() and int(v[1]) < 512 for v in rows),
+        "unknown or busy framebuffer",
+    )
+
+
+def check_epoch(root):
+    # A new legacy PENDING, failed or replaced check cannot be ignored even
+    # if the application that owned the last capability ended cleanly.
+    entries = {}
+    for kind in policy.PROBES:
+        path = root / "stage0c/checks" / (kind + ".json")
+        if os.path.lexists(path):
+            require(
+                path.resolve() == path
+                and path.is_file()
+                and path.stat().st_size < 1 << 20,
+                "unsafe legacy evidence",
+            )
+            entries[kind] = file_sha(path)
+    return digest(entries)
+
+
 def hardware_health(cards):
     """No kernel-log visibility or unsupported ECC means no cross-attempt reuse."""
     visible = True
@@ -359,6 +393,7 @@ def gate(root, attempt, opts, hw, dump):
                 formal,
             )
             key = policy.capability(current, host, p)
+            check_used(check)
             observable = hardware_health(check)
             if not formal and opts.get("split") != "second":
                 observable = (
@@ -396,6 +431,7 @@ def gate(root, attempt, opts, hw, dump):
                 observe,
                 full,
                 seed=None if formal else seed,
+                epoch=check_epoch(root),
             )
         require(policy.reviewed(root) == p, "review changed during probes")
         backup_ready(root, opts)

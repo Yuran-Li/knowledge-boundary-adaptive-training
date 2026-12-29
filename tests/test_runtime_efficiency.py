@@ -236,6 +236,68 @@ class Runtime(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.verify_results(results)
 
+    def test_validate_rechecks_git_and_reuses_only_unchanged_cpu_work(self):
+        from contextlib import ExitStack
+
+        root = self.root
+        for d in ("tmp", "v2-cpu", "kit"):
+            (root / d).mkdir()
+        p.publish(self.review, self.policy)
+        p.publish(root / ".stage1-cpu.json", {})
+        (root / "kit/SHA256SUMS").write_text("synthetic")
+        tree = {"a.py": "1", "docs/index.md": "d1"}
+        state = dict(commit="a" * 40, content="tree1", dirty=False)
+        calls = []
+
+        def verify(argv, **kwargs):
+            calls.append(argv)
+            journal.put(
+                Path(argv[-1]) / "evidence.json",
+                dict(plans=dict.fromkeys(records.METHODS)),
+            )
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ))
+            stack.enter_context(patch.object(sys, "prefix", str(root / "runtime/env")))
+            for module, k, output in (
+                (accept, "kitcheck", None),
+                (source, "check_tools", None),
+                (source, "compatible", "fixed"),
+                (accept, "capability", "AVX2"),
+                (accept, "fixed_receipt", {}),
+                (accept, "check_profile", {}),
+                (accept.sp, "check_output", b"{}"),
+                (gate, "runtime_files", {"files": 1}),
+            ):
+                stack.enter_context(patch.object(module, k, return_value=output))
+            stack.enter_context(
+                patch.object(
+                    accept, "dependency_scopes", side_effect=lambda _: p.scopes(tree)
+                )
+            )
+            stack.enter_context(
+                patch.object(source, "inspect", side_effect=lambda: state.copy())
+            )
+            stack.enter_context(patch.object(accept.sp, "run", side_effect=verify))
+
+            def validate():
+                return accept.validate(root, root / "kit")
+
+            a = validate()
+            self.assertIsNone(a["component_origin"])
+            self.assertEqual(a["sha256"], validate()["sha256"])
+            state.update(commit="b" * 40, content="tree2")
+            tree["docs/index.md"] = "d2"
+            b = validate()
+            self.assertEqual(b["component_origin"]["source"], a["source"])
+            self.assertEqual(b["source"], state)
+            self.assertEqual(len(calls), 1)
+            state.update(commit="c" * 40, content="tree3")
+            tree["a.py"] = "2"
+            self.assertIsNone(validate()["component_origin"])
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(p.file_sha(Path(a["evidence"])), a["sha256"])
+
     def test_cpu_scope_and_origin(self):
         tree = {
             "docs/index.md": "old",
@@ -318,6 +380,19 @@ class Runtime(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.live(self.r, 8, 300 * G, 0, True)
 
+    def test_legacy_probe_and_used_memory(self):
+        epoch = gate.check_epoch(self.root)
+        journal.put(self.ctrl / "checks/nccl.json", dict(status="PENDING"))
+        self.assertNotEqual(epoch, gate.check_epoch(self.root))
+        rows = "\n".join("uuid" + i + ", 0" for i in IDS)
+        with patch.object(gate.sp, "check_output", return_value=rows):
+            gate.check_used(self.r["cards"])
+        for s in ("512", "N/A", "-1"):
+            with patch.object(
+                gate.sp, "check_output", return_value=rows.replace(", 0", ", " + s)
+            ), self.assertRaises(ValueError):
+                gate.check_used(self.r["cards"])
+
     def test_health_visibility_and_errors(self):
         ecc = "\n".join("uuid" + i + ", 0, 0" for i in IDS)
         for lines, log, out in (
@@ -395,7 +470,8 @@ except BlockingIOError: sys.exit(0)
         with self.assertRaises(ValueError):
             gate.backup_ready(self.root, opts)
 
-    def test_actual_gate_flow_with_mock_hardware(self):
+    @patch.object(gate, "check_used", return_value=None)
+    def test_actual_gate_flow_with_mock_hardware(self, _used):
         p.publish(self.review, self.policy)
         out = self.root / "smoke"
         kit = self.root / "kit"
@@ -415,7 +491,11 @@ except BlockingIOError: sys.exit(0)
             side_effect=lambda f: (
                 source.ADA_KIT
                 if f.name == "SHA256SUMS"
-                else source.PROBE_TOOLS[source.ADA_TOOLS]
+                else (
+                    source.PROBE_TOOLS[source.ADA_TOOLS]
+                    if f.name == "PACKAGE.sha256"
+                    else p.file_sha(f)
+                )
             ),
         ), patch.object(
             gate, "context", return_value=self.host
@@ -492,6 +572,9 @@ except BlockingIOError: sys.exit(0)
             hw.inventory.side_effect = None
             self.assertEqual(dispatch("retry"), "full-check")
             self.assertEqual(full.call_count, 1)
+            marker = self.ctrl / "checks/nccl.json"
+            p.publish(marker, dict(p.guarded(marker), status="PENDING"))
+            self.assertEqual(dispatch("changed-check"), "full-check")
             self.assertEqual(
                 dispatch("second", True, split="second"), "split-original-only"
             )
