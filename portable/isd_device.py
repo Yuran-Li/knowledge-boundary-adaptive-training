@@ -65,6 +65,9 @@ def main():
     smoke=o['action']=='smoke'
     require(phase in (('bounded','reload','eval') if smoke else ('formal',)),'invalid phase')
     sealed(tree,o['revision'],smoke,load(a/'binding.json')['seal'])
+    if o.get("integrated"):
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("handoff_wait.py")))["install"](phase)
     import common4 as c
     import target_helpers as h
     from monitor import Monitor

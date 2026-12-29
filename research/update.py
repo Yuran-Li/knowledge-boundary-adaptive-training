@@ -99,6 +99,7 @@ def diff(a, b):
 
 def projection(a, b, changes):
     if PIN in (
+        "77da2918d8f699bb1c7d440d43071c462415c3c1",
         "cd10665a67441b28c01cd9b96e73042bb6c8a9e0",
         "a3a4e0eb3aa4687f339b3ad666784dd812eb38ae",
     ):
@@ -153,6 +154,10 @@ def projection(a, b, changes):
 
 def choose_base(old):
     global PIN, BASE_HASH
+    avx = "a88abfda971986b9ff19e149477e378e410ef222b6a4395e35238c321cb3d3fa"
+    if sha(safe(old / "SHA256SUMS")) == avx:
+        PIN, BASE_HASH = "77da2918d8f699bb1c7d440d43071c462415c3c1", avx
+        return
     if (
         sha(old / "SHA256SUMS")
         == "12336f803352126e3377ff96567443f75893780bf36c34c47729ea68cd0c27ae"

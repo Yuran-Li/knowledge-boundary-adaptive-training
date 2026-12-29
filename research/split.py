@@ -249,7 +249,7 @@ def continuation_code(text):
     return out
 
 
-def isolate(old, allowed):
+def isolate(old, allowed, cache=None):
     # Read allowlist for the second attempt only. No old output, login home
     # or pre-existing user caches. Keep GPU device nodes and system libraries.
     import ctypes as c
@@ -261,7 +261,16 @@ def isolate(old, allowed):
             raise OSError(c.get_errno(), os.strerror(c.get_errno()))
         return x
 
-    mask = 12
+    # REFER is denied even when not handled. Never grant it on the output,
+    # restored data or system roots. The compiler uses tmp.pid_*/file -> file.
+    refer = 1 << 13
+    if cache is not None:
+        check(ok(lib.syscall(444, 0, 0, 1)) >= 2, "cache isolation requires Landlock ABI >=2")
+        check(cache.name == ".compiler" and cache.parent in allowed
+              and cache.resolve(strict=True) == cache and cache.is_dir()
+              and cache.stat().st_uid == os.getuid() and cache.stat().st_mode & 0o777 == 0o700
+              and not any(cache.iterdir()), "fresh private compiler cache required")
+    mask = 12 | (refer if cache is not None else 0)
     fd = ok(lib.syscall(444, c.byref(c.c_uint64(mask)), 8, 0))
 
     class Rule(c.Structure):
@@ -287,15 +296,15 @@ def isolate(old, allowed):
                 ],
             )
         )
-        + allowed
+        + allowed + ([] if cache is None else [cache])
     ):
         if p.exists():
             check(
-                not old.is_relative_to(p.resolve()), "overlapping old and allowed paths"
+                not old.resolve().is_relative_to(p.resolve()) and not p.resolve().is_relative_to(old.resolve()), "overlapping old and allowed paths"
             )
             f = os.open(p, os.O_PATH)
             try:
-                ok(lib.syscall(445, fd, 1, c.byref(Rule(mask, f)), 0))
+                ok(lib.syscall(445, fd, 1, c.byref(Rule(mask if p == cache else 12, f)), 0))
             finally:
                 os.close(f)
     ok(lib.prctl(38, 1, 0, 0, 0))

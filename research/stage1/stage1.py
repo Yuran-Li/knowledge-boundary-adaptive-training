@@ -18,7 +18,7 @@ from memory_probe import memory,validate
 ISD=sys.argv[sys.argv.index("--isdpo-method")+1]
 METHODS={"grpo":1,"m1":1,"m1-f":2,ISD:2}
 GATES=('preflight','shm','gpu','nccl')
-CAP=dict(preflight=300,shm=760,gpu=420,nccl=450,grpo=1650,m1=1300,**{'m1-f':2150,ISD:2400})
+CAP=dict(preflight=300,shm=760,gpu=420,nccl=450,grpo=3600,m1=3600,**{'m1-f':3600,ISD:3600})
 MIN=dict(grpo=820,m1=630,**{'m1-f':1050,ISD:1100})
 KEYS=list('01234567')
 def parser():
@@ -74,7 +74,7 @@ def plan(a):
         jobs[ISD].update(resume="1 + Lab VERIFIED + 1",segment_limit=1,only_step=1 if a.split_resume=="first" else 2)
     n=sum(v['max_batches'] for v in jobs.values())
     require(n<=6,'invalid budget')
-    return dict(**(dict(split=a.split_resume,smoke_id=a.smoke_id,remaining_batch_ceiling=5 if a.split_resume=="first" else 1) if a.split_resume else {}),commit=CURRENT,status='GPU_RUNTIME_PENDING',gates=GATES,methods=jobs,max_batches=n,max_updates=n,max_seconds=a.max_seconds,
+    return dict(**(dict(split=a.split_resume,smoke_id=a.smoke_id,remaining_batch_ceiling=5 if a.split_resume=="first" else 1) if a.split_resume else {}),commit=CURRENT,status='GPU_RUNTIME_PENDING',gates=GATES,methods=jobs,max_batches=n,max_updates=n,max_seconds=a.max_seconds,method_cap_seconds=3600,
                 skip_reason=a.skip_isdpo_reason,formal=False,retries=0,train=[0,1,2,3],rollout=[4,5,6,7],
                 prompt_count=16,answers_each=8,max_new_tokens=8192,temperature=1.0,top_p=.95,top_k=20,full_schedule_steps=64,
                 root=str(a.root),output=str(a.output),cpu_receipt=(a.root/'.stage1-cpu.json').is_file())
@@ -171,6 +171,30 @@ def summary(a,k,path):
                 require(v['ledger'][0]['reused']==128 and v['ledger'][1]['physical']==128,'I-SDPO provenance')
             if u<n or (k in ('m1','m1-f') and not all(m['actions'].get(z) for z in ('GRPO','OPSD'))):r['status']='NOT_COVERED'
     return r
+def account(state):
+    stages=dict(state["stages"])
+    if "boundary_stage" in state and stages.get(ISD,{}).get("batches",0)<1:
+        stages[ISD]=state["boundary_stage"]
+    for k in METHODS:
+        row=stages.get(k,{})
+        require(0<=row.get("updates",0)<=row.get("batches",0)<=METHODS[k],"budget overrun")
+    state["batches_committed"]=sum(z.get("batches",0) for z in stages.values())
+    state["updates_committed"]=sum(z.get("updates",0) for z in stages.values())
+    require(state["batches_committed"]<=6 and state["updates_committed"]<=6,"overrun")
+
+
+def released(probe, remaining, blocked):
+    # Only the post-exit NVML snapshot may settle. Never relaunch a job.
+    until=time.monotonic()+min(30,max(0,remaining()-12))
+    while True:
+        try:
+            return probe()
+        except blocked as exc:
+            if not str(exc).startswith('busy or low framebuffer ') or time.monotonic()+2>until:
+                raise
+            time.sleep(2)
+
+
 def perform(a,k,want,state,remaining):
     o=a.output;log=o/'logs';e=o/'evidence';stage=e/k;stage.mkdir()
     require(not (o/'STOP').exists(),'stopped')
@@ -181,7 +205,7 @@ def perform(a,k,want,state,remaining):
     # kbatctl detaches its own supervisor. The CLI waits for the verified terminal state.
     with (log/(k+'.out')).open('x') as out,(log/(k+'.err')).open('x') as err,(stage/'samples.jsonl').open('x') as sm:
         child=sp.Popen(cmd,stdout=out,stderr=err,stdin=sp.DEVNULL,start_new_session=True)
-        peaks={};path=None
+        peaks={};path=None;last_change=time.monotonic();last_size=-1
         while child.poll() is None:
             if (o/'STOP').exists() or remaining()<=85:stop_active(o)
             if remaining()<10:raise Blocked('deadline, supervisor has been asked to stop')
@@ -192,9 +216,22 @@ def perform(a,k,want,state,remaining):
                     path=safe(json.loads(lines[0])['attempt'])
                     require(path.is_relative_to(o/'runs'),'invalid child output')
                     state['current_log']=str(path/'console.log')
+            if path is not None:
+                size=(path/'console.log').stat().st_size
+                if size!=last_size:
+                    last_size=size;last_change=time.monotonic()
+                state['console_bytes']=size
+                st=path/'status.json'
+                if st.exists() and time.time()-load(st)['heartbeat']>90:
+                    (o/'STOP').touch();stop_active(o);state['error']='stale supervisor heartbeat'
             state.update(remaining_seconds=int(remaining()),heartbeat=time.time());dump(o/'status.json',state)
             try:
                 v=sample(a,child.pid);print(json.dumps(v),file=sm,flush=True)
+                if any(v['gpu_mib'].values()) and v['gpu_mib']!=state.get('last_gpu_mib'):
+                    last_change=time.monotonic()
+                state.update(last_gpu_mib=v['gpu_mib'],quiet_seconds=int(time.monotonic()-last_change))
+                if state['quiet_seconds']>1200:
+                    (o/'STOP').touch();stop_active(o);state['error']='no device or log progress'
                 for label,val in [('train_mib',max(v['gpu_mib'][str(i)] for i in range(4))),('rollout_mib',max(v['gpu_mib'][str(i)] for i in range(4,8))),
                                   ('shm_gib',v['shm_bytes']/2**30),('pss_gib',v['pss_kib']/2**20 if v['pss_kib'] else None)]:
                     if val is not None:peaks[label]=max(peaks.get(label,0),val)
@@ -209,17 +246,20 @@ def perform(a,k,want,state,remaining):
     d=summary(a,k,path);d['peaks']=peaks;d['returncode']=child.returncode
     if (path/'gate.json').is_file() and k in GATES:dump(stage/'gate.json',load(path/'gate.json'))
     if (path/'released.json').is_file():dump(stage/'released.json',load(path/'released.json'))
-    dump(stage/'result.json',d)
+    # Commit accounting before probing release. A post-exit NVML exception
+    # must not erase a controller-verified transaction.
+    d['released']=False
+    state['stages'][k]=d
+    account(state)
+    dump(stage/'result.json',d);dump(o/'status.json',state)
     require(child.returncode==0 or d['status']!='SUCCEEDED','unconfirmed launcher exit')
-    dump(stage/'after.json',resources(a,want))
+    dump(stage/'after.json',released(lambda:resources(a,want),remaining,Blocked))
     d['released']=True;dump(stage/'result.json',d)
     return d
 def finish(a,s):
     o=a.output
     s.update(ended=time.time(),seconds=time.monotonic()-s['start_monotonic'])
-    s['batches_committed']=sum(v.get('batches',0) for v in s['stages'].values())
-    s['updates_committed']=sum(v.get('updates',0) for v in s['stages'].values())
-    require(s['batches_committed']<=6 and s['updates_committed']<=6,'overrun')
+    account(s)
     dump(o/'status.json',s);dump(o/'GPU_RUNTIME_RESULTS.json',s)
     with (o/'GPU_MEMORY_AND_SPEED.csv').open('x') as f:
         w=csv.writer(f);w.writerow('stage status seconds batches updates rollout_s update_s train_mib rollout_mib pss_gib shm_gib released'.split())
@@ -266,7 +306,9 @@ def transaction(a,p,cpu,want):
             a.output=Path(str(o)+".return")
             a.output.mkdir(mode=0o700,exist_ok=False)
             journal.put(split.HOME/"resumed",dict(receipt=a.lab_receipt,point=anchor["point"]),True)
-            split.isolate(o,[t,BASE,KIT,split.HOME,a.output,a.lab_copy])
+            cache=a.output/".compiler"
+            cache.mkdir(mode=0o700)
+            split.isolate(o,[t,BASE,KIT,split.HOME,a.output,a.lab_copy],cache)
             o=a.output
         else:
             budget_doc=split.create(split.HOME,a.smoke_id,t,o,CURRENT,a.max_seconds,json.loads(json.dumps(want)))
@@ -281,6 +323,7 @@ def transaction(a,p,cpu,want):
                  start_monotonic=budget_doc["start_monotonic"],deadline=budget_doc["deadline"],max_seconds=budget_doc["max_seconds"])
         remaining=lambda:min(s["deadline"]-time.time(),s["max_seconds"]+s["start_monotonic"]-time.monotonic())
         if second:
+            s["boundary_stage"]=previous[ISD]
             s.update(original_output=budget_doc["out"],point=anchor["point"],receipt=a.lab_receipt,restore=str(a.lab_copy),
                      stages={k:r for k,r in previous.items() if k!=ISD})
     signal.signal(signal.SIGHUP,signal.SIG_IGN)

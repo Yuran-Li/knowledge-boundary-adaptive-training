@@ -18,6 +18,8 @@ if __name__ == "__main__":
         and o["model"] == "qwen3-4b"
     )
     os.environ["KBAT_1024_MODEL"] = o["model"]
+    from portable.handoff_wait import install
+    install("native")
     from src.kbat.baseline import runtime
     from research.worker_hook import attach
 

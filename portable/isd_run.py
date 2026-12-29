@@ -33,6 +33,12 @@ def run(root,attempt,opts):
     require(readcheck(root,tree)['code']==rev,'invalid target plan')
     dump(attempt/'binding.json',dict(revision=rev,root=str(root),ids=opts['ids'],seal=sealed(tree,rev,smoke)))
     device=env(root,attempt,opts['ids'])
+    if opts.get("split") == "second":
+        cache = safe(Path(opts["output"]) / ".compiler")
+        require(cache.is_dir() and attempt.is_relative_to(cache.parent), "missing isolated cache")
+        device.update(XDG_CACHE_HOME=str(cache), VLLM_CACHE_ROOT=str(cache/"vllm"),
+                      TRITON_CACHE_DIR=str(cache/"jit"), TORCHINDUCTOR_CACHE_DIR=str(cache/"torch"),
+                      CUDA_CACHE_PATH=str(cache/"cuda"))
     device.update(KBAT_STAGE0C_JOB=opts['token'],KBAT_ASSIGNED=','.join(opts['ids']),KBAT_CHUNK='128',KBAT_WAVE='16')
     cpu=dict(device,CUDA_VISIBLE_DEVICES='',NVIDIA_VISIBLE_DEVICES='void')
     def spawn(cmd,host=False):

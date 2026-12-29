@@ -6,6 +6,12 @@ from foundation import require,source,sha,uid,dump,load,Q,COMMIT,checked,safe
 from checkpoint import validate,verify_tensors
 from limits import budget
 
+# spawn re-imports this entry for the vLLM engine before unpickling its target.
+if __name__ == "__mp_main__" and os.environ.get("KBAT_ENGINE_CHILD") == "1":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from src.kbat.engine import compatibility
+    compatibility()
+
 def receipt(plan,dest,lim,first,second):
     from src.kbat.baseline.state import schedule
     from src.kbat.baseline.core import cfg
@@ -76,6 +82,8 @@ def evaluate(doc,method):
                 views={str(k):v['row'] for k,v in scores.items()})
 
 def main():
+    from portable.handoff_wait import install
+    install(sys.argv[2])
     from src.kbat.baseline.core import plan,integrity,cfg,private
     from src.kbat.baseline.execution import prepare,execute
     from src.kbat.common import ROOT

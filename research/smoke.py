@@ -32,7 +32,7 @@ def validate(o, c):
             else limits(o["method"])
         )
         and o["platform"] == "vast"
-        and 0 < o["timeout"] <= 7200
+        and 0 < o["timeout"] <= 3600
         and o["plan_sha"] == digest(c)
         and c["recipe"]["steps"] == 64
         and o["ids"] == list("01234567"),
@@ -82,12 +82,15 @@ def bounded(attempt, o):
     (BASE / "runs").mkdir(exist_ok=True)
     write(BASE / "runs/smoke-limits.json", o["limits"], True)
     for stage in ("bounded", "reload", "eval"):
+        started=time.monotonic()
+        write(attempt/(stage+".start.json"),dict(time=time.time()),True)
         check(not (attempt / "STOP").exists(), "stopped")
         subprocess.run(
             [sys.executable, "-IB", BASE / "portable/job.py", attempt, stage],
             cwd=BASE,
             check=True,
         )
+        write(attempt/(stage+".end.json"),dict(time=time.time(),seconds=time.monotonic()-started),True)
     result = read(attempt / "metrics.json")
     check(
         result["commit"] == o["commit"]
@@ -102,7 +105,7 @@ def child(root, out, method, timeout, execute, parent_commit, kit):
     os.environ["KBAT_DATA_ROOT"] = str(root / "stage0c/private")
     src = source.inspect()
     check(
-        src["commit"] == parent_commit and 0 < timeout <= 7200,
+        src["commit"] == parent_commit and 0 < timeout <= 3600,
         "moved checkout or timeout",
     )
     cfg = records.config(Q, method, "level1", "vast")

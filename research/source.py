@@ -7,10 +7,10 @@ from .records import CFG
 
 OLD_KIT = "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
 CLEAN_KIT = "36f04434afb899e2499cc131349d14ac70935bb015faa9289ea33bda25d1d0c3"
-ADA_KIT = "b391043dc939d7e5847b537e066c4cde7bf6c21bed2d21d76573a8b46b2a3c3e"
-ADA_TOOLS = "6a8eac426366c3ffd5f27231f91bc4373392374a6a12d7adcd27a4279b8a8ff7"
+ADA_KIT = "e1d6efc0c3b600d44f23cf61b5664bcf88c84719038859312f1a51f29e7e394c"
+ADA_TOOLS = "4bcdba31aaead1600636d02700f42a6791b5f534628faaa71a1c0f68f6f71207"
 LAYER_PAIRS = {
-    ADA_TOOLS: "596abd59e6a8542a57ae519a786e71d347174f2656ca64c9dd3777a0651e3745",
+    ADA_TOOLS: "52561d23e4205d073ce1e6c7b0338750a7fbe499b8c8334ae727395a28e94e99",
     "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea": "fc2d6e3e5c2a272d7e5d0450c05840550e5e996c169dc856c9a307924326d898",
     "d87cbab11001009f25d246432cdca31ed09d50f0af52f2c8c75b81ac1fc94ba2": "1df6d086b71667daea795eb614d3487d944f8144841e8bce8b8a8731f4c18ab8",
 }
@@ -151,7 +151,7 @@ def compatible(target, kit):
     expected = {
         OLD_KIT: sha(ROOT / "research/stage1/cpu.sh"),
         CLEAN_KIT: "963e4537b707280b740d36e52cae1a256c1a559b00788510d71321accdb76912",
-        ADA_KIT: "5a21b53216104a5464ae71b65e22ed7f78731594472fc64b7b2f314041ea4057",
+        ADA_KIT: "15fd1dfdd74918e9ed59e0bb3e92a118dc38d26091eefcca067fb3531c3cdb23",
     }
     check(sha(kit / "cpu.sh") == expected[kit_hash], "stage1 CPU issuer mismatch")
     early = (sha(ROOT / "research/stage1/preflight.py") if kit_hash == ADA_KIT else
