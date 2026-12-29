@@ -58,6 +58,11 @@ def run(root,attempt,opts):
         pre['direct']['error']<=3e-7+.03*pre['direct']['reference_norm'] and pre['probability_max_error']<.8 and pre['probability_mean_error']<.16,
         'insufficient real stress evidence')
     if not opts['resume']:shutil.copyfile(x/'PREFLIGHT.json',x/'first-target-preflight.json')
+    if opts.get("continuity",{}).get("restore"):
+        # Stage data only after a clean make(), seal and fresh stress. Never reuse device tickets.
+        step([Path(__file__).resolve().parents[1]/'research/continuity.py','install-isd','--attempt',attempt],True)
+        if not (d/'commit-064.json').exists():require(readcheck(root,tree,'state')['status']=='CPU_PASS','restored transactions')
+        step([Path(__file__).resolve().parents[1]/'research/continuity.py','install-tail','--attempt',attempt],True)
     if smoke:cpu['KBAT_BOUNDED_BATCHES']=str(min(lim['batches'],(lim['generations']-1)//128))
     peer=spawn([x/'train_score.py'],True)
     step([Path(__file__).with_name('isd_device.py'),attempt,'bounded' if smoke else 'formal'],peer=peer)
@@ -107,7 +112,7 @@ def run(root,attempt,opts):
     # Same Level 1 scope as the Lab controller, without its daemon or retry loop.
     peer=spawn([x/'level1.py','score',ARM],True)
     for stage in ('omni','first','rest'):
-        step([x/'level1.py','generate',ARM,stage],peer=peer)
+        if not (opts.get('continuity') and (x/'eval'/ARM/(stage+'.done')).exists()):step([x/'level1.py','generate',ARM,stage],peer=peer)
         if stage=='omni':
             flash=x/'eval'/ARM/'flash.json';until=time.monotonic()+14400
             while not flash.exists():

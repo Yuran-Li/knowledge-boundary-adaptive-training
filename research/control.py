@@ -13,6 +13,7 @@ from src.kbat.common import check, read, write, sha, digest
 def parse(argv):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     sub = p.add_subparsers(dest="op", required=True)
+    p.epilog = "See ./kbatctl backup --help and ./kbatctl recover --help for opt-in durable jobs."
     actions = "methods models config plan train eval resume cpu compat snapshot history list status progress logs stop pause export import compare history-state preflight smoke"
     for op in actions.split():
         a = sub.add_parser(op, allow_abbrev=False)
@@ -85,6 +86,13 @@ def parse(argv):
             a.add_argument("--timeout", type=int, default=86400)
         if op in ("train", "resume", "eval", "preflight", "smoke"):
             a.add_argument("--confirm-exclusive-gpu", action="store_true")
+        if op == "train":
+            a.add_argument("--export-root", type=Path)
+            a.add_argument("--include-eval", action="store_true")
+            a.add_argument("--instance")
+            a.add_argument("--generation")
+            a.add_argument("--restore", type=Path)
+            a.add_argument("--receipt")
         if op == "eval":
             a.add_argument("--manifest", type=Path, required=True)
         if op == "smoke":
@@ -194,6 +202,83 @@ def check_request(m, request):
 
 
 def dispatch(a, m):
+    continuity = None
+    if a.op == "train" and any(
+        (a.export_root, a.instance, a.generation, a.restore, a.receipt, a.include_eval)
+    ):
+        from research import bridge, journal
+
+        check(
+            a.export_root
+            and a.instance
+            and a.generation
+            and bool(a.restore) == bool(a.receipt),
+            "supply export-root, instance, generation and paired restore/receipt",
+        )
+        parent = None
+        if a.restore:
+            from research.worker_hook import stamp
+
+            check(
+                journal.sha(a.restore / "RESTORED") == journal.h(a.receipt),
+                "restore receipt",
+            )
+            state = journal.get(a.restore / "RESTORED")
+            old = state["manifest"]["identity"]
+            check(
+                old["scope"] == "formal"
+                and old["method"] == m["method"]
+                and not state["manifest"]["inflight"],
+                "wrong method, smoke or inflight",
+            )
+            m["id"] = r.valid(old["run"])
+            parent = journal.h(state["point"])
+            check(
+                stamp(old)
+                == stamp(bridge.identity(m, a.instance, a.generation, parent))
+                and a.generation != old["generation"],
+                "config, budget, generation or source changed",
+            )
+            if a.execute_formal:
+                from research.continuity import probe, audit_import
+
+                audit_import(a.restore, a.receipt)
+                auth = journal.get(a.restore / "TAKEOVER")
+                check(
+                    (
+                        auth["receipt"],
+                        auth["instance"],
+                        auth["generation"],
+                        auth["parent"],
+                    )
+                    == (a.receipt, a.instance, a.generation, parent)
+                    and auth["fence"] in ("local", "retired", "fork"),
+                    "separate permit required",
+                )
+                if auth["fence"] == "local":
+                    v = probe(Path(auth["prior"]))
+                    check(
+                        v["decision"] == "INACTIVE"
+                        and not v["inflight"]
+                        and v["batches"] == state["manifest"]["batch"],
+                        "source resumed or changed",
+                    )
+        identity = bridge.identity(m, a.instance, a.generation, parent)
+        export = a.export_root / m["id"] / a.instance / a.generation
+        check(
+            not export.exists()
+            and not export.is_relative_to(a.store)
+            and not a.store.is_relative_to(a.export_root),
+            "separate new export required",
+        )
+        continuity = dict(
+            include_eval=a.include_eval,
+            identity=identity,
+            identity_sha=digest(identity),
+            export=str(export),
+            restore=str(a.restore) if a.restore else None,
+            receipt=a.receipt,
+        )
     key = m["id"]
     resume = a.op == "resume"
     job = a.store / "jobs" / key
@@ -202,9 +287,15 @@ def dispatch(a, m):
     method = m["method"]
     site = m["server"]
     if not a.execute_formal:
-        return dict(status="DRY_RUN", run=False, experiment=m)
+        return dict(
+            status="DRY_RUN",
+            run=False,
+            experiment=m,
+            **({"continuity": continuity} if continuity else {})
+        )
     if resume:
         prev = read(job / "launch.json")
+        check("continuity" not in prev, "use verified recovery in a fresh generation")
         root = Path(prev["root"])
         check(
             prev["python"] == sys.executable
@@ -237,6 +328,20 @@ def dispatch(a, m):
                 check(
                     Path(sys.prefix) == root / "runtime/env", "wrong Vast interpreter"
                 )
+        if continuity:
+            check(
+                Path(sys.prefix) == root / "runtime/env"
+                and a.kit
+                and sha(a.kit / "SHA256SUMS") == source.ADA_KIT,
+                "matching verified deployment required",
+            )
+            source.compatible(root, a.kit)
+            receipt = read(root / "v2-cpu" / (m["source"]["commit"] + ".json"))
+            check(
+                sha(receipt["path"]) == receipt["sha256"]
+                and read(receipt["path"])["status"] == "CPU_PASS",
+                "current CPU ticket required",
+            )
         source.inspect()
         job.mkdir(parents=True, exist_ok=False)
         check(source.snapshot(code) == m["source"], "changed commit")
@@ -290,6 +395,22 @@ def dispatch(a, m):
         if a.op == "eval":
             prev.update(manifest=str(a.manifest), manifest_sha=sha(a.manifest))
             proof(code, a.manifest)
+        if continuity:
+            from research import journal
+
+            if a.restore:
+                journal.put(
+                    a.restore / "CLAIMED",
+                    dict(generation=a.generation, job=str(job)),
+                    True,
+                )
+            export.mkdir(parents=True, exist_ok=False)
+            prev["continuity"] = continuity
+            journal.put(
+                export / "IDENTITY",
+                dict(identity=identity, expected=digest(identity)),
+                True,
+            )
         write(job / "experiment.json", m, True)
         write(job / "launch.json", prev, True)
     check_request(m, prev)
@@ -305,7 +426,12 @@ def dispatch(a, m):
     import cli
 
     check(cli.launch(root, job, op, True) == 0, "launch failed")
-    return dict(id=key, source=m["source"], status="SUBMITTED")
+    return dict(
+        id=key,
+        source=m["source"],
+        status="SUBMITTED",
+        **({"continuity": continuity} if continuity else {})
+    )
 
 
 def proof(code, manifest):

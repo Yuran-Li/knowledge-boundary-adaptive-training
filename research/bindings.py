@@ -3,6 +3,7 @@
 import hashlib, json
 from pathlib import Path
 
+CONTINUITY = "081610b514fb152bc11a59599bbc2563f61f2b8f689a69c94ef70978cbe34b7c"
 PIN_LOCK = "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834"
 PIN_COMPAT = "42d42daa6002ab9ad2b682f7c1efc4a30825b32c276cb67beba54a095ec9c1c5"
 BINDING = "83521939c135c02154a9408d1a7f9b5c7b0187ce8e41e460477d5eb3fe17a98d"
@@ -26,7 +27,15 @@ def check_files(root):
     old = load("configs/research/pin-a266b78.lock.json", PIN_LOCK)
     prior = load("configs/research/pin-a266b78.compatibility.json", PIN_COMPAT)
     v = load("configs/research/grpo-v2.lock.json", BINDING)
-    for name, h in v.items():
+    overlay = load("configs/research/continuity.lock.json", CONTINUITY)
+    allowed = {
+        "research/control.py",
+        "research/job.py",
+        "portable/isd_run.py",
+        "portable/isd_device.py",
+    }
+    require(set(overlay) & set(v) == allowed, "infrastructure overlay scope")
+    for name, h in (v | overlay).items():
         f = root / name
         require(
             f.is_file()

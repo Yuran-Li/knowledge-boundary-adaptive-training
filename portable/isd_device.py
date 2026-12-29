@@ -77,13 +77,22 @@ def main():
         os.environ['CUDA_VISIBLE_DEVICES']=o['ids'][0]
         evaluate(a,tree,o);return
     h.guard_train(ARM)
+    if o.get('continuity',{}).get('restore') and (train(tree)/'complete.json').is_file():
+        require(not smoke,'formal checkpoint required')
+        h.publish(ARM)
+        dump(a/'model.json',load(c.ck(ARM)/'snapshot.json'))
+        return
     if smoke:
         from src.kbat import stage0d_limited as rt
         require(not o['resume'] and load(x/'smoke-budget.json')==o['limits'],'smoke limit drift')
     else:
         os.environ['KBAT_PAUSE_REQUEST']=str(a/'PAUSE_REQUEST')
         from src.kbat import stage0d_formal as rt
-    resume=o['resume'] or phase=='reload'
+    if o.get('continuity'):
+        require(not smoke and o['formal'],'no smoke promotion')
+        import runpy
+        runpy.run_path(str(Path(__file__).resolve().parents[1]/'research/worker_hook.py'))['attach'](rt,o['continuity'])
+    resume=o['resume'] or phase=='reload' or bool(o.get('continuity',{}).get('restore'))
     c.event('training_start',arm=ARM,cards=o['ids'],mode=phase,wait_s=0,attempt=a.name)
     with Monitor('train-'+ARM):
         result=rt.launch(c.plan(ARM),ID+'-'+ARM,resume)

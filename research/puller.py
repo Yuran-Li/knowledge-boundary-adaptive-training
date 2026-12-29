@@ -1,0 +1,469 @@
+"""Lab puller. OpenSSH batch SFTP only, never run a remote command."""
+
+from . import journal as j
+from pathlib import Path
+import os, time, sys, subprocess as sp, tempfile, re, shutil, signal, contextlib, hashlib
+from src.kbat.common import check, digest
+
+
+def settings(p):
+    p = j.file(p)
+    check(
+        p.stat().st_uid == os.getuid() and p.stat().st_mode & 0o077 == 0,
+        "config must be private",
+    )
+    c = j.get(p)
+    j.h(c["identity"])
+    for k in ["run", "instance", "generation"]:
+        j.name(c[k])
+    d = j.direct(c["vault"]) / c["run"] / c["instance"] / c["generation"]
+    check(not p.is_relative_to(d), "config inside archive")
+    if c["mode"] == "local":
+        source = j.direct(c["source"])
+        check(not source.is_relative_to(d) and not d.is_relative_to(source), "overlap")
+    else:
+        check(c["mode"] == "sftp", "transport")
+        ssh(c)
+    return c, d
+
+
+def ssh(c):
+    for k in ["key", "known_hosts"]:
+        f = j.file(c[k])
+        check(
+            f.stat().st_uid == os.getuid()
+            and not f.stat().st_mode & 0o077
+            and re.fullmatch(r"/[A-Za-z0-9_./-]+", str(f)),
+            "private identity/host file",
+        )
+    check(
+        re.fullmatch("[A-Za-z0-9][A-Za-z0-9.-]*", c["host"])
+        and re.fullmatch("[A-Za-z_][A-Za-z0-9_-]*", c["user"])
+        and 1 <= c["port"] <= 65535,
+        "remote identity",
+    )
+    check(
+        re.fullmatch(r"/[A-Za-z0-9._/-]+", c["source"]) and ".." not in c["source"],
+        "remote path",
+    )
+    return [
+        "/usr/bin/sftp",
+        "-q",
+        "-F",
+        "/dev/null",
+        "-b",
+        "-",
+        "-P",
+        str(c["port"]),
+        "-i",
+        c["key"],
+        "-oBatchMode=yes",
+        "-oIdentitiesOnly=yes",
+        "-oIdentityAgent=none",
+        "-oForwardAgent=no",
+        "-oStrictHostKeyChecking=yes",
+        "-oUpdateHostKeys=no",
+        "-oGlobalKnownHostsFile=/dev/null",
+        "-oUserKnownHostsFile=" + c["known_hosts"],
+        "-oConnectTimeout=15",
+        "-oServerAliveInterval=20",
+        "-oServerAliveCountMax=3",
+        c["user"] + "@" + c["host"],
+    ]
+
+
+def sftp(c, commands, limit):
+    cmd = [
+        "/usr/bin/prlimit",
+        "--fsize=" + str(limit) + ":" + str(limit),
+        "--",
+        *ssh(c),
+    ]
+    proc = sp.Popen(
+        cmd,
+        stdin=sp.PIPE,
+        stdout=sp.DEVNULL,
+        stderr=sp.DEVNULL,
+        start_new_session=True,
+        env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+    )
+    try:
+        proc.communicate(("\n".join(commands) + "\n").encode(), timeout=1800)
+    except BaseException:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        raise
+    check(proc.returncode == 0, "SFTP failure, check pinned host/auth/path or retry")
+
+
+def quoted(p):
+    check(
+        re.fullmatch(r"/[A-Za-z0-9_./-]+", str(p)) and ".." not in str(p),
+        "unsafe SFTP argument",
+    )
+    return str(p)
+
+
+def receive(c, pairs, limit):
+    if c["mode"] == "sftp":
+        cmds = []
+        for key, p in pairs:
+            if p.exists():
+                j.file(p)
+            cmds.append("get -af " + quoted(Path(c["source"]) / key) + " " + quoted(p))
+        sftp(c, cmds, limit)
+    else:
+        for key, p in pairs:
+            src = j.file(Path(c["source"]) / key)
+            check(src.stat().st_size <= limit, "oversize")
+            off = j.file(p).stat().st_size if p.exists() else 0
+            with src.open("rb") as f, p.open("ab") as g:
+                f.seek(off)
+                shutil.copyfileobj(f, g, 1 << 20)
+                g.flush()
+                os.fsync(g.fileno())
+
+
+def meta(c, d, key):
+    with tempfile.TemporaryDirectory(dir=d) as tmp:
+        p = Path(tmp) / "value"
+        receive(c, [(key, p)], j.META)
+        return j.raw(p)
+
+
+def observe(c, d):
+    head = j.h(j.parse(meta(c, d, "HEAD"))["point"])
+    b = meta(c, d, "points/" + head + "/manifest.json")
+    check(digest(b) == head, "unstable head")
+    m = j.validate(j.parse(b))
+    check(
+        digest(m["identity"]) == c["identity"]
+        and all(m["identity"][k] == c[k] for k in ("instance", "generation", "run")),
+        "source identity changed",
+    )
+    return head, m
+
+
+def status(d):
+    s = j.get(d / "status") if (d / "status").exists() else {}
+    now = time.time()
+    a = []
+    key = j.pointer(d)
+    m = j.loadpoint(d, key) if key else None
+    n = m["batch"] if m else 0
+    gap = s.get("observed", 0) - n
+    if gap > 4:
+        a.append("LAG_OVER_4")
+    if m and m["phase"] == "archived":
+        try:
+            j.verify(d, key, s["identity"], deep=False)
+        except Exception:
+            a.append("ARCHIVE_DAMAGED")
+    if s.get("last_error") or now - s.get("observed_at", 0) > 180:
+        a.append("OFFLINE_OR_STALE")
+    if (
+        s.get("head") != key
+        and now - s.get("last_success", s.get("first_seen", 0)) > 1800
+    ):
+        a.append("NEW_UNVERIFIED_30M")
+    if (d / "daemon.json").exists():
+        heart = j.get(d / "daemon.json")
+        if now - heart["at"] > 150 and heart["state"] != "STOPPED":
+            a.append("STALE_DAEMON")
+        s["daemon"] = heart
+    if d.exists() and shutil.disk_usage(d).free < 30 << 30:
+        a.append("LOW_SPACE")
+    return dict(
+        s,
+        verified=n,
+        gap=gap,
+        alerts=a,
+        point=key,
+        terminal=(
+            "LAB_VERIFIED"
+            if m and m["phase"] == "archived" and key == s.get("head") and not a
+            else "ARCHIVE_PENDING"
+        ),
+    )
+
+
+def due(s, m, key, now):
+    if s.get("verified_head") == key:
+        return False
+    return (
+        not s.get("verified_head")
+        or m["phase"] in ("trained", "archived", "paused", "exit")
+        or m["batch"] - s.get("batch", 0) >= 4
+        or now - s.get("last_success", 0) >= 1800
+        or (m["phase"] in ("log", "evaluation") and now - s.get("last_log", 0) >= 300)
+    )
+
+
+def pull(c, d, force=False, probe=False):
+    with j.locked(d / "pull.lock"):
+        t = time.time()
+        s = j.get(d / "status") if (d / "status").exists() else {"first_seen": t}
+        check(
+            s.get("identity", c["identity"]) == c["identity"],
+            "different identity at vault",
+        )
+        s.update(
+            identity=c["identity"],
+            payload=0,
+            skipped=0,
+            remaining=0,
+            reused_partial=0,
+            rate=0,
+            eta=None,
+        )
+        try:
+            key, m = observe(c, d)
+            s.update(
+                observed_at=time.time(),
+                observed=m["batch"],
+                head=key,
+                phase=m["phase"],
+                last_error=None,
+            )
+            j.put(d / "status", s)
+            if probe or (not force and not due(s, m, key, t)):
+                return status(d)
+            prior = j.pointer(d)
+            if prior == key:
+                if force:
+                    j.verify(d, key, c["identity"])
+                s.update(
+                    last_success=time.time(),
+                    batch=m["batch"],
+                    verified_head=key,
+                    retries=0,
+                )
+                j.put(d / "status", s)
+                return status(d)
+            pending = []
+            k = key
+            wanted = {}
+            while k != prior:
+                check(k and len(pending) < 1024, "missing parent or foreign fork")
+                b = meta(c, d, "points/" + k + "/manifest.json")
+                check(
+                    digest(b) == k
+                    and meta(c, d, "points/" + k + "/COMPLETE") == j.encode(k),
+                    "incomplete source",
+                )
+                v = j.validate(j.parse(b))
+                check(digest(v["identity"]) == c["identity"], "parent identity")
+                pending.append((k, v))
+                for a, size in v["files"].values():
+                    check(wanted.setdefault(a, size) == size, "inconsistent size")
+                check(
+                    len(wanted) <= 200000 and sum(wanted.values()) <= j.LIMIT,
+                    "excessive inputs",
+                )
+                k = v["parent"]
+            known = set()
+            if prior:
+                # Only reuse material previously verified in this vault. Check storage stamps.
+                for parent in j.chain(d, prior):
+                    for a, size in j.loadpoint(d, parent)["files"].values():
+                        o = j.file(j.obj(d, a))
+                        st = o.stat()
+                        check(st.st_size == size, "lost parent object")
+                        if a not in known and st.st_ctime > s.get("last_success", 0):
+                            check(j.sha(o) == a, "changed parent")
+                        known.add(a)
+            todo = []
+            j.mkdir(d / "objects")
+            j.mkdir(d / "partial")
+            for a, size in wanted.items():
+                o = j.obj(d, a)
+                if o.exists():
+                    check(
+                        j.file(o).stat().st_size == size
+                        and (a in known or j.sha(o) == a),
+                        "corrupt existing object",
+                    )
+                    s["skipped"] += size
+                    continue
+                p = d / "partial" / a
+                off = j.file(p).stat().st_size if p.exists() else 0
+                check(off <= size, "oversized partial")
+                s["reused_partial"] += off
+                s["remaining"] += size - off
+                todo.append((a, p, off, size))
+            check(
+                shutil.disk_usage(d).free > s["remaining"] + (128 << 20),
+                "insufficient vault space",
+            )
+            for start in range(0, len(todo), 64):
+                group = todo[start : start + 64]
+                try:
+                    items = [
+                        ("objects/" + a, p)
+                        for a, p, off, size in group
+                        if off < size or not p.exists()
+                    ]
+                    if items:
+                        receive(c, items, max(size for a, p, off, size in group))
+                finally:
+                    for a, p, off, size in group:
+                        if p.exists():
+                            amt = j.file(p).stat().st_size - off
+                            s["payload"] += amt
+                            s["remaining"] -= amt
+                    s["rate"] = round(s["payload"] / max(time.time() - t, 0.001), 1)
+                    s["eta"] = (
+                        round(s["remaining"] / s["rate"], 1) if s["rate"] else None
+                    )
+                    j.put(d / "status", s)
+                for a, p, off, size in group:
+                    check(j.file(p).stat().st_size == size, "incomplete transfer")
+                    if j.sha(p) != a:
+                        p.rename(p.with_suffix(".bad-" + str(time.time_ns())))
+                        raise ValueError("payload checksum " + a)
+                    with p.open("rb") as f:
+                        os.fsync(f.fileno())
+                    p.rename(j.obj(d, a))
+                j.fs(d / "objects")
+            for k, v in reversed(pending):
+                check(j.publish(d, v, "STAGED") == k, "manifest mismatch")
+            j.verify(d, key, c["identity"], known=known)
+            if m["phase"] == "archived":
+                # A closing acknowledgement always includes a fresh full read.
+                j.verify(d, key, c["identity"], deep=False)
+            check(
+                meta(c, d, "points/" + key + "/manifest.json") == j.encode(m),
+                "remote revision changed",
+            )
+            for k, v in reversed(pending):
+                j.put(d / "verified-parents" / k, dict(parent=v["parent"]))
+            j.put(d / "VERIFIED", dict(point=key, batch=m["batch"], at=time.time()))
+            s.update(
+                last_success=time.time(),
+                last_log=time.time(),
+                batch=m["batch"],
+                verified_head=key,
+                retries=0,
+            )
+            j.put(d / "status", s)
+            return status(d)
+        except Exception as e:
+            s.update(
+                last_error=str(e)[:280],
+                retries=s.get("retries", 0) + 1,
+                failed_bytes=s.get("failed_bytes", 0) + s["payload"],
+            )
+            j.put(d / "status", s)
+            raise
+
+
+def select(d, key=None, expected=None):
+    k = j.pointer(d)
+    failed = []
+    initial = None
+    check(k, "no VERIFIED pointer")
+    while k:
+        try:
+            m = j.loadpoint(d, k)
+            if initial is None:
+                initial = m["batch"]
+            if key is None or k == key:
+                m, files = j.verify(d, k, expected)
+                return k, m, files, failed
+        except Exception as e:
+            if key:
+                raise
+            failed.append({"point": k, "reason": str(e)[:200]})
+        # A damaged manifest cannot supply its own parent. Use the independent local ledger.
+        try:
+            k = j.loadpoint(d, k)["parent"]
+        except Exception:
+            k = j.get(d / "verified-parents" / k)["parent"]
+    raise ValueError("no verified ancestor " + str(failed[:3]))
+
+
+def service(config, op):
+    c, d = settings(config)
+    if op == "status" and not d.exists():
+        return dict(terminal="ARCHIVE_PENDING", alerts=["NEVER_STARTED"])
+    j.mkdir(d)
+    check(
+        d.stat().st_uid == os.getuid() and d.stat().st_mode & 0o077 == 0,
+        "vault must be private",
+    )
+    if op == "status":
+        return status(d)
+    if op in ("once", "flush", "test"):
+        return pull(c, d, op != "test", op == "test")
+    if op in ("pause", "stop", "unpause"):
+        j.put(d / "control", op)
+        return op
+    if op == "start":
+        with j.locked(d / "launch.lock"):
+            with j.locked(d / "daemon.lock"):
+                pass
+            j.put(d / "control", "unpause")
+            with (d / "daemon.log").open("ab") as log:
+                p = sp.Popen(
+                    [
+                        sys.executable,
+                        "-IB",
+                        str(Path(__file__).with_name("continuity.py")),
+                        "daemon",
+                        "--config",
+                        str(config),
+                    ],
+                    start_new_session=True,
+                    stdin=sp.DEVNULL,
+                    stdout=log,
+                    stderr=log,
+                    close_fds=True,
+                )
+            for _ in range(100):
+                if p.poll() != None:
+                    raise ValueError("daemon startup failed")
+                if (d / "daemon.json").exists() and j.get(d / "daemon.json")[
+                    "pid"
+                ] == p.pid:
+                    return status(d)
+                time.sleep(0.1)
+            raise ValueError("daemon startup timeout")
+    check(op == "daemon", "unknown action")
+    with j.locked(d / "daemon.lock"):
+
+        def pulse(state):
+            j.put(d / "daemon.json", dict(at=time.time(), pid=os.getpid(), state=state))
+
+        import threading
+
+        done = threading.Event()
+
+        def tick():
+            while not done.wait(20):
+                pulse("TRANSFER" if j.get(d / "control") != "pause" else "PAUSED")
+
+        heartbeat = threading.Thread(target=tick, daemon=True)
+        heartbeat.start()
+        interval = 60
+        deadline = 0
+        delay = 5
+        try:
+            while True:
+                cmd = j.get(d / "control")
+                if cmd == "stop":
+                    break
+                pulse("PAUSED" if cmd == "pause" else "RUNNING")
+                if cmd != "pause" and time.time() >= deadline:
+                    try:
+                        pull(c, d)
+                        deadline = time.time() + interval
+                        delay = 5
+                    except Exception:
+                        deadline = time.time() + delay
+                        delay = min(300, delay * 2)
+                time.sleep(2)
+        finally:
+            done.set()
+            heartbeat.join()
+            pulse("STOPPED")

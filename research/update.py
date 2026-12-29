@@ -98,6 +98,14 @@ def diff(a, b):
 
 
 def projection(a, b, changes):
+    if PIN == "a3a4e0eb3aa4687f339b3ad666784dd812eb38ae":
+        need(
+            not any(
+                k.startswith("stage1/") for items in changes.values() for k in items
+            ),
+            "changed fixed layer",
+        )
+        return None
     prefix = "stage1/"
     fixed = {
         prefix + k
@@ -140,7 +148,19 @@ def projection(a, b, changes):
     return "stage1/kit/isdpo/fresh.tar.zst"
 
 
+def choose_base(old):
+    global PIN, BASE_HASH
+    if (
+        sha(safe(old / "SHA256SUMS"))
+        == "bbdb7097d265c7886993306179ceb14a0e061dd38e5797b92a0cc9c2d9a74146"
+    ):
+        PIN = "a3a4e0eb3aa4687f339b3ad666784dd812eb38ae"
+        BASE_HASH = "bbdb7097d265c7886993306179ceb14a0e061dd38e5797b92a0cc9c2d9a74146"
+
+
 def make(old, new, out):
+    choose_base(old)
+    verify(old, BASE_HASH, PIN)
     need(not out.exists(), "delta path taken")
     a = parse(old, BASE_HASH)
     h = sha(new / "SHA256SUMS")
@@ -205,6 +225,7 @@ def idle(root):
 
 
 def deploy(op, old, store, root, checksum):
+    choose_base(old)
     need(op in ("apply", "rollback"), "bad operation")
     verify(HERE, str(checksum))
     meta = json.loads((HERE / "delta.json").read_bytes())

@@ -131,6 +131,21 @@ def main(attempt):
         env["runtime"] = c["execution_runtime"]
     if c["model"] == core.G:
         env["attention"] = "FLASH_ATTN"
+    ticket = o.get("continuity", {})
+    recovering = bool(ticket.get("restore"))
+    if recovering:
+        from research import bridge, journal
+
+        data = Path(ticket["restore"])
+        check(journal.sha(data / "RESTORED") == ticket["receipt"], "changed parent")
+        prev = journal.get(data / "RESTORED")["manifest"]["environment"]
+        for k in ("versions", "torch_cuda", "cuda", "architecture", "attention"):
+            check(prev[k] == env[k], "runtime change needs separate qualification " + k)
+        if prev["gpu"] != env["gpu"] or prev["driver"] != env["driver"]:
+            check(
+                journal.get(data / "TAKEOVER")["platform_review"],
+                "GPU or driver change needs explicit platform qualification",
+            )
     write(attempt / "environment.json", env, True)
     if site == "lab":
         write(attempt / "gate.json", dict(platform=site, assigned=ids), True)
@@ -149,9 +164,15 @@ def main(attempt):
                 ]
             )
     cmd = [sys.executable, "-IB", here / "scripts/kbat.py"]
+    handoff = False
     if o["operation"] == "train":
         p = core.plan(c["model"], c["method"], o["name"])
-        if o["resume"]:
+        if ticket:
+            cmd = [sys.executable, "-IB", here / "research/native_worker.py", attempt]
+        if recovering:
+            bridge.stage(Path(p["directory"]), None, o, p)
+            handoff = (Path(p["directory"]) / "complete.json").is_file()
+        if (o["resume"] or recovering) and not handoff:
             sys.path.insert(0, str(here / "portable"))
             from checkpoint import validate, verify_tensors
 
@@ -170,13 +191,50 @@ def main(attempt):
     else:
         check(sha(o["manifest"]) == o["manifest_sha"], "manifest changed")
         cmd += ["eval", "--model-manifest", o["manifest"], "--suite", o["suite"]]
-    cmd += ["--resume" if o["resume"] else "--execute", "--approved-gpu"]
+    cmd += ["--resume" if o["resume"] or recovering else "--execute", "--approved-gpu"]
     write(attempt / "command.json", list(map(str, cmd)), True)
     check(not (attempt / "STOP").exists(), "stop requested")
-    with (attempt / "result.json").open("x") as out:
-        sp.run(cmd, cwd=here, stdout=out, check=True)
+    if handoff:
+        from src.kbat.baseline.execution import status
+
+        result = status(p)
+        check(result["status"] == "COMPLETE", "invalid completed checkpoint")
+        write(attempt / "result.json", result["result"], True)
+    else:
+        with (attempt / "result.json").open("x") as out:
+            sp.run(cmd, cwd=here, stdout=out, check=True)
+    if ticket.get("include_eval"):
+        manifest = Path(p["directory"]) / "final/model.json"
+        args = [
+            sys.executable,
+            "-IB",
+            here / "scripts/kbat.py",
+            "eval",
+            "--model-manifest",
+            manifest,
+            "--suite",
+            o["suite"],
+            "--resume",
+            "--approved-gpu",
+        ]
+        write(attempt / "evaluation-command.json", list(map(str, args)), True)
+        with (attempt / "evaluation.out").open("x") as out:
+            sp.run(args, cwd=here, stdout=out, check=True)
+        report = read(attempt / "evaluation.out")
+        check(
+            report["generation_gaps"] == report["scoring_gaps"] == 0
+            and report["summary"],
+            "evaluation incomplete",
+        )
+        write(
+            attempt / "formal-result.json",
+            dict(weight_id=read(manifest)["weight_id"], report=report),
+            True,
+        )
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    from research.bridge import job
+
+    sys.exit(job(Path(sys.argv[1]), main))

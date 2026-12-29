@@ -7,6 +7,10 @@
 | `qwen3-4b` | `initial` 仅外评，`m1`、`m1-f`、`grpo` | 四个封存模型可回放 | 四个封存模型可回放 |
 | `gemma3-4b-it` | 同上 | 四个封存模型可回放 | 已有 L1 的 1,480 槽，另缺 22,568 槽 |
 
+## Vast 断点与 Lab 自动增量备份
+
+新实验可在 train 上显式指定 `--export-root`、`--instance`、`--generation`。Lab 使用 `./kbatctl backup --help`，核验、隔离恢复、接管使用 `./kbatctl recover --help`。先按[部署与恢复手册](docs/integration/VERIFIED_BACKUP_RESUME.md)检查连接、空间、身份、存活状态和许可。训练端不保存 Lab 凭据。普通训练及 smoke 不自动启动备份。旧 adapter 和旧版已暂停两批的 I-SDPO 不具备新版跨机清单。真实 SSH、换机和 GPU 续训均待验。
+
 ## Research v2 · 统一 GRPO
 
 四臂比较固定为 `grpo`、`m1`、`m1-f`、`isdpo-kbat`。四者的 Mixed 使用相同的 `kbat-grpo-v1`。旧命令 `isdpo` 始终指向仅中心化的 `isdpo-original-v1`，供独立复现。两版都从 B0 开始新实验，禁止跨臂加载训练状态。完整解仅供蒸馏教师使用。见 [方法对照](docs/integration/METHOD_COMPONENT_MATRIX.md)、[变更白名单](docs/integration/experiment_config_diff.md) 和 [目标端指令](docs/integration/STAGE1_CODEX_INSTRUCTIONS.md)。
