@@ -82,8 +82,9 @@ def main(attempt):
         KBAT_DEVICE_LOCKS=str(Path(o["assets"]) / "runs/locks"),
         PATH=str(Path(sys.executable).parent) + ":" + os.environ["PATH"],
     )
+    state = source.inspect()
     check(
-        source.inspect()["content"] == o["source"]
+        state["content"] == o["source"]
         and os.environ["CUDA_VISIBLE_DEVICES"] == ",".join(ids),
         "source or assignment drift",
     )
@@ -99,12 +100,36 @@ def main(attempt):
     if site == "vast" or isd:
         source.check_tools(root)
     if site == "vast":
-        if o["action"] == "smoke":
-            from research import accept
+        from research import runtime_policy, accept
 
-            accept.kitcheck(Path(o["gate_kit"]))
+        policy = runtime_policy.reviewed(root)
+        if o["action"] == "smoke" or policy:
+            kit = Path(o["gate_kit"])
+            accept.kitcheck(kit)
+        if policy:
+            source.check_layer_pair(root, kit)
+            accept.fixed_receipt(root)
+            cpu = accept.current_cpu(root, state)
+            runtime = cpu.get("cpu_runtime")
+            check(
+                runtime
+                and runtime["kit"] == source.ADA_KIT
+                and runtime["fixed"] == sha(root / ".stage1-cpu.json")
+                and cpu["dependency_scopes"] == accept.dependency_scopes(here),
+                "reviewed CPU qualification required",
+            )
+            runtime_policy.publish(
+                attempt / "runtime-cpu.json",
+                dict(files=runtime["files"], review=digest(policy)),
+            )
         sp.run(
-            ["/usr/bin/python3", "-IB", here / "research/target.py", attempt, "gate"],
+            [
+                "/usr/bin/python3",
+                "-IB",
+                here / "research/target.py",
+                attempt,
+                "reviewed-gate" if policy else "gate",
+            ],
             check=True,
         )
     if o["action"] == "smoke":

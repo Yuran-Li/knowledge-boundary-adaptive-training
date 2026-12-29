@@ -332,6 +332,9 @@ def transaction(a,p,cpu,want):
         for k in ((ISD,) if second else (*GATES,*p['methods'])):
             s.update(current=k,current_log=None,heartbeat=time.time());dump(o/'status.json',s)
             d=perform(a,k,want,s,remaining);s['stages'][k]=d
+            if k == 'preflight' and d['status'] == 'SUCCEEDED':
+                from research.runtime_gate import smoke_start
+                smoke_start(t, o, KIT/'portable', load(Path(d['attempt'])/'capacity.json'))
             dump(o/'status.json',s)
             if (o/'STOP').exists():s['status']='STOPPED';break
             if a.split_resume and k!=ISD and d["status"]=="NOT_COVERED" and d.get("released") and d.get("batches")==METHODS.get(k) and d.get("metrics",{}).get("status")=="GPU_SMOKE_PASS":continue

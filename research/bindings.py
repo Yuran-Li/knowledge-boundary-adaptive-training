@@ -3,6 +3,7 @@
 import hashlib, json
 from pathlib import Path
 
+RUNTIME = "25e5bfcaf0fc57e904cac586433621e485ee967eedc901baa2d061c92890ae39"
 CONTINUITY = "c689120bbebc0d60ebcb510dd70bdcee96f39b592a793f19d4bad9ff6f848adb"
 PIN_LOCK = "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834"
 PIN_COMPAT = "42d42daa6002ab9ad2b682f7c1efc4a30825b32c276cb67beba54a095ec9c1c5"
@@ -38,7 +39,25 @@ def check_files(root):
         "portable/isd_device.py",
     }
     require(set(overlay) & set(v) == allowed, "infrastructure overlay scope")
-    for name, h in (v | overlay).items():
+    runtime = load("configs/research/runtime.lock.json", RUNTIME)
+    require(
+        set(runtime)
+        == {
+            "research/" + k + ".py"
+            for k in (
+                "control",
+                "job",
+                "target",
+                "stage1/stage1",
+                "runtime_policy",
+                "runtime_gate",
+                "runtime_backup",
+                "accept",
+            )
+        },
+        "unexpected runtime review scope",
+    )
+    for name, h in (v | overlay | runtime).items():
         f = root / name
         require(
             f.is_file()

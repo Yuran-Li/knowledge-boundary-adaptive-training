@@ -56,25 +56,81 @@ def capability():
     import torch
 
     cap = torch.backends.cpu.get_cpu_capability()
-    flags = [set(row.split(":", 1)[1].split()) for row in
-             Path("/proc/cpuinfo").read_text().splitlines() if row.startswith("flags") and ":" in row]
-    check(cap in PROFILES and flags and all("avx2" in f and
-          ("avx512f" in f) == (cap == "AVX512") for f in flags),
-          "unknown or inconsistent ATen CPU profile")
+    flags = [
+        set(row.split(":", 1)[1].split())
+        for row in Path("/proc/cpuinfo").read_text().splitlines()
+        if row.startswith("flags") and ":" in row
+    ]
+    check(
+        cap in PROFILES
+        and flags
+        and all("avx2" in f and ("avx512f" in f) == (cap == "AVX512") for f in flags),
+        "unknown or inconsistent ATen CPU profile",
+    )
     return cap
 
 
 def check_profile(target, proof, cap):
     import hashlib
 
-    report, = [target / k for k in proof["receipts"] if k.endswith("/portable.json")]
+    (report,) = [target / k for k in proof["receipts"] if k.endswith("/portable.json")]
     result = read(report)
     scope = report.parent / "scope.json"
-    check(scope.resolve() == scope and sha(scope) == result["checks"]["scope"]["sha"],
-          "scope receipt drift")
-    measured = hashlib.sha256(json.dumps(read(scope)["synthetic"], sort_keys=True).encode()).hexdigest()
+    check(
+        scope.resolve() == scope and sha(scope) == result["checks"]["scope"]["sha"],
+        "scope receipt drift",
+    )
+    measured = hashlib.sha256(
+        json.dumps(read(scope)["synthetic"], sort_keys=True).encode()
+    ).hexdigest()
     check(measured == PROFILES[cap], "frozen synthetic profile mismatch: " + cap)
     return dict(capability=cap, sha256=measured)
+
+
+def current_cpu(target, state):
+    proof = read(target / "v2-cpu" / (state["commit"] + ".json"))
+    path = Path(proof["path"])
+    check(
+        path.resolve() == path
+        and path.is_relative_to(target / "tmp")
+        and sha(path) == proof["sha256"],
+        "changed integrated CPU evidence",
+    )
+    doc = read(path)
+    check(
+        doc["status"] == "CPU_PASS"
+        and not doc["source"]["dirty"]
+        and all(doc["source"][k] == state[k] for k in ("commit", "content"))
+        and set(doc["components"]["plans"]) == set(records.METHODS),
+        "wrong code or incomplete CPU tests",
+    )
+    return doc
+
+
+def dependency_scopes(repo):
+    from research.runtime_policy import scopes
+
+    entries = {}
+    for line in source.git(repo, "ls-tree", "-rz", "HEAD").split(b"\0"):
+        if line:
+            meta, name = line.split(b"\t", 1)
+            entries[name.decode()] = meta.decode()
+    return scopes(entries)
+
+
+def reusable_components(prior, scopes, profile, runtime, info, origin):
+    def executable(parts):
+        return {k: v for k, v in parts.items() if k != "docs"}
+
+    return (
+        prior["source"] == origin["source"]
+        and not prior["component_origin"]
+        and digest(prior["components"]) == origin["components"]
+        and prior["cpu_reference"] == profile
+        and prior["cpu_runtime"] == runtime
+        and prior["revision"] == info
+        and executable(prior["dependency_scopes"]) == executable(scopes)
+    )
 
 
 def validate(target, kit):
@@ -91,7 +147,8 @@ def validate(target, kit):
         Path(sys.prefix) == target / "runtime/env",
         "use restored interpreter KBAT_PYTHON",
     )
-    print(source.compatible(target, kit), flush=True)
+    platform = source.compatible(target, kit)
+    print(platform, flush=True)
     cap = capability()
     if not (target / ".stage1-cpu.json").exists():
         sp.run(["bash", kit / "cpu.sh", target], check=True)
@@ -139,12 +196,53 @@ def validate(target, kit):
     )
     info["matched"] = matched
     print(info, flush=True)
-    sp.run([sys.executable, "-IB", __file__, target, temp], env=env, check=True)
+    state = source.inspect()
+    scopes = dependency_scopes(base)
+    from research import runtime_policy
+
+    review = runtime_policy.reviewed(target)
+    # Never issue a new Git receipt by copying an old PASS. The reuse record
+    # covers only unchanged CPU components, after fresh source/profile/build checks.
+    reused = None
+    if review:
+        from research.runtime_gate import runtime_files
+
+        runtime = dict(
+            files=runtime_files(target),
+            kit=sha(kit / "SHA256SUMS"),
+            platform=digest(platform),
+            fixed=sha(target / ".stage1-cpu.json"),
+        )
+        cache = target / "v2-cpu" / "component-origin.json"
+        try:
+            origin = runtime_policy.guarded(cache)
+            prior = current_cpu(target, origin["source"])
+            if reusable_components(prior, scopes, profile, runtime, info, origin):
+                if prior["source"] == state:
+                    # Retain the actual verifier as the origin across repeated checks.
+                    ref = read(target / "v2-cpu" / (state["commit"] + ".json"))
+                    check(
+                        source.inspect() == state,
+                        "source changed during CPU acceptance",
+                    )
+                    return dict(evidence=ref["path"], sha256=ref["sha256"], **prior)
+                reused = origin
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError):
+            pass
+    if reused:
+        components = prior["components"]
+    else:
+        sp.run([sys.executable, "-IB", __file__, target, temp], env=env, check=True)
+        components = read(temp / "evidence.json")
+    check(source.inspect() == state, "source changed during CPU acceptance")
     evidence = dict(
-        source=source.inspect(),
+        source=state,
+        dependency_scopes=scopes,
+        component_origin=reused,
+        cpu_runtime=runtime if review else None,
         cpu_reference=profile,
         revision=info,
-        components=read(temp / "evidence.json"),
+        components=components,
         gpu="GPU_RUNTIME_PENDING",
         status="CPU_PASS",
     )
@@ -154,6 +252,8 @@ def validate(target, kit):
         proof,
         dict(path=str(temp / "verified.json"), sha256=sha(temp / "verified.json")),
     )
+    if review and not reused:
+        runtime_policy.publish(cache, dict(source=state, components=digest(components)))
     return dict(
         evidence=str(temp / "verified.json"),
         sha256=sha(temp / "verified.json"),

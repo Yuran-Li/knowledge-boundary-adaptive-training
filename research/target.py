@@ -14,7 +14,8 @@ assert (
 )
 root = Path(o["root"])
 tools = root / "tools/portable"
-if sys.argv[2] == "gate" and o["action"] == "smoke":
+reviewed = sys.argv[2] == "reviewed-gate"
+if reviewed or (sys.argv[2] == "gate" and o["action"] == "smoke"):
     # The capacity tickets are issued by the Stage 1 probes, not the 0D installer.
     tools = Path(o["gate_kit"]) / "portable"
     import hashlib
@@ -30,7 +31,14 @@ from cli import verify_tool
 from foundation import load, dump, require, sha
 
 verify_tool()
-if sys.argv[2] == "gate":
+if reviewed:
+    import hardware
+
+    sys.path.insert(0, str(base))
+    from research import runtime_gate
+
+    dump(attempt / "gate.json", runtime_gate.gate(root, attempt, o, hardware, dump))
+elif sys.argv[2] == "gate":
     from hardware import gate
 
     require(o["platform"] == "vast", "only Vast uses capacity tickets")

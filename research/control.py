@@ -374,6 +374,9 @@ def dispatch(a, m):
             limits=None,
             grace=20,
         )
+        if site == "vast":
+            # Remember the verified kit for optional runtime checks and future resume.
+            prev["gate_kit"] = str(a.kit.resolve())
         if method in r.ISD_METHODS:
             info = json.loads(
                 sp.check_output(
