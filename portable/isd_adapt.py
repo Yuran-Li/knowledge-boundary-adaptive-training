@@ -3,6 +3,7 @@ import os,sys,hashlib,subprocess,shutil,json,difflib
 from pathlib import Path
 from foundation import sha,uid,load,dump,require,checked,git,HERE
 from isd_assets import ID,QNAME,BASE,ARM,PROTOCOL,KEYS,xdir,cat
+from vendor.gpu_probe import GPU_FAMILIES
 def sub(s,old,new):
     require(s.count(old)==1,'unknown frozen script boundary '+old[:40])
     return s.replace(old,new)
@@ -60,7 +61,11 @@ def adapt(root,tree,m,p,rev,snap,translate,smoke):
         return s[:a]+'''def free():
  ids=os.environ['CUDA_VISIBLE_DEVICES'].split(',')
  def q(k):return [[t.strip() for t in row.split(',')] for row in sp.check_output(['nvidia-smi','--query-'+k,'--format=csv,noheader,nounits'],text=True).splitlines() if row.strip()]
- eligible={i for i,name in q('gpu=index,name') if 'L40S' in name}
+ families=''' + repr(GPU_FAMILIES) + '''
+ cards=q('gpu=index,name')
+ models={families.get(name) for i,name in cards}
+ if len(cards)!=8 or None in models or len(models)!=1:return []
+ eligible={i for i,name in cards}
  available=candidates(q('gpu=index,uuid,memory.used,memory.total,memory.free,utilization.gpu'),q('compute-apps=gpu_uuid,pid'),os.environ)
  return [i for i in ids if i in eligible and i in available]
 ''' +s[b:]
@@ -137,7 +142,7 @@ import native_minimal as n""")
         dump(x/(ARM+'.json'),plan)
         p['training'][ARM]=plan['config']
     p['commit']=rev
-    p['topology']=dict(p['topology'],eligible='NVIDIA L40S')
+    p['topology']=dict(p['topology'],eligible=sorted(set(GPU_FAMILIES.values())))
     p['unit']='stage0d.supervisor'
     p['chain']=['explicit target gates','real I-SDPO stress','train','Level 1 on final student','CPU audit','release']
     p['external_pins']={str(translate(f)):v for f,v in p['external_pins'].items()}

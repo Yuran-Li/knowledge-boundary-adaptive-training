@@ -57,6 +57,8 @@ export CUDA_VISIBLE_DEVICES=''
 
 ### Vast 首次部署与 GPU smoke
 
+目标为单机同型号八卡，支持 NVIDIA L40S 或 NVIDIA RTX 6000 Ada Generation（SM 8.9）。保持 0–3 训练、4–7 rollout。两种卡均需通过目标机实测，CPU_PASS 不提供 GPU 授权。驱动须满足 550.54.15 门槛，软件保持 CUDA 12.4。切换到双型号版本时，用匹配的新包恢复至空目录，不复用旧设备回执。设备规则可用 `python -IB tests/ada_admission.py` 在 `CUDA_VISIBLE_DEVICES=''` 下离线复验。
+
 使用核准的 Qwen fresh 完整包 `KBAT-Research-v2-clean`，按[部署指南](docs/integration/VAST_DEPLOYMENT_GUIDE.md)先执行轻量预检、校验和传输。精确 v1 另可用 `KBAT-Research-v1-to-v2-clean`。目标机器首次恢复到新短路径，保持当前 clean checkout 与包的 commit 相同。
 
 ```bash

@@ -52,6 +52,7 @@ def parse(argv):
     else:require(not (a.execute_smoke or a.confirm_exclusive_gpu or a.target_report),'execution flags require run')
     return a
 def plan(a):
+    source.check_layer_pair(a.root, KIT)
     require((a.root/'.stage0d').read_text().strip()=='fresh' and (a.root/'.kbat-stage0b').read_text().strip()==str(a.root),'need fresh restored kit')
     verify_tool()
     jobs={k:dict(max_batches=v,max_updates=v,slots=128*v,training_live_max=128*v-(128 if k==ISD else 0),

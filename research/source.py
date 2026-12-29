@@ -7,7 +7,10 @@ from .records import CFG
 
 OLD_KIT = "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
 CLEAN_KIT = "36f04434afb899e2499cc131349d14ac70935bb015faa9289ea33bda25d1d0c3"
+ADA_KIT = "b515d2d6e25c99af3120e7e1774e67ec3c7245adc14b5dc7669ce6ec47241f60"
+ADA_TOOLS = "d1362cbeb9449ba037c1bbac82298193ddb386738ea083c2941a52dcf7e15265"
 LAYER_PAIRS = {
+    ADA_TOOLS: "77a227561a4e760987978669a2c13b0c2d8f8e2af00b03058b2abe33ece61df5",
     "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea": "fc2d6e3e5c2a272d7e5d0450c05840550e5e996c169dc856c9a307924326d898",
     "d87cbab11001009f25d246432cdca31ed09d50f0af52f2c8c75b81ac1fc94ba2": "1df6d086b71667daea795eb614d3487d944f8144841e8bce8b8a8731f4c18ab8",
 }
@@ -129,7 +132,7 @@ def snapshot(dest, repo=ROOT):
 
 def compatible(target, kit):
     check(
-        sha(kit / "SHA256SUMS") in (OLD_KIT, CLEAN_KIT),
+        sha(kit / "SHA256SUMS") in (OLD_KIT, CLEAN_KIT, ADA_KIT),
         "unknown kit",
     )
     check_tools(target)
@@ -142,16 +145,18 @@ def compatible(target, kit):
         == "bf95b8251cb6b161a39ac9dcf3284ad7c43e330f6b6ba8c3c01a840d614c8e60",
         "original stage1 controller drift",
     )
-    for f in ["cpu.sh", "preflight.py"]:
-        check(
-            sha(kit / f)
-            == (
-                "963e4537b707280b740d36e52cae1a256c1a559b00788510d71321accdb76912"
-                if f == "cpu.sh" and sha(kit / "SHA256SUMS") == CLEAN_KIT
-                else sha(ROOT / "research/stage1" / f)
-            ),
-            "stage1 script mismatch",
-        )
+    check_layer_pair(target, kit)
+    # Verify the capacity report producer against its versioned installer.
+    kit_hash = sha(kit / "SHA256SUMS")
+    expected = {
+        OLD_KIT: sha(ROOT / "research/stage1/cpu.sh"),
+        CLEAN_KIT: "963e4537b707280b740d36e52cae1a256c1a559b00788510d71321accdb76912",
+        ADA_KIT: "e80bd4ccc0b317fbaf89e63c26eea9f96ef00e745907156a18909621f615973f",
+    }
+    check(sha(kit / "cpu.sh") == expected[kit_hash], "stage1 CPU issuer mismatch")
+    early = (sha(ROOT / "research/stage1/preflight.py") if kit_hash == ADA_KIT else
+             "6d93ea7a304f6625912549d078fa2b0d292bcec598ed58626f49233606546efe")
+    check(sha(kit / "preflight.py") == early, "stage1 preflight mismatch")
     check((target / ".stage0d").read_text().strip() == "fresh", "fresh deployment only")
     cmd = [
         "/usr/bin/python3",
@@ -174,6 +179,15 @@ print(len(isd_assets.verify(t)))
     ).strip()
 
 
+def check_layer_pair(target, kit):
+    # A code-only upgrade cannot replace an older installed NVML gate.
+    check(
+        (sha(kit / "SHA256SUMS") == ADA_KIT)
+        == (sha(target / "tools/portable/PACKAGE.sha256") == ADA_TOOLS),
+        "GPU policy mismatch: cold-restore the matching kit to a fresh root",
+    )
+
+
 def check_tools(target):
     tools = target / "tools/portable"
     check(
@@ -187,6 +201,7 @@ def check_tools(target):
 
 
 PROBE_TOOLS = {
+    ADA_TOOLS: "230cf4cd70854e65364db1013dfcd0dec005ac0bd89f0f795a746596b8ebea8a",
     "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea": "21f99901514bc013af46602a5991104724b5769119899a89b385941c5d56aee1",
     "d87cbab11001009f25d246432cdca31ed09d50f0af52f2c8c75b81ac1fc94ba2": "8602e20e30344a0ae9aa69626779e78f83fe566ff5a2e0d8b830ddd502dbfef0",
 }

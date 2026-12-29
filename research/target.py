@@ -20,6 +20,7 @@ if sys.argv[2] == "gate" and o["action"] == "smoke":
     import hashlib
 
     if hashlib.sha256((tools / "PACKAGE.sha256").read_bytes()).hexdigest() not in (
+        "230cf4cd70854e65364db1013dfcd0dec005ac0bd89f0f795a746596b8ebea8a",
         "21f99901514bc013af46602a5991104724b5769119899a89b385941c5d56aee1",
         "8602e20e30344a0ae9aa69626779e78f83fe566ff5a2e0d8b830ddd502dbfef0",
     ):

@@ -1,6 +1,23 @@
 """Future target probes only. No checkpoint, model engine, sampling or training."""
 import sys,os,datetime,multiprocessing as mp
 from multiprocessing import shared_memory
+# Single-file upload: keep this block in sync with the sealed PyTorch probe.
+GPU_FAMILIES = {
+    "L40S": "NVIDIA L40S",
+    "NVIDIA L40S": "NVIDIA L40S",
+    "NVIDIA RTX 6000 Ada Generation": "NVIDIA RTX 6000 Ada Generation",
+    "RTX 6000 Ada Generation": "NVIDIA RTX 6000 Ada Generation",
+    "NVIDIA RTX 6000 Ada": "NVIDIA RTX 6000 Ada Generation",
+    "RTX 6000 Ada": "NVIDIA RTX 6000 Ada Generation",
+}
+
+
+def same_model(names):
+    names = list(names)
+    families = {GPU_FAMILIES.get(name) for name in names}
+    return len(names) == 8 and None not in families and len(families) == 1
+
+
 def echo(name):
  b=shared_memory.SharedMemory(name=name)
  try:
@@ -10,7 +27,8 @@ def echo(name):
 def run():
  import torch
  assert torch.cuda.device_count()==8
- assert all('L40S' in torch.cuda.get_device_name(i) and torch.cuda.get_device_capability(i)==(8,9) for i in range(8))
+ assert same_model(torch.cuda.get_device_name(i) for i in range(8)), 'unsupported or mixed GPU models'
+ assert all(torch.cuda.get_device_capability(i)==(8,9) for i in range(8))
  if sys.argv[1]=='inventory':
   assert torch.version.cuda=='12.4'
   import vllm,triton,xformers

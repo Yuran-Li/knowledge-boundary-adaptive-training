@@ -85,11 +85,29 @@ def ipc(port):
 def query(key):
     data=sp.check_output(['nvidia-smi','--query-'+key,'--format=csv,noheader,nounits'],text=True,timeout=20)
     return [[p.strip() for p in line.split(',')] for line in data.splitlines() if line.strip()]
+# Single-file upload: keep this block in sync with the sealed PyTorch probe.
+GPU_FAMILIES = {
+    "L40S": "NVIDIA L40S",
+    "NVIDIA L40S": "NVIDIA L40S",
+    "NVIDIA RTX 6000 Ada Generation": "NVIDIA RTX 6000 Ada Generation",
+    "RTX 6000 Ada Generation": "NVIDIA RTX 6000 Ada Generation",
+    "NVIDIA RTX 6000 Ada": "NVIDIA RTX 6000 Ada Generation",
+    "RTX 6000 Ada": "NVIDIA RTX 6000 Ada Generation",
+}
+
+
+def same_model(names):
+    names = list(names)
+    families = {GPU_FAMILIES.get(name) for name in names}
+    return len(names) == 8 and None not in families and len(families) == 1
+
+
 def check_cards(rows,apps,env):
     need(len(rows)==8 and len({r[1] for r in rows})==8 and {r[0] for r in rows}==set('01234567'),'need exactly eight distinct GPUs 0..7')
     need(not apps,'other compute processes present or visibility unknown')
+    need(same_model(row[2] for row in rows),'require eight matching L40S or RTX 6000 Ada Generation GPUs')
     for i,uuid,name,total,free,used,drv,sm,util in rows:
-        need(name in ('NVIDIA L40S','L40S') and sm=='8.9' and int(total)>=45000,'L40S / SM89 / VRAM mismatch on '+i)
+        need(sm=='8.9' and int(total)>=45000,'SM89 / VRAM mismatch on '+i)
         need(tuple(map(int,drv.split('.')))>=(550,54,15),'driver gate 550.54.15')
         need(int(free)>=.82*int(total)+4096 and int(util)==0 and int(used)<512,'busy card '+i)
         for k in ('CUDA_VISIBLE_DEVICES','NVIDIA_VISIBLE_DEVICES','SLURM_JOB_GPUS','SLURM_STEP_GPUS'):

@@ -61,9 +61,13 @@ assert sha(Path(n.__file__))==%r
             patch_matched(x, p, a.sub, opts)
         if platform == "lab":
             f = x / "common4.py"
-            f.write_text(
-                a.sub(f.read_text(), "'L40S' in name", "'RTX 6000 Ada' in name")
-            )
+            if hasattr(a, "GPU_FAMILIES"):
+                lab = {k: v for k, v in a.GPU_FAMILIES.items()
+                       if v == "NVIDIA RTX 6000 Ada Generation"}
+                require(lab, "missing Lab GPU family")
+                f.write_text(a.sub(f.read_text(), repr(a.GPU_FAMILIES), repr(lab)))
+            else:  # Previously sealed L40S-only installers.
+                f.write_text(a.sub(f.read_text(), "'L40S' in name", "'RTX 6000 Ada' in name"))
             p["topology"]["eligible"] = "NVIDIA RTX 6000 Ada Generation"
             p["pins"]["common4.py"] = sha(f)
         p["pins"][worker.name] = sha(worker)

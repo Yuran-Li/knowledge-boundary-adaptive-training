@@ -46,6 +46,7 @@
     "g2",
     "generate5",
     "generate_guidance",
+    "gpu_probe",
     "gpu_test",
     "grade",
     "hardware",
@@ -135,6 +136,7 @@
     "triton",
     "v2_numeric",
     "variant",
+    "vendor",
     "verify",
     "verify_worker",
     "verl",
@@ -152,8 +154,8 @@
     "configs/research/isdpo.json": "b1ca34e8d705d66eb1c31c218a0a760378c500c4440a45a956ff892233976a2f",
     "configs/research/methods.json": "29329bc4727c98ff7fca4bbf6a0acb3db206e313e76703ecb292b043ff25b876",
     "configs/research/native-b-v1.json": "ca9e2bfad70d983e6bdd070b7c8f57ed859041593e76138fdf0fa13562f119e9",
-    "configs/research/platforms.json": "6a59efbf087039f4fdfa06c25a5f7cdbb1a8b92742ad80e8d8a38c2a42f77c89",
-    "portable/PACKAGE.sha256": "389f4585181ed5f5e99372a5eac20940e1b7096a59971071e286b0e98b68b3ea",
-    "research/isdpo/adapter.py": "003f8a35c4320bc8f1b77c991458de63822670c784f0912c3dd48973c2174e8d"
+    "configs/research/platforms.json": "d99aaef8cb641ccbac6b1dca3dc6d4f1eda093448d7e8a0277ba6ff838f68040",
+    "portable/PACKAGE.sha256": "565da7779921b29a563d6c0b7b237019dc0f8c7582bf5bf7a35c8ee112551df2",
+    "research/isdpo/adapter.py": "e34386ebc3e5438c2b17ffad81c33781f8e585158c800125c8c39b2f05ddb213"
   }
 }

@@ -12,7 +12,7 @@ from src.kbat.baseline import core
 
 def kitcheck(kit):
     check(
-        sha(kit / "SHA256SUMS") in (source.OLD_KIT, source.CLEAN_KIT),
+        sha(kit / "SHA256SUMS") in (source.OLD_KIT, source.CLEAN_KIT, source.ADA_KIT),
         "wrong kit",
     )
     for row in (kit / "SHA256SUMS").read_text().splitlines():

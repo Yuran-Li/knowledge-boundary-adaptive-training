@@ -67,14 +67,17 @@ def cpu():
   check((root/'env/include/python3.12/Python.h').is_file(),'Python.h')
  else:print('PENDING after restore: NCCL, cu124, Python.h, Triton ptxas')
 def gpus():
+ sys.path.insert(0,str(Path(__file__).resolve().parent))
+ from gpu_probe import same_model
  for lib in ('libcuda.so.1','libnvidia-ml.so.1'):check(library(lib),lib)
  check(any(Path(p).is_dir() for p in ('/dev/nvidia-caps','/proc/driver/nvidia')) or Path('/dev/nvidiactl').exists(),'NVIDIA device interface')
  check(bool(shutil.which('nvidia-smi')),'NVIDIA utility capability')
  csv=out('nvidia-smi','--query-gpu=index,uuid,name,memory.total,memory.free,driver_version,compute_cap','--format=csv,noheader,nounits')
  cards=[[v.strip() for v in line.split(',')] for line in csv.splitlines()]
  check(len(cards)==len({r[1] for r in cards})==8,'8 distinct physical GPUs via NVML')
+ check(same_model(row[2] for row in cards),'homogeneous NVIDIA L40S or RTX 6000 Ada Generation')
  for i,uuid,name,total,free,drv,sm in cards:
-  check('L40S' in name and int(total)>=45000 and sm=='8.9',f'GPU {i} {name} total/free MiB {total}/{free} SM {sm}')
+  check(int(total)>=45000 and sm=='8.9',f'GPU {i} {name} total/free MiB {total}/{free} SM {sm}')
   check(tuple(map(int,drv.split('.'))) >= (550,54,15),'conservative CUDA 12.4.1 driver gate '+drv)
   check(int(free)>=44000,'free framebuffer >= 44000 MiB (planning)','RECHECK')
  vis=os.environ.get('CUDA_VISIBLE_DEVICES')

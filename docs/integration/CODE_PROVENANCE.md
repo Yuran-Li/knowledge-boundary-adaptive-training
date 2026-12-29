@@ -19,7 +19,7 @@
 - `portable/PACKAGE.sha256` 是**上游 0D 的验真依据**。原始 pins、原 I-SDPO 的 Git 对象和经过验证的训练输入从离线层恢复，避免把历史项目和数据提交到 Git。分支内 portable 的修改单独用 Git 快照绑定。请使用顶层 `./kbatctl`。原工具保留在恢复根的 `tools/portable/kbatctl`。
 - `research/stage1` 保存三个原始入口用于核对。运行时按清单从传输层调用，不能把外层 Stage 1 的工具和内层 0D 工具互换。原 Qwen 固定包的代码身份仍为 92ec4ff。
 - `research/isdpo/build.py` 在独立新副本上从 bec386b 复原，使用 Git 对象和受限增量安装接口，仅生成 bikl.py、g8.py、phase1_routing.py 三个变更。原 controller、原受保护目录不执行。当前派生提交 `688dbade554ef9d72b8de20867db45fe8f8880d0`，增量 23,737 B，SHA256 `95c8477bee56a2d1acc322455450caa11dce964dbf667da3090419990464ceeb`。这是派生源码身份，和顶层提交分别记录。
-- `research/isdpo/adapter.py` 在生成新 inputs.lock 前完成部署绑定。保留历史 reward pin、路径翻译校验及隔离，训练评分调用共享 Native-Minimal。注册独立包名避免被旧源码树同名 src.kbat 遮蔽。Lab 标签仅影响设备资格，Vast 仍限 L40S。首次独立研究需恢复 fresh 闭包。这里不接续旧 Lab 作业。
+- `research/isdpo/adapter.py` 在生成新 inputs.lock 前完成部署绑定。保留历史 reward pin、路径翻译校验及隔离，训练评分调用共享 Native-Minimal。注册独立包名避免被旧源码树同名 src.kbat 遮蔽。Lab 标签仅影响设备资格，Vast 要求八张同型号 L40S 或 RTX 6000 Ada Generation。首次独立研究需恢复 fresh 闭包。这里不接续旧 Lab 作业。
 
 ## 保护范围
 

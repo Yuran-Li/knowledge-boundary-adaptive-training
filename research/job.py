@@ -10,6 +10,19 @@ from src.kbat.baseline import core, protocol_guard
 from research import source, records
 
 
+def validate_inventory(profile, ids, rows):
+    from portable.vendor.gpu_probe import GPU_FAMILIES, same_model
+
+    accepted = profile["devices"] if "devices" in profile else [profile["device"]]
+    check(
+        len(set(ids)) == len(rows) == len({r[2] for r in rows}) == 8
+        and set(ids) == {r[0] for r in rows}
+        and same_model(r[1] for r in rows)
+        and all(GPU_FAMILIES[r[1]] in accepted and r[4] == "8.9" for r in rows),
+        "platform mismatch",
+    )
+
+
 def inventory(profile, ids):
     import importlib.metadata as md
 
@@ -22,12 +35,7 @@ def inventory(profile, ids):
         text=True,
     )
     rows = [list(map(str.strip, x.split(","))) for x in raw.splitlines() if x.strip()]
-    check(
-        len(rows) == 8
-        and set(ids) == {r[0] for r in rows}
-        and all(profile["device"] in r[1] and r[4] == "8.9" for r in rows),
-        "platform mismatch",
-    )
+    validate_inventory(profile, ids, rows)
     import torch, ctypes
 
     lib = ctypes.CDLL(

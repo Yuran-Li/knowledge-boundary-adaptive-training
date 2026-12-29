@@ -18,9 +18,11 @@ def inventory(ids):
 def inspect_cards(lines,apps,ids,env):
     require(len(lines)==8 and len({r[1] for r in lines})==8 and set(ids)=={r[0] for r in lines},'expected eight assigned devices with distinct UUIDs')
     require(not apps,'existing compute processes or unverifiable process list')
+    from vendor.gpu_probe import same_model
+    require(same_model(r[2] for r in lines),'expected eight matching L40S or RTX 6000 Ada Generation GPUs')
     cards={}
     for i,uuid,name,bus,total,free,used,drv,sm,util in lines:
-        require('L40S' in name and int(total)>=45000 and sm=='8.9','wrong L40S/SM/VRAM '+i)
+        require(int(total)>=45000 and sm=='8.9','wrong SM/VRAM '+i)
         require(tuple(map(int,drv.split('.')))>=(550,54,15),'driver below cu124 conservative gate')
         require(int(free)>=.82*int(total)+4096 and int(util)==0,'busy or low framebuffer '+i)
         for k in ('KBAT_ORIGINAL_CUDA','CUDA_VISIBLE_DEVICES','NVIDIA_VISIBLE_DEVICES','SLURM_JOB_GPUS','SLURM_STEP_GPUS'):

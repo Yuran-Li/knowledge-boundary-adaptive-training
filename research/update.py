@@ -104,6 +104,19 @@ def projection(a, b, changes):
         for k in (
             "SHA256SUMS",
             "cpu.sh",
+            "FINAL_VAST_DEPLOYMENT_GUIDE.md",
+            "STAGE1_CODEX_INSTRUCTIONS.md",
+            "kit/base/SHA256SUMS.qwen",
+            "kit/base/inputs/stage0a/scripts/SHA256SUMS",
+            "kit/base/inputs/stage0a/scripts/gpu_probe.py",
+            "kit/base/inputs/stage0a/scripts/preflight.py",
+            "kit/base/inputs/stage0a/scripts/verify_environment_gpu.sh",
+            "kit/base/scripts/entry.py",
+            "kit/platform/kbat-stage0c.tar.gz",
+            "portable/hardware.py",
+            "portable/vendor/gpu_probe.py",
+            "portable/vendor/preflight.py",
+            "preflight.py",
             "kit/SHA256SUMS",
             "kit/isdpo/fresh.json",
             "kit/isdpo/fresh.tar.zst",
@@ -118,7 +131,7 @@ def projection(a, b, changes):
         a[prefix + "SHA256SUMS"]
         == "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
         and b[prefix + "SHA256SUMS"]
-        == "36f04434afb899e2499cc131349d14ac70935bb015faa9289ea33bda25d1d0c3"
+        == "b515d2d6e25c99af3120e7e1774e67ec3c7245adc14b5dc7669ce6ec47241f60"
         and {k for items in changes.values() for k in items if k.startswith(prefix)}
         == fixed,
         "fixed layer drift",
