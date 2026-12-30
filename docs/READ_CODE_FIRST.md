@@ -3,7 +3,7 @@
 ## 统一候选的一页地图
 
 1. 先看 [CLI](../scripts/candidate.py) 和 [launch](../src/kbat/unified/launch.py) 的 plan、train、evaluate，确认入口、执行授权和独立评估边界。生产命令照旧。
-2. 再看 [Trainer.run → batch](../src/kbat/unified/trainer.py) 和 [Update.apply](../src/kbat/unified/update.py)。五法只有一套游标、同步和提交逻辑。公式沿用下方正式对照的解释。
+2. 再看 [Trainer.run → batch](../src/kbat/unified/trainer.py) → [consume](../src/kbat/orchestration/iteration.py) → [Update.apply](../src/kbat/unified/update.py)。[算子入口](../src/kbat/science/operators.py) 选择计算和归约策略。五法只有一套游标、同步和提交逻辑。公式沿用下方正式对照的解释。
 3. 在 [Device](../src/kbat/unified/device.py) 跟一次实际模型加载、历史资格、评分、梯度回传与 ACK。核对 [worker](../src/kbat/unified/workers.py) 和 [恢复链](../src/kbat/unified/state.py) 使用的学生版本、EMA 和四条随机流。
 4. 只比较运行策略时，对照 `python -IB scripts/candidate.py plan` 和同一命令追加 `--host --pipeline --telemetry` 的输出。性能字段单列，真实执行需新 run 和目录。[Host 与评分](../src/kbat/unified/pipeline.py) 只预处理下一批题面、提前处理本批已完成的回答。
 5. [动态外评](../src/kbat/unified/dynamic.py) 由 eval 的 `--eval-gpus 1..8` 控制。使用 `--through-slots` 做短测，未覆盖全量时禁止汇总。compare 只读两个或更多完整结果。单引擎也保留八卡环境预检。

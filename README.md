@@ -53,4 +53,4 @@ Lab 的 `qwen3-4b` 支持五法，`gemma3-4b-it` 支持前三法。Vast 配置�
 
 ## 新方法和旧实验
 
-新方法从[开发流程](docs/DEVELOPMENT_WORKFLOW.md)和[扩展指南](docs/integration/HOW_TO_ADD_NEW_METHOD.md)开始。先确定对照和唯一研究变量，再检查注册、两个后端、锁和验证覆盖。早期 Numina、461、Phase 0–7 及跨代使用说明均从[历史索引](docs/HISTORICAL_INDEX.md)定位与恢复。
+新方法从[开发流程](docs/DEVELOPMENT_WORKFLOW.md)和[扩展指南](docs/integration/HOW_TO_ADD_NEW_METHOD.md)开始。先确定对照和唯一研究变量，在统一候选检查注册、锁与验证覆盖。原后端用于复现和差分，新方法无需同步开发两套旧循环。早期 Numina、461、Phase 0–7 及跨代使用说明均从[历史索引](docs/HISTORICAL_INDEX.md)定位与恢复。

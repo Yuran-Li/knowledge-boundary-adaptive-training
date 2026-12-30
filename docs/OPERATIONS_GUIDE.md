@@ -1,5 +1,24 @@
 # 运行与恢复入口
 
+## 统一候选的磁盘验证
+
+使用干净检出、核准解释器和只读 `KBAT_DATA_ROOT`。以下测试使用合成数据。镜像必须在运行目录之外，恢复目标必须是不存在的绝对路径。正式备份需要独立可靠存储，单机同盘两个目录仅验证协议。
+
+```bash
+export CUDA_VISIBLE_DEVICES='' NVIDIA_VISIBLE_DEVICES=void OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+OUT=$(mktemp -d)
+python -IB scripts/candidate.py plan
+python -IB scripts/unified.py --method isdpo --run check --through 3 --store "$OUT/live" --backup "$OUT/mirror"
+python -IB scripts/candidate.py restore --backup "$OUT/mirror" --store "$OUT/new"
+python -IB scripts/unified.py --method isdpo --run check --through 64 --resume --store "$OUT/new" --backup "$OUT/new-mirror"
+python -IB tests/numerical/independent_reference.py
+python -IB tests/unified/process_recovery.py
+```
+
+默认恢复逐文件查 SHA、链、身份及最新状态，损坏即拒绝。主目录损坏但镜像完整时优先正常恢复。若镜像仅末代 `state.pt` 丢失或校验失败，可对 `restore` 显式追加 `--previous-if-corrupt`。仍须有前一代、完整索引、末代提交回执、父链和所需证据。禁止从健康头主动回退或连续跳代。保留原目录及镜像，恢复到另一新目录，续跑使用新镜像。旧的最终交接无效。重放保留原回答、claim、LP 和评分证据，设备禁止补发该批新生成。原提交的所有状态与回执须匹配才能提交，容器序列化字节可不同。漂移或未知在途请求必须停机核查。没有提供跨后端或跨源码恢复。
+
+[真实设备入口](../scripts/candidate.py) 的 `train` 和 `eval` 各自要求独立授权、`--execute` 和分配的八张卡。训练必须指定 `--method --run --store --backup`，I 系列另需 `--history --isd-layer`，每次准入使用新的已核验私有压力层。恢复追加 `--resume`，保持原身份、历史绑定及策略。满程后由 `eval --store` 校验最终学生并单独评估。GPU 实际执行、Lab 跨机传输和生产切换待验收。
+
 ## 只在 Lab 检查静态候选
 
 干净 Git 检出中，沿用已核准的 Python 和只读 KBAT_DATA_ROOT。不要使用 Python 优化模式。以下操作不生成真实回答、不写入正式运行区。

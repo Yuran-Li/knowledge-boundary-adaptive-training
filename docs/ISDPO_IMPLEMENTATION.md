@@ -1,6 +1,6 @@
 # 从一批回答读懂两版 I-SDPO
 
-本文对应 Git 中的 CPU 候选。可从 [consume](../src/kbat/orchestration/iteration.py) 逐行走到 [update](../src/kbat/isdpo/step.py)。阅读算法无需安装私有迁移包。运行计划解析仍需核准的只读资产。
+本文对应五法统一候选的静态科研计算层。可从 [consume](../src/kbat/orchestration/iteration.py) 逐行走到 [Update.apply](../src/kbat/unified/update.py)。阅读算法无需安装私有迁移包。运行计划解析仍需核准的只读资产。
 
 ## 01 两个实验究竟比较什么
 
@@ -55,20 +55,20 @@ $$\bar u=\frac{∑_{t∈T_D}u_t}{|T_D|},\quad g=g_R+g_D/\bar u.$$
 
 ## 08 EMA 与实际更新数
 
-[update](../src/kbat/isdpo/step.py) 在门控和运行层确认后执行 AdamW，再做 $e←0.95e+0.05θ_{new}$。初始 EMA 是独立学生副本。最后按 [schedule](../src/kbat/baseline/state.py) 将下一步学习率设为 $5·10^{-6}(64-U)/64$，$U$ 为已更新次数。全跳过仍记录消费批次，权重、EMA、优化器和学习率不动。
+[Update.apply](../src/kbat/unified/update.py) 在门控和运行层确认后执行 AdamW，再做 $e←0.95e+0.05θ_{new}$。初始 EMA 是独立学生副本。最后按 [schedule](../src/kbat/baseline/state.py) 将下一步学习率设为 $5·10^{-6}(64-U)/64$，$U$ 为已更新次数。全跳过仍记录消费批次，权重、EMA、优化器和学习率不动。
 
 ## 09 一轮训练由谁控制
 
-正式循环消费固定题序的 64 批。候选 [consume](../src/kbat/orchestration/iteration.py) 每次只处理一批。调用方传入经核验的题序、槽表、模型、优化器、游标与 [Runtime](../src/kbat/orchestration/interfaces.py)。同步权重 → 绑定历史 → 获取回答 → 验证回执 → 补旧概率 → 分片反传 → 合成与门控 → 更新 → 提交状态。训练按题号模 4 分片。生成种子为 $100000+128(s-1)+j$。只有同步、内容与版本检查通过后才能消费回答。CPU 示例权重标识是扁平参数摘要，不能充当正式文件摘要。
+[Trainer.run](../src/kbat/unified/trainer.py) 消费固定题序的 64 批。候选 [consume](../src/kbat/orchestration/iteration.py) 每次只处理一批。调用方传入经核验的题序、槽表、模型、优化器、游标与 [Runtime](../src/kbat/orchestration/interfaces.py)。同步权重 → 绑定历史 → 获取回答 → 验证回执 → 补旧概率 → 分片反传 → 合成与门控 → 更新 → 提交状态。训练按题号模 4 分片。生成种子为 $100000+128(s-1)+j$。只有同步、内容与版本检查通过后才能消费回答。CPU 示例权重标识是扁平参数摘要，不能充当正式文件摘要。
 
-## 10 恢复的两条边界
+## 10 恢复的三条边界
 
-[Cursor](../src/kbat/orchestration/state.py) 在内存中复制学生、初始权重、EMA、AdamW 矩、调度、CPU 随机状态、消费游标和门控历史。恢复核对后端、方法、配置、源码、摘要、版本和更新步数。[恢复测试](../tests/integration/static_cpu.py) 对照连续执行和跳过批后中断。正式历史链仍走 [inspect_resume](../portable/isd_run.py) 及原工作层的提交链、优化器与各 rank RNG 校验。候选不读取旧 checkpoint，也不负责正式持久化。
+[Cursor](../src/kbat/orchestration/state.py) 在内存中复制学生、初始权重、EMA、AdamW 矩、调度、CPU 随机状态、消费游标和门控历史。恢复核对后端、方法、配置、源码、摘要、版本和更新步数。[恢复测试](../tests/integration/static_cpu.py) 对照连续执行和跳过批后中断。正式历史链仍走 [inspect_resume](../portable/isd_run.py) 及原工作层的提交链、优化器与各 rank RNG 校验。统一候选使用独立 [Journal](../src/kbat/unified/state.py) 和 [镜像](../src/kbat/unified/replica.py)，落盘四流 RNG 和完整事务，拒绝跨后端恢复。参阅[跨进程验证](../tests/unified/process_recovery.py)。
 
 ## 11 Level 1 看哪一个模型
 
-[catalog、authorize、guard](../src/kbat/isdpo/evaluation.py) 绑定消费完 64 批的最终学生 LoRA、方法及权重和清单摘要。Omni 500×2、MATH500 pilot 100×3、AIME25 和 AIME26 各 30×3，共 1480 个请求，每答上限 8192。按冻结哈希排序和 draw 交织，核对种子、槽和请求摘要。[协议](../src/kbat/evaluation/protocol.py) 形成请求。实际生成、判卷和汇总由旧外评服务承担。
+[catalog、authorize、guard](../src/kbat/isdpo/evaluation.py) 绑定消费完 64 批的最终学生 LoRA、方法及权重和清单摘要。Omni 500×2、MATH500 pilot 100×3、AIME25 和 AIME26 各 30×3，共 1480 个请求，每答上限 8192。按冻结哈希排序和 draw 交织，核对种子、槽和请求摘要。[协议](../src/kbat/evaluation/protocol.py) 形成请求。统一候选经 [launch.evaluate](../src/kbat/unified/launch.py) 分派，复用冻结的判卷和统计口径。
 
 ## 12 怎样复核候选
 
-先读 [对照来源](../tests/regression/README.md)，再看 [独立差分](../tests/numerical/static_diff.py) 和 [输入与外评对照](../tests/numerical/contracts.py)。[运行手册](OPERATIONS_GUIDE.md) 给出明确选择后端的方法。CPU 的四逻辑分片共享同一进程，使用普通 AdamW 和合成模型。真实多卡随机流、fused AdamW、vLLM、持久化与监控仍待独立 GPU 验收和人工批准。
+先读 [对照来源](../tests/regression/README.md)，再看 [独立差分](../tests/numerical/static_diff.py) 和 [输入与外评对照](../tests/numerical/contracts.py)。[运行手册](OPERATIONS_GUIDE.md) 给出明确选择后端的方法。CPU 的四逻辑分片共享同一进程，使用普通 AdamW 和合成模型。另用[独立双精度参考](../tests/numerical/independent_reference.py)检查公式与梯度。真实多卡随机流、fused AdamW、vLLM、设备恢复与监控仍待独立 GPU 验收和人工批准。

@@ -1,6 +1,8 @@
 # 正式科研源码地图
 
-**静态候选阅读顺序**　[配置来源](../research/scientific_config.py) → [配方与方法分派](../src/kbat/science/recipes.py) → [单批调用方](../src/kbat/orchestration/iteration.py) → [监督槽](../src/kbat/science/batch.py) → [教师与学生](../src/kbat/isdpo/objective.py) → [合成](../src/kbat/isdpo/reduction.py) → [拒绝条件](../src/kbat/isdpo/gate.py) → [权重更新](../src/kbat/isdpo/step.py) → [状态](../src/kbat/orchestration/state.py)。新旧映射见[两版导读](ISDPO_IMPLEMENTATION.md)。下表继续追踪正式入口。
+**五法统一候选**　[入口](../scripts/candidate.py) → [launch.train](../src/kbat/unified/launch.py) → [Trainer.run](../src/kbat/unified/trainer.py) → [consume](../src/kbat/orchestration/iteration.py) → [Update.apply](../src/kbat/unified/update.py) → [算子与策略](../src/kbat/science/operators.py)。完整生命周期见[架构图解](ARCHITECTURE.md)。
+
+**静态计算阅读顺序**　[配置来源](../research/scientific_config.py) → [配方与方法分派](../src/kbat/science/recipes.py) → [单批调用方](../src/kbat/orchestration/iteration.py) → [监督槽](../src/kbat/science/batch.py) → [教师与学生](../src/kbat/isdpo/objective.py) → [合成](../src/kbat/isdpo/reduction.py) → [拒绝条件](../src/kbat/isdpo/gate.py) → [权重更新](../src/kbat/unified/update.py) → [状态](../src/kbat/unified/state.py)。新旧映射见[两版导读](ISDPO_IMPLEMENTATION.md)。下表继续追踪正式入口。
 
 在仓库根用 VS Code 打开。按行定位基于 `7e53bc6`，本轮未移动活动函数。术语和参数展开见[科研导读](RESEARCH_CODE_GUIDE.md)。从 [kbatctl](../kbatctl) 进入 [control.py](../research/control.py) 的 `resolve → dispatch`，经 `portable/cli.py → supervise.py → workflow.py`，由 [job.py](../research/job.py) 的 `main` 分派后端。
 
