@@ -1,4 +1,4 @@
-"""Lab puller. OpenSSH batch SFTP only, never run a remote command."""
+"""Lab puller. Read-only SFTP for content. Optional signed reply over a separate SSH identity."""
 
 from . import journal as j
 from pathlib import Path
@@ -27,6 +27,10 @@ def settings(p):
     else:
         check(c["mode"] == "sftp", "transport")
         ssh(c)
+    if "receipt" in c:
+        from .checkpoints import reply_command
+
+        reply_command(c)
     return c, d
 
 
@@ -82,22 +86,30 @@ def sftp(c, commands, limit):
         "--",
         *ssh(c),
     ]
+    exchange(
+        cmd,
+        ("\n".join(commands) + "\n").encode(),
+        1800,
+        "SFTP failure, check pinned host/auth/path or retry",
+    )
+
+
+def exchange(cmd, payload, seconds, failure, *, response=False):
     j.boundary()
     proc = sp.Popen(
         cmd,
         stdin=sp.PIPE,
-        stdout=sp.DEVNULL,
+        stdout=sp.PIPE if response else sp.DEVNULL,
         stderr=sp.DEVNULL,
         start_new_session=True,
         env={"PATH": "/usr/bin:/bin", "LANG": "C"},
     )
     try:
-        end = time.monotonic() + 1800
-        payload = ("\n".join(commands) + "\n").encode()
+        end = time.monotonic() + seconds
         while True:
             j.boundary()
             try:
-                proc.communicate(payload, timeout=0.5)
+                out, _ = proc.communicate(payload, timeout=0.5)
                 break
             except sp.TimeoutExpired:
                 if time.monotonic() >= end:
@@ -110,7 +122,8 @@ def sftp(c, commands, limit):
                 os.killpg(proc.pid, signal.SIGTERM)
         proc.wait()
         raise
-    check(proc.returncode == 0, "SFTP failure, check pinned host/auth/path or retry")
+    check(proc.returncode == 0, failure)
+    return out
 
 
 def quoted(p):
@@ -208,6 +221,8 @@ def status(d, c=None, *, checked=None):
         and now - s.get("last_success", s.get("first_seen", 0)) > 1800
     ):
         a.append("NEW_UNVERIFIED_30M")
+    if c and "receipt" in c and key and s.get("receipt_head") != key:
+        a.append("RECEIPT_PENDING")
     if heart:
         if now - heart["at"] > 150 and heart["state"] != "STOPPED":
             a.append("STALE_DAEMON")
@@ -359,7 +374,17 @@ def pull(c, d, force=False, probe=False):
             if c.get("format") == "unified-v1":
                 from . import unified_archive
 
-                return unified_archive.pull(c, d, s, t, force, probe)
+                result = unified_archive.pull(c, d, s, t, force, probe)
+                if not probe and "receipt" in c and j.pointer(d):
+                    check(
+                        "ARCHIVE_DAMAGED" not in result["alerts"],
+                        "Lab archive integrity failure",
+                    )
+                    from .checkpoints import deliver
+
+                    deliver(c, d, s)
+                    return status(d, c, checked=s.get("receipt_head"))
+                return result
             key, m = observe(c, d)
             s.update(
                 observed_at=time.time(),
@@ -537,6 +562,7 @@ def sealed(c, d, result):
             key
             and key == result["point"] == s["head"] == s["verified_head"]
             and s["identity"] == c["identity"]
+            and ("receipt" not in c or s.get("receipt_head") == key)
             and s["phase"] == "archived"
             and s["batch"] == s["observed"] == 64
             and not s.get("last_error")

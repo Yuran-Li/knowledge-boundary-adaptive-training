@@ -29,9 +29,11 @@ CUDA_VISIBLE_DEVICES='' ./kbatctl candidate plan "${common[@]}" "${schedule[@]}"
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate train \
   "${common[@]}" "${schedule[@]}" --ack-dropout-drift --history "$HISTORY" \
-  --store "$LIVE" --backup "$PUB" --ledger "$LEDGER" \
+  --ledger "$LEDGER" \
   --timeout-seconds "$SECONDS_LIMIT" --execute
 ```
+
+默认工作区为 `/workspace/k/runs/$RUN/$GEN/train`，本地镜像为 `/workspace/k/backup/runs/$RUN/$GEN`。需要 Lab 自动签收时按[Hybrid 与滚动备份](SERVER_OPERATIONS.md#hybrid-与滚动备份)生成私有配置并启动 Lab 拉取器，镜像改用既有 SFTP 只读区。默认 full 不清理。相同运行恢复时须复用原账本、目录和策略。
 
 Hybrid 在相同八卡间切换生成和训练，依赖 vLLM 0.8.4 V1 的 KV 显存管理接口。训练分片和生成顺序会影响随机流及采样轨迹。续训必须保持原源码、拓扑与调度。八卡短测覆盖 M1 连续训练和恢复、I-SDPO-KBAT 封存首批更新，尚未验证 64 批稳定性或 I 系列后续在线批次。
 

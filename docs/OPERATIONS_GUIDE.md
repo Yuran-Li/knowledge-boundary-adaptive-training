@@ -17,7 +17,7 @@ python -IB tests/unified/process_recovery.py
 
 默认恢复逐文件查 SHA、链、身份及最新状态，损坏即拒绝。主目录损坏但镜像完整时优先正常恢复。若镜像仅末代 `state.pt` 丢失或校验失败，可对 `restore` 显式追加 `--previous-if-corrupt`。仍须有前一代、完整索引、末代提交回执、父链和所需证据。禁止从健康头主动回退或连续跳代。保留原目录及镜像，恢复到另一新目录，续跑使用新镜像。旧的最终交接无效。重放保留原回答、claim、LP 和评分证据，设备禁止补发该批新生成。原提交的所有状态与回执须匹配才能提交，容器序列化字节可不同。漂移或未知在途请求必须停机核查。没有提供跨后端或跨源码恢复。
 
-[真实设备入口](../scripts/candidate.py) 的 `train` 和 `eval` 各自要求独立授权、`--execute` 和分配的八张卡。训练必须指定 `--method --run --store --backup`，I 系列另需 `--history --isd-layer`，每次准入使用新的已核验私有压力层。恢复追加 `--resume`，保持原身份、历史绑定及策略。满程后由 `eval --store` 校验最终学生并单独评估。GPU 实际执行、Lab 跨机传输和生产切换待验收。
+[真实设备入口](../scripts/candidate.py) 的 `train` 和 `eval` 各自要求独立授权、`--execute` 和分配的八张卡。训练指定 `--method --run --instance --generation`。新运行的 `--store` 和 `--backup` 可按[目录规范](../SERVER_OPERATIONS.md#hybrid-与滚动备份)自动解析，I 系列另需 `--history --isd-layer`，每次准入使用新的已核验私有压力层。恢复追加 `--resume`，保持原身份、历史绑定及策略。满程后由 `eval --store` 校验最终学生并单独评估。GPU 实际执行、Lab 跨机传输和生产切换待验收。
 
 ## 只在 Lab 检查静态候选
 

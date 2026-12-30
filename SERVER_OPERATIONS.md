@@ -124,6 +124,8 @@ permit 单独记录原因和新代次，未启动训练。使用新 `--store`、
 ```bash
 export KBAT_PYTHON="$T/runtime/env/bin/python" KBAT_DATA_ROOT="$T/stage0c/private"
 export GIT_OPTIONAL_LOCKS=0 HF_HUB_OFFLINE=1
+LIVE="$T/runs/$RUN/$GEN/train"
+PUB="$T/backup/runs/$RUN/$GEN"
 LABELS=(--instance "$INSTANCE" --generation "$GEN")
 GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 ./kbatctl candidate plan --platform "$PLATFORM" --method "$METHOD" --run "$RUN" "${LABELS[@]}"
@@ -135,7 +137,7 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 
 以上 `candidate eval` 读取已完成训练的原交接套件。五法 Student 的六基准评估统一按[独立 Level 2 外评](docs/evaluation.md)使用 `--suite level2 --model-manifest`、独立输出和发布目录，保留多卡调度。两种 I 方法训练仍按 Level 1 交接。外评必须另获授权，`--through-slots` 只截取有序前缀，不能保证六个基准均被覆盖。
 
-以上为设备操作模板，仅在获准后执行。实例、代次和监督总时限必须明确。可省略 --ledger，默认使用仓库 runs/candidate-local。它保存单写锁、本地事务和模型兼容凭据，需要本机持久目录、0700、当前用户所有、与训练及发布目录互不包含。三者可在同一盘。所有操作者须固定使用同一状态目录，禁止另开目录绕过互斥。该锁不跨机。训练与外评分开执行。训练完成、模型导出、外评完成、本地发布、Lab VERIFIED 和终态 LAB_VERIFIED 各有独立证据。
+以上为设备操作模板，仅在获准后执行。实例、代次和监督总时限必须明确。可省略 --ledger，已有 runs/candidate-local 时复用，否则默认使用工作根的 runs/.ledger。它保存单写锁、本地事务和模型兼容凭据，需要本机持久目录、0700、当前用户所有、与训练及发布目录互不包含。三者可在同一盘。所有操作者须固定使用同一状态目录，禁止另开目录绕过互斥。该锁不跨机。训练与外评分开执行。训练完成、模型导出、外评完成、本地发布、Lab VERIFIED 和终态 LAB_VERIFIED 各有独立证据。
 
 **禁止 Codex 临时引入未经负责人确认的自动暂停规则。** 监控默认只读，不能因低吞吐、时间经过、规划余量、备份落后、断网或心跳过期控制训练。必须通过已有授权接口请求实验控制。远端失联期间报告最后已验证批次和未备份量，最新状态不可见时标为未知。关闭编辑器前确认进程由持久会话或作业调度器托管，前台 SSH 退出可能导致挂断。
 
@@ -231,9 +233,82 @@ Lab 的稳定源码、功能工作树和数据分别使用同级的 `kbat-main`�
 
 两侧默认预览。只有在另行批准后，向对应预览命令追加 `--apply "$POINT"`，精确指定预览的当前 point。先保护指定数量的可恢复点和活跃引用，再持久化退役标志，最后仅释放逐一核过摘要的大型张量。锁冲突、损坏、分片未完成、代次错误或回执过期会阻止回收。预览的 logical_bytes 不保证可用配额同量增加。
 
-未来确需边训练边回收时，显式配置 `collect_on_commit:true`。仅在提交、镜像和账本确认后执行。Lab 签名回执须由获准的独立通道原子投递至 `$LIVE/.lab-retention-ack`，不能让只读拉取身份获得写权限。回执有效期 30 分钟，只能证明对应发布前缀，后续未签收的批次全部保护。回执未到、过期或锁冲突时暂缓回收，不暂停训练。此功能没有自动建立签名或投递服务。Lab 自身仍单独显式预览和回收。若没有持续交付回执，应按全量占用规划空间。
+
+手工投递和自动回传不能并行操作同一运行。自动模式见下节。
 
 Lab 当前点按原流程接管。对仍在窗口内的更早点可用 `./kbatctl recover restore --config "$C" --point "$OLD_POINT" --write --dest "$EMPTY"` 提取到全新路径，仅离线核对，不签发当前接管凭据。候选镜像用 `candidate points` 和 `candidate restore --point`，其索引摘要与 Lab point 不混用。历史完整配置继续使用旧恢复路径。
+
+### Hybrid 与滚动备份
+
+本节只适用于新运行。Lab 先初始化本次私有目录并启动一次拉取器。公开配置只包含保留策略和验签公钥。签名材料、SSH 身份、pull.json、plan.json 与 vault 都留在 Lab 仓库外。只读身份继续仅执行 SFTP。签收通过同一已验证主机的独立 SSH 操作别名返回，签名绑定实验身份、实例、代次、完整对象清单、恢复点和签发时间。Vast 只接受 30 分钟内的有效签名。两端都显式启用后，保留最近两个完整点和策略要求的额外对象。过期、分叉、签名或摘要错误时保留文件。无回执时保护未签收的后续状态，等待下次同步。终态要求归档完整且签收投递成功。仅有训练完成或普通暂停不会退出。
+
+前提是同一发布版本已按源码同步流程部署。Lab 的 READER 是已有的 0600 私有 SFTP 配置，只取 mode、host、port、user、key、known_hosts。目标已配置只读 kbatpull 用户和 /workspace/kbat-pull 隔离根，需 Linux POSIX ACL。TARGET 是另一个受信 SSH 别名，具有执行本次签收命令的权限，使用同一主机指纹。请先指定 LAB、READER、TARGET、INSTANCE。LAB 指向包含 kbat-main、prf 和 kbat-runs 的目录。两端使用同一 RUN、INSTANCE、GEN 和 REV。以下示例为 I-SDPO-KBAT Hybrid，不要用旧 Run ID。
+
+```bash
+# Lab，保存本次标识。先确认 main 已发布且工作树干净
+set -euo pipefail
+cd "$LAB/kbat-main"
+export KBAT_PYTHON="$LAB/prf/runtime/env/bin/python" KBAT_DATA_ROOT="$LAB/prf/stage0c/private"
+RUN="isdpo-kbat-$(date -u +%Y%m%dT%H%M%SZ)"
+GEN=g0
+REV=$(git rev-parse HEAD)
+D="$LAB/kbat-runs/$RUN/$GEN"
+C="$D/pull.json"
+./kbatctl checkpoints --run "$RUN" --prepare-rolling "$D" --reader "$READER" \
+  --target "$TARGET" --instance "$INSTANCE" --generation "$GEN" --plan-args \
+  --method isdpo-kbat --through 64 --suite level1 --hybrid --placement weighted \
+  --rollout-order length --wave 16 --telemetry
+W="/workspace/k/runs/$RUN/$GEN"
+ssh -oStrictHostKeyChecking=yes -oForwardAgent=no "$TARGET" \
+  "umask 077; mkdir -p /workspace/k/runs && mkdir /workspace/k/runs/$RUN && mkdir $W"
+scp -oStrictHostKeyChecking=yes -oForwardAgent=no "$D/policy.json" "$TARGET:$W/policy.json"
+sha256sum "$D/policy.json"
+./kbatctl backup start --config "$C"
+./kbatctl backup status --config "$C"
+printf 'RUN=%q INSTANCE=%q GEN=%q REV=%q\n' "$RUN" "$INSTANCE" "$GEN" "$REV"
+```
+
+Vast 在独立后台执行器中运行。按上一步输出设定变量，先对比两侧 policy.json 摘要、计划的 publication_identity 和版本。LEDGER 使用本机原有共享账本，只有新机才取默认值。SECONDS_LIMIT 使用当次批复的秒数。生成私有层只在 B0 启动前执行一次。下面的执行命令需另有实验授权。
+
+```bash
+set -euo pipefail
+T=/workspace/k
+cd "$T/releases/code/$REV"
+test "$(git rev-parse HEAD)" = "$REV"
+export KBAT_PYTHON="$T/runtime/env/bin/python" KBAT_DATA_ROOT="$T/stage0c/private"
+export GIT_OPTIONAL_LOCKS=0 HF_HUB_OFFLINE=1
+W="$T/runs/$RUN/$GEN"
+LIVE="$W/train"
+PUB="/workspace/kbat-pull/$RUN/$GEN"
+LEDGER=${LEDGER:-"$T/runs/.ledger"}
+sha256sum "$W/policy.json"
+COMMON=(--platform vast --run "$RUN" --instance "$INSTANCE" --generation "$GEN"
+        --method isdpo-kbat --suite level1 --through 64 --wave 16 --telemetry
+        --hybrid --placement weighted --rollout-order length --checkpoint-config "$W/policy.json")
+CUDA_VISIBLE_DEVICES='' ./kbatctl candidate plan "${COMMON[@]}" > "$W/plan.json"
+```
+
+```bash
+# 仅首次建立独立 I 系列工作层，保持原有协议检查
+CUDA_VISIBLE_DEVICES='' /usr/bin/python3 -IB research/isdpo/build.py "$T" "$W/build" vast isdpo-kbat
+LAYER="$W/build/integrated/runs/research/qwen1024-isdpo-bikl-g8-8k-level1-v1"
+test -f "$LAYER/protocol.json"
+mkdir -p "$T/logs/runs/$RUN/$GEN"
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate train "${COMMON[@]}" \
+  --history "$T/stage0c/isdpo/reference" --isd-layer "$LAYER" --ack-dropout-drift \
+  --ledger "$LEDGER" --timeout-seconds "${SECONDS_LIMIT:?}" --execute \
+  >> "$T/logs/runs/$RUN/$GEN/train.log" 2>&1
+```
+
+训练交接与正式外评是两个命令。只有确认训练已提交第 64 批、交接成功、外评另获授权时，才执行以下命令。安全暂停和恢复继续遵守[启动检查](#启动检查)。
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate eval --store "$LIVE" --backup "$PUB" \
+  --instance "$INSTANCE" --generation "$GEN" --ledger "$LEDGER" \
+  --timeout-seconds "${EVAL_SECONDS_LIMIT:?}" --execute >> "$T/logs/runs/$RUN/$GEN/eval.log" 2>&1
+```
+
+Lab 用 `./kbatctl backup status --config "$C"` 对照 head、verified_head、receipt_head、gap 和 alerts。首个发布前允许暂时找不到镜像。重新连接后按原进程退避重试，签收失败不要求重复传输。Lab 中可用 `./kbatctl backup flush --config "$C"` 强制一次同步，`./kbatctl backup stop --config "$C"` 只停本次拉取。完成后用 `./kbatctl views --init --vault "$D/vault/$RUN/$INSTANCE/$GEN" --point "$POINT" --label "$RUN"` 登记已验证的归档。POINT 取最终 VERIFIED。logs 下的 loss、results 下的 answers.csv、objects.csv 和 ckpt 下的 final 都通过相同的模型、方法、标签导航。索引不是独立备份，禁止经链接编辑对象。
 
 ### 最终归档和费用
 

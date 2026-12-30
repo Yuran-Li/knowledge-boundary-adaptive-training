@@ -368,3 +368,136 @@ class Window(unittest.TestCase):
         self.assertTrue((self.root / r.state(1)).exists())
         (self.root / ".pending-fake").mkdir()
         self.assertRaises(ValueError, manage, **self.opts, apply=point)
+
+    def test_signed_delivery(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.exceptions import InvalidSignature
+        from research import checkpoints as cp
+
+        key = Ed25519PrivateKey.generate()
+        secret = self.base / "sign"
+        secret.write_bytes(key.private_bytes_raw())
+        secret.chmod(0o600)
+        self.start(
+            width=8,
+            lab_public_key=key.public_key().public_bytes_raw().hex(),
+            collect_on_commit=True,
+        )
+        self.advance(lab=True)
+        self.advance(lab=True)
+        old = manage("one", config=self.cfg, sign=secret)
+        self.advance(lab=True)
+        proof = manage("one", config=self.cfg, sign=secret)
+        receive = lambda x: cp.receive("one", self.root, self.target, x)
+        self.assertRaises(InvalidSignature, receive, dict(proof, signature="00" * 64))
+        self.assertRaises(
+            ValueError, cp.receive, "other", self.root, self.target, proof
+        )
+        for fields in [
+            dict(issued=0),
+            dict(verified=[proof["body"]["point"]]),
+            dict(identity=digest("g3")),
+            dict(point=digest("fork")),
+        ]:
+            body = proof["body"] | fields
+            self.assertRaises(
+                ValueError,
+                receive,
+                dict(body=body, signature=key.sign(j.encode(body)).hex()),
+            )
+        self.assertFalse((self.root / ".lab-retention-ack").exists())
+        c = self.c | dict(receipt=dict(sign=str(secret), collect_lab=True))
+        with patch.object(cp, "reply_command", return_value=[]), patch.object(
+            puller, "exchange", side_effect=ConnectionError
+        ):
+            self.assertRaises(ConnectionError, puller.pull, c, self.d)
+        self.assertTrue((self.root / r.state(1)).is_file())
+
+        def route(cmd, payload, *args, **kw):
+            return j.encode(receive(j.parse(payload)))
+
+        with patch.object(cp, "reply_command", return_value=[]), patch.object(
+            puller, "exchange", side_effect=route
+        ) as send:
+            for _ in range(2):
+                s = puller.pull(c, self.d)
+                self.assertEqual(s["receipt_head"], proof["body"]["point"])
+                self.assertEqual(s["payload"], 0)
+            self.assertEqual(send.call_count, 1)
+        self.assertEqual(s["receipt"]["removed"], 4)
+        self.assertEqual(s["receipt"]["lab_removed"], 2)
+        self.assertRaises(ValueError, receive, old)
+        for i in (2, 3):
+            dest = self.base / f"point-{i}"
+            archive.recover(
+                self.c,
+                self.d,
+                SimpleNamespace(
+                    action="restore",
+                    point=self.docs[i - 1]["point"],
+                    local=False,
+                    write=True,
+                    dest=dest,
+                ),
+            )
+            with Journal(dest, self.ident) as log:
+                self.assertEqual(len(log.load(True)["rng"]["logical"]), 8)
+
+    def test_all_widths_and_policies(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from research import checkpoints as cp
+
+        original = self.base
+        for width in (4, 8):
+            for mode in ("full", "milestone", "rolling"):
+                self.base = original / f"{mode}{width}"
+                self.base.mkdir()
+                self.root, self.target, self.cfg = (
+                    self.base / "train",
+                    self.base / "pub",
+                    self.base / "cfg",
+                )
+                self.docs = []
+                key = Ed25519PrivateKey.generate()
+                secret = self.base / "sign"
+                secret.write_bytes(key.private_bytes_raw())
+                secret.chmod(0o600)
+                opts = {} if mode == "full" else dict(collect_on_commit=True)
+                if mode == "milestone":
+                    opts.update(steps=[1], weights_only=False)
+                self.start(
+                    mode,
+                    width,
+                    lab_public_key=key.public_key().public_bytes_raw().hex(),
+                    **opts,
+                )
+                for n in range(1, 5):
+                    self.advance(lab=True)
+                    doc = self.docs[-1]
+                    points = (
+                        cp.lab_points(self.c, self.d, doc)
+                        if mode != "full"
+                        else {doc["point"]: doc}
+                    )
+                    proof = cp.make_ack(secret, doc, points)
+                    cp.receive("one", self.root, self.target, proof)
+                for n in range(1, 5):
+                    expected = (
+                        n >= 3 or mode == "full" or (mode == "milestone" and n == 1)
+                    )
+                    for base in (self.root, self.target):
+                        self.assertEqual((base / r.state(n)).exists(), expected)
+                        self.assertEqual((base / r.weight(n)).exists(), expected)
+                replica.restore(self.target, self.base / "restored")
+                with Journal(self.base / "restored", self.ident) as log:
+                    self.assertEqual(len(log.load(True)["rng"]["logical"]), width)
+
+    def test_closed_file_guard(self):
+        from research import checkpoints as cp
+
+        path = self.base / "guard"
+        path.write_bytes(b"fixture")
+        with patch.object(Path, "iterdir", side_effect=PermissionError):
+            self.assertFalse(cp.busy({str(path)}))
+            with path.open("rb"), self.assertRaises(OSError):
+                cp.busy({str(path)})

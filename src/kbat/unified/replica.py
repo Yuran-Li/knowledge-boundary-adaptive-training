@@ -209,6 +209,11 @@ def replicate(root, target, manifest, *, scope=None, final=False):
             paths.update(
                 "evaluation/" + f + ".json" for f in ("rows", "report", "manifest")
             )
+        reader = retention.config(manifest["identity"]).get("sftp_reader")
+        if reader:
+            from research.checkpoints import reader_access
+
+            reader_access(target, manifest["identity"], scope, ())
         for name in sorted(paths - files.keys()):
             src = local(root, name)
             files[name] = sha(src)
@@ -279,6 +284,8 @@ def replicate(root, target, manifest, *, scope=None, final=False):
                 if (target / directory).exists():
                     sync(target / directory)
             publish(head, doc)
+        if reader:
+            reader_access(target, manifest["identity"], scope, [*files, "index.json"])
         return doc
 
 

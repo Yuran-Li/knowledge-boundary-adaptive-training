@@ -159,6 +159,16 @@ def main():
     if a.action == "train":
         from research.layout import base, paths
 
+        if getattr(a, "checkpoint", {}).get("sftp_reader"):
+            from research.journal import name
+
+            check(
+                a.scope and a.platform == "vast",
+                "jailed backup needs instance and generation on Vast",
+            )
+            jail = Path("/workspace/kbat-pull") / name(a.run) / name(a.generation)
+            check(not a.backup or a.backup == jail, "wrong jailed mirror")
+            a.backup = jail
         if not a.store or not a.backup:
             managed = paths(
                 base(a.platform, a.work_root),

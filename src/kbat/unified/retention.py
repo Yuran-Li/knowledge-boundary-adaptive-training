@@ -14,7 +14,18 @@ def policy(x):
         isinstance(x, dict) and x.get("policy") in ("full", "rolling", "milestone"),
         "checkpoint policy",
     )
-    allowed = {"policy", "best"}
+    allowed = {"policy", "best", "sftp_reader", "lab_public_key"}
+    if "sftp_reader" in x:
+        check(
+            x["sftp_reader"] == "kbatpull",
+            "only the dedicated jailed reader is supported",
+        )
+    if "lab_public_key" in x:
+        check(
+            not x.get("local_only")
+            and re.fullmatch("[0-9a-f]{64}", x["lab_public_key"]),
+            "Lab key",
+        )
     if x["policy"] != "full":
         allowed.update(
             (
@@ -34,11 +45,9 @@ def policy(x):
                 x.get("local_only") or x.get("lab_public_key"),
                 "collection requires a pinned Lab key or a strictly local run",
             )
-        if "lab_public_key" in x:
             check(
-                not x.get("local_only")
-                and re.fullmatch("[0-9a-f]{64}", x["lab_public_key"]),
-                "Lab key",
+                x.get("keep_last", 2) >= 2 and x.get("lab_keep_last", 2) >= 2,
+                "automatic retention requires two recovery points",
             )
     if x["policy"] == "milestone":
         allowed.update(("steps", "every", "weights_only"))

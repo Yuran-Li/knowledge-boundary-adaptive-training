@@ -118,6 +118,9 @@ def expose(assets, vault, key, label):
     rel = Path(j.name(model), j.name(method), j.name(label) + "-" + j.name(run))
     links = {}
     out = io.StringIO()
+    answers = io.StringIO()
+    answer_writer = csv.writer(answers)
+    answer_writer.writerow(["step", "logical_name", "local_object", "sha256", "bytes"])
     w = csv.writer(out)
     w.writerow(["logical_name", "local_object", "sha256", "bytes"])
     check(
@@ -126,6 +129,16 @@ def expose(assets, vault, key, label):
     )
     for k, p, h, n in rows:
         w.writerow([k, p, h, n])
+        parts = Path(k).parts
+        if (
+            "online" in parts
+            and len(Path(k).stem) == 64
+            and k.endswith(".json")
+            and parts[-2].startswith("step-")
+        ):
+            answer_writer.writerow([int(parts[-2][5:]), k, p, h, n])
+        if k.startswith(("train/step-", "diagnostics-")):
+            links[assets / "views/logs" / rel / "loss" / Path(k).name] = p
         if (
             k == state
             or k.startswith(final)
@@ -162,8 +175,12 @@ def expose(assets, vault, key, label):
     info = assets / "views/logs" / rel / "identity.json"
     records = {
         index: out.getvalue().encode(),
+        index.with_name("answers.csv"): answers.getvalue().encode(),
         info: j.encode(dict(point=key, identity=i, archive=str(vault))),
     }
+    for cat in ("ckpt", "logs", "results"):
+        target = assets / "views" / cat / rel
+        links[target.parent / label] = target
     for path, source in links.items():
         j.direct(path.parent)
         check(

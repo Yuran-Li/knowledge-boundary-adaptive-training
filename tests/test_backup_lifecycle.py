@@ -77,6 +77,28 @@ class Lifecycle(unittest.TestCase):
         with j.locked(self.d / "daemon.lock"), j.locked(self.d / "pull.lock"):
             self.assertEqual(j.get(self.d / "daemon.json")["state"], "STOPPED")
 
+    def test_unified_terminal_requires_confirmed_delivery(self):
+        from research import unified_archive as archive
+
+        c = self.c | dict(format="unified-v1", receipt=dict())
+        self.assertIsNone(p.sealed(c, self.d, self.result))
+        j.put(self.d / "status", self.s | dict(receipt_head=self.key))
+        head = dict(phase="archived", point=self.key)
+        with patch.object(p, "settings", return_value=(c, self.d)), patch.object(
+            p, "pull", return_value=self.result
+        ) as poll, patch.object(p, "meta", return_value=j.encode(head)), patch.object(
+            archive, "validate", return_value=head
+        ), patch.object(
+            archive, "index", return_value=head
+        ):
+            p.service(self.cfg, "daemon")
+            poll.assert_called_once()
+        record = j.get(self.d / "daemon.json")
+        self.assertEqual(
+            (record["state"], record["reason"], record["point"]),
+            ("STOPPED", "ARCHIVED", self.key),
+        )
+
     def test_wrong_terminal(self):
         with patch.object(p, "observe", return_value=(digest("new"), self.manifest)):
             with self.assertRaises(ValueError):
