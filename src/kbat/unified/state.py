@@ -1,0 +1,279 @@
+"""Unified CPU state. Only a sealed transaction of the same backend can resume."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+import json, os, random, tempfile, fcntl
+import numpy as np
+import torch
+from ..common import check, sha, read, digest, js
+from ..baseline.state import schedule
+from ..isdpo.objective import flat, fingerprint
+from ..orchestration.state import checksum
+
+BACKEND = "unified_cpu/1"
+
+
+def identity(run, plan, source, runtime):
+    c = plan["recipe"]
+    check(bool(run and source and runtime), "run identity")
+    return dict(
+        schema=1,
+        run_id=run,
+        method_id=c["method_id"],
+        method=plan["method"],
+        research_identity=plan["scientific_id"],
+        backend_identity=BACKEND,
+        source_backend=BACKEND,
+        target_backend=BACKEND,
+        source=source,
+        runtime_identity=digest(runtime),
+        runtime=runtime,
+        model_identity=digest(
+            [
+                plan["model_config"]["base"],
+                plan["tokenizer"],
+                plan["template"],
+                c["initial"],
+            ]
+        ),
+        dataset_identity=digest([c["dataset"], c["manifest_sha"], plan["order"]]),
+        plan=digest(plan),
+    )
+
+
+def parameters(net):
+    return [p for p in net.parameters() if p.requires_grad]
+
+
+@dataclass
+class State:
+    version: str
+    ema: torch.Tensor | None
+    updates: int = 0
+    history: list = field(default_factory=list)
+    streams: list = field(
+        default_factory=lambda: [
+            torch.Generator().manual_seed(42 + i).get_state() for i in range(4)
+        ]
+    )
+
+    @property
+    def cursor(self):
+        return len(self.history)
+
+    @classmethod
+    def start(cls, net, sd):
+        vec = flat(parameters(net))
+        return cls(fingerprint(vec), vec.clone() if sd else None)
+
+    def capture(self, net, opt, cfg, identity, transaction):
+        npstate = np.random.get_state()
+        check(self.version == fingerprint(flat(parameters(net))), "student changed")
+        return dict(
+            identity=identity,
+            consumed_batches=self.cursor,
+            cursor=self.cursor,
+            optimizer_updates=self.updates,
+            scheduler=schedule(cfg, self.updates),
+            version=self.version,
+            student=net.state_dict(),
+            optimizer=opt.state_dict(),
+            ema=self.ema,
+            history=json.loads(js(self.history)),
+            lora_generation=self.cursor + 1,
+            recovery_generation=self.cursor,
+            rng=dict(
+                cpu=torch.get_rng_state(),
+                python=random.getstate(),
+                numpy=(npstate[0], npstate[1].tolist(), *npstate[2:]),
+                logical=self.streams,
+            ),
+            transaction=transaction,
+        )
+
+    @classmethod
+    def restore(cls, pkt, expected, net, opt, cfg, sd):
+        check(
+            pkt["identity"] == expected
+            and expected["source_backend"] == expected["target_backend"] == BACKEND,
+            "backend or identity",
+        )
+        n, u = pkt["cursor"], pkt["optimizer_updates"]
+        check(
+            0 < n <= 64
+            and n
+            == pkt["consumed_batches"]
+            == pkt["recovery_generation"]
+            == len(pkt["history"])
+            == pkt["lora_generation"] - 1,
+            "generation",
+        )
+        check(
+            u == sum(bool(v["N"]) for v in pkt["history"])
+            and pkt["scheduler"] == schedule(cfg, u),
+            "updates",
+        )
+        check(
+            pkt["optimizer"]["param_groups"][0]["lr"] == schedule(cfg, u)["lr"],
+            "learning rate",
+        )
+        moments = pkt["optimizer"]["state"]
+        check(
+            len(moments) == (len(parameters(net)) if u else 0)
+            and all(x["step"].item() == u for x in moments.values()),
+            "moments",
+        )
+        vec = torch.cat(
+            [
+                pkt["student"][k].flatten()
+                for k, p in net.named_parameters()
+                if p.requires_grad
+            ]
+        )
+        check(
+            fingerprint(vec) == pkt["version"] and torch.isfinite(vec).all(), "student"
+        )
+        e = pkt["ema"]
+        check(
+            (e is not None) == sd
+            and (
+                not sd
+                or e.shape == vec.shape
+                and torch.isfinite(e).all()
+                and not e.requires_grad
+            ),
+            "EMA",
+        )
+        rng = pkt["rng"]
+        check(len(rng["logical"]) == 4, "logical RNG")
+        net.load_state_dict(pkt["student"], strict=True)
+        opt.load_state_dict(pkt["optimizer"])
+        torch.set_rng_state(rng["cpu"])
+        random.setstate(rng["python"])
+        np.random.set_state(rng["numpy"])
+        return cls(pkt["version"], e, u, pkt["history"], rng["logical"])
+
+
+def sync(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(js(data).encode())
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+    sync(path.parent)
+
+
+class Journal:
+    """Single writer. A directory rename publishes weights and scientific receipt together."""
+
+    def __init__(self, root, ident):
+        self.root = Path(root)
+        self.ident = ident
+        self.parent = None
+        self.n = 0
+
+    def __enter__(self):
+        self.root.mkdir(parents=True, exist_ok=True)
+        check(self.root.resolve() == self.root.absolute(), "indirect store")
+        self.lock = (self.root / ".lock").open("a")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BaseException:
+            self.lock.close()
+            raise
+        return self
+
+    def __exit__(self, *args):
+        self.lock.close()
+
+    def commit(self, pkt):
+        n = pkt["cursor"]
+        check(
+            n == self.n + 1 and pkt["identity"] == self.ident,
+            "noncontiguous transaction",
+        )
+        d = Path(tempfile.mkdtemp(prefix=".pending-", dir=self.root))
+        path = d / "state.pt"
+        torch.save(pkt, path)
+        sync(path)
+        rec = dict(
+            identity=self.ident,
+            cursor=n,
+            parent=self.parent,
+            sha=sha(path),
+            version=pkt["version"],
+            transaction=digest(pkt["transaction"]),
+            state=checksum(pkt),
+        )
+        publish(d / "commit.json", rec)
+        os.rename(d, self.root / f"step-{n:03}")
+        sync(self.root)
+        self.n, self.parent = n, digest(rec)
+
+    def export(self):
+        # Publish only immutable local files; no remote receipt is inferred.
+        manifest = dict(
+            identity=self.ident,
+            generation=self.n,
+            head=self.parent,
+            objects=[
+                f"step-{i:03}/{k}"
+                for i in range(1, self.n + 1)
+                for k in ("commit.json", "state.pt")
+            ],
+        )
+        publish(self.root / "recovery.json", manifest)
+        return manifest
+
+    def load(self, resume):
+        dirs = sorted(self.root.glob("step-*"))
+        check(bool(dirs) == resume, "explicit resume or new directory required")
+        if not dirs:
+            check(not (self.root / "recovery.json").exists(), "missing checkpoint")
+            return None
+        head = self.root / "recovery.json"
+        last = read(head) if head.exists() else None
+        if last:
+            check(
+                last["identity"] == self.ident and 0 < last["generation"] <= len(dirs),
+                "rollback or foreign recovery",
+            )
+        for n, d in enumerate(dirs, 1):
+            path = d / "state.pt"
+            check(
+                d.name == f"step-{n:03}"
+                and all(
+                    f.is_file() and not f.is_symlink()
+                    for f in (path, d / "commit.json")
+                )
+                and not d.is_symlink(),
+                "checkpoint files",
+            )
+            rec = read(d / "commit.json")
+            check(
+                rec["identity"] == self.ident
+                and rec["cursor"] == n
+                and rec["parent"] == self.parent
+                and sha(path) == rec["sha"],
+                "chain",
+            )
+            self.n, self.parent = n, digest(rec)
+            if last and last["generation"] == n:
+                check(last["head"] == self.parent, "recovery mismatch")
+        pkt = torch.load(path, map_location="cpu", weights_only=True)
+        check(
+            pkt["cursor"] == n
+            and pkt["version"] == rec["version"]
+            and digest(pkt["transaction"]) == rec["transaction"]
+            and checksum(pkt) == rec["state"],
+            "checkpoint",
+        )
+        return pkt
