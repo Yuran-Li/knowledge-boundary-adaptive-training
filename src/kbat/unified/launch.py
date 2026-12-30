@@ -36,13 +36,20 @@ def plan(args, source, method):
     )
 
 
-def stress(x, method):
+def verify_layer(x, method):
     check(
         x and x.resolve() == x and not (x / "PREFLIGHT.json").exists(),
         "fresh private stress checkout",
     )
     pins = read(ROOT / "tests/regression/source_pins.json")[method]
+    # The formal and smoke derivatives are mutually exclusive in isd_adapt.
+    check(
+        not (x / "worktree/src/kbat/stage0d_limited.py").exists(),
+        "formal stress tree only",
+    )
     for name, h in pins.items():
+        if name == "worktree/src/kbat/stage0d_limited.py":
+            continue
         check(sha(local(x, name)) == h, "private layer " + name)
     check(
         sha(x / "stress.py")
@@ -51,6 +58,11 @@ def stress(x, method):
     )
     protocol = read(x / "protocol.json")
     check(protocol.get("research_method", "isdpo") == method, "stress method")
+    return protocol
+
+
+def stress(x, method):
+    protocol = verify_layer(x, method)
     subprocess.run(
         [sys.executable, "-IBu", x / "stress.py"],
         cwd=x / "worktree",
