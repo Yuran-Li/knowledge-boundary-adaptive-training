@@ -23,7 +23,7 @@ def stats(v):
                 ["p05", "p50", "p90", "p95", "p99"],
                 map(float, np.percentile(v, [5, 50, 90, 95, 99])),
             )
-        )
+        ),
     )
 
 
@@ -141,6 +141,8 @@ def admit(
     version,
     ema_stamp,
     width,
+    *,
+    schedule_cfg=None,
 ):
     step = len(history) + 1
     branches, trace, mean = reduced
@@ -238,8 +240,11 @@ def admit(
         g.update(
             D_norm=g["a"] * N / D if D else None, R_norm=g["b"] * N / R if R else None
         )
+        from ..unified.epochs import schedule, BATCHES
+
+        expected = schedule(schedule_cfg or dict(steps=BATCHES, lr=5e-6), updates)
         check(
-            math.isclose(g["lr"], 5e-6 * (64 - updates) / 64, rel_tol=1e-12),
+            math.isclose(g["lr"], expected["lr"], rel_tol=1e-12),
             "scheduler",
         )
         clip(params, g)

@@ -7,6 +7,7 @@ BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
 from research import bridge, journal as j, puller
 from src.kbat.common import check, digest
+from src.kbat.unified import epochs
 
 
 def capacity(path, remaining, observed, reserve):
@@ -22,6 +23,7 @@ def capacity(path, remaining, observed, reserve):
 
 def server(job, store, reserve, publication=None):
     export = None
+    end = epochs.BATCHES
     if job:
         job = j.direct(job)
         o = j.get(job / "launch.json")
@@ -62,8 +64,11 @@ def server(job, store, reserve, publication=None):
         m = j.get(data / "recovery.json")
         run = m["identity"]["run_id"]
         identity = digest(m["identity"])
-        files = sorted(data.glob("step-???/state.pt"))[-3:]
-        n = len(list(data.glob("step-???/commit.json")))
+        end = epochs.total(m["identity"])
+        files = sorted(
+            data.glob("step-*/state.pt"), key=lambda p: int(p.parent.name[5:])
+        )[-3:]
+        n = len(list(data.glob("step-*/commit.json")))
         exported = m["generation"]
         check(
             n >= exported
@@ -93,23 +98,25 @@ def server(job, store, reserve, publication=None):
         )
     sizes = []
     for path in files:
-        step = int(path.stem[-3:] if job else path.parent.name[-3:])
+        step = int(path.stem[-3:] if job else path.parent.name[5:])
         adapter = data / "online" / f"step-{step+1:03}" / "adapter_model.safetensors"
         sizes.append(
             j.file(path).stat().st_size
             + (j.file(adapter).stat().st_size if adapter.exists() else 0)
         )
     same = export is not None and export.stat().st_dev == data.stat().st_dev
-    estimate = capacity(data, max(0, 64 - n) * (2 if same else 1), sizes, reserve)
+    estimate = capacity(data, max(0, end - n) * (2 if same else 1), sizes, reserve)
     estimate.update(same_device_export=same, observed_bytes=max(sizes, default=None))
     if export and not same:
-        live["export_capacity"] = capacity(export, max(0, 64 - n), sizes, reserve)
+        live["export_capacity"] = capacity(export, max(0, end - n), sizes, reserve)
     return dict(
         at=time.time(),
         run=run,
         identity=identity,
         native=bool(job),
         committed=n,
+        total_batches=end,
+        epoch=(n - 1) // epochs.BATCHES + 1 if n else 0,
         exported=exported,
         capacity=estimate,
         **live,

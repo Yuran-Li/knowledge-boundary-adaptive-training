@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--backup", type=Path)
     parser.add_argument("--instance")
     parser.add_argument("--generation")
+    parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--through", type=int, default=2)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--suite", choices=["level1", "level2"], default="level1")
@@ -44,6 +45,8 @@ def main():
     service = (Offline if args.topology == "4+4" else ThreeFive)(
         mirror=(args.store, args.backup) if args.backup else None, scope=scope
     )
+    if args.epochs != 1:
+        service.profile = dict(service.profile, epochs=args.epochs)
     job = Trainer(args.method, args.run, source, args.store, service, args.suite)
     if scope:
         from src.kbat.common import digest

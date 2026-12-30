@@ -22,6 +22,12 @@ class Offline(Simulation):
     def build(self, plan, recipe):
         super().__init__(recipe, plan)
         self.events = []
+        if plan["recipe"]["epochs"] > 1:
+            from .epochs import order_for
+            from ..baseline.loader import dataset
+
+            c = plan["recipe"]
+            self.order = order_for(dataset(c)[1], c["epochs"], c["seed"])
         self.streams = cpu_streams(self.profile["logical"])
         return ToyStudent()
 
@@ -32,6 +38,8 @@ class Offline(Simulation):
 
     def read_batch(self, step):
         batch = dict(step=step, index=list(range((step - 1) * 16, step * 16)))
+        if self.plan["recipe"]["epochs"] > 1:
+            batch = self.order[step - 1]
         pairs = []
         for i in batch["index"]:
             row = dict(problem="x" * (i % 16 + 1), verified_solution="demo")
@@ -55,6 +63,10 @@ class Offline(Simulation):
         )
 
     optimizer = staticmethod(adamw)
+
+    def siblings(self, step):
+        if self.plan["recipe"]["epochs"] > 1 and step == 1:
+            yield self.reuse(step, "M1-1024")
 
     def generate(self, step, adapter, missing):
         self.events.append(("missing", step, len(missing)))

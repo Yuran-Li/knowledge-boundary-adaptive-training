@@ -2,6 +2,7 @@
 
 import math
 import re
+from . import epochs
 
 from ..common import check, digest, read, sha, local
 
@@ -58,7 +59,7 @@ def policy(x):
             "milestone schema",
         )
         for i in x.get("steps", []) + ([x["every"]] if "every" in x else []):
-            check(type(i) is int and 1 <= i <= 64, "milestone step")
+            check(type(i) is int and 1 <= i, "milestone step")
     if "best" in x:
         b = x["best"]
         check(
@@ -92,7 +93,7 @@ def sparse(ident):
 def tensor(path):
     return bool(
         re.fullmatch(
-            r"step-\d{3}/state\.pt|online/step-\d{3}/adapter_model\.safetensors", path
+            r"step-\d{3,}/state\.pt|online/step-\d{3,}/adapter_model\.safetensors", path
         )
     )
 
@@ -105,8 +106,20 @@ def state(i):
     return f"step-{i:03}/state.pt"
 
 
+def epoch_export(ident, step):
+    c = config(ident)
+    return (
+        c["policy"] == "milestone"
+        and step > 0
+        and step % epochs.BATCHES == 0
+        and epochs.BATCHES < epochs.total(ident)
+        and step <= epochs.total(ident)
+    )
+
+
 def selection(ident, n, metrics):
     c = config(ident)
+    check(1 <= n <= epochs.total(ident), "retention cursor")
     states = {n}
     adapters = {n}
     if c["policy"] == "full":
@@ -116,6 +129,8 @@ def selection(ident, n, metrics):
         marked = {i for i in c.get("steps", []) if i <= n}
         if "every" in c:
             marked.update(range(c["every"], n + 1, c["every"]))
+        if epochs.total(ident) > epochs.BATCHES:
+            marked.update(range(epochs.BATCHES, n + 1, epochs.BATCHES))
         adapters.update(marked)
         if not c.get("weights_only", True):
             states.update(marked)
@@ -126,7 +141,7 @@ def selection(ident, n, metrics):
             set(metrics) <= {str(i) for i in range(1, n + 1)},
             "invalid validation observations",
         )
-        if n == 64:
+        if n == epochs.total(ident):
             check(metrics, "no independent validation observed")
         for value in metrics.values():
             check(

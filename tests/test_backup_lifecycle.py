@@ -82,8 +82,11 @@ class Lifecycle(unittest.TestCase):
 
         c = self.c | dict(format="unified-v1", receipt=dict())
         self.assertIsNone(p.sealed(c, self.d, self.result))
-        j.put(self.d / "status", self.s | dict(receipt_head=self.key))
-        head = dict(phase="archived", point=self.key)
+        j.put(
+            self.d / "status",
+            self.s | dict(receipt_head=self.key, batch=128, observed=128),
+        )
+        head = dict(phase="archived", point=self.key, manifest=dict(generation=128))
         with patch.object(p, "settings", return_value=(c, self.d)), patch.object(
             p, "pull", return_value=self.result
         ) as poll, patch.object(p, "meta", return_value=j.encode(head)), patch.object(

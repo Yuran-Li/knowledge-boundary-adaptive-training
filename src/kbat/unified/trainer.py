@@ -10,6 +10,7 @@ from ..orchestration.iteration import consume
 from ..science.operators import strategy
 from .state import State, Journal, identity, parameters, logical_width
 from .evaluation import handoff, finalize
+from .device import export_epoch
 
 
 class Trainer:
@@ -17,7 +18,10 @@ class Trainer:
         self, method, run, source, root, service: TrainingRuntime, suite="level1"
     ):
         self.recipe, self.plan = resolve(
-            method, suite=suite, platform=service.profile.get("platform", "lab")
+            method,
+            suite=suite,
+            platform=service.profile.get("platform", "lab"),
+            epochs=service.profile.get("epochs", 1),
         )
         self.cfg = self.plan["recipe"]
         self.service = service
@@ -63,8 +67,11 @@ class Trainer:
         tx["adapter"] = self.sync()
         return tx["adapter"], tx
 
-    def run(self, through=64, resume=False, *, loaded=None):
-        check(1 <= through <= 64, "bounded prefix")
+    def run(self, through=None, resume=False, *, loaded=None):
+        end = self.cfg["steps"]
+        if through is None:
+            through = end
+        check(1 <= through <= end, "bounded prefix")
         with (
             nullcontext(loaded[0]) if loaded else Journal(self.root, self.ident)
         ) as log:
@@ -98,6 +105,7 @@ class Trainer:
             if packet:
                 check(fp == packet["transaction"]["adapter"], "restored adapter")
                 with tm.span("export"):
+                    export_epoch(self.root, self.plan, self.ident, log.n)
                     self.service.backup(log.export())
             while self.state.cursor < through:
                 if request.exists():
@@ -141,6 +149,7 @@ class Trainer:
                     ),
                 )
                 with tm.span("export"):
+                    export_epoch(self.root, self.plan, self.ident, log.n)
                     self.service.backup(log.export())
                     if (
                         self.ident.get("runtime", {})
@@ -160,7 +169,7 @@ class Trainer:
                                 log, self.service.args.backup, ledger["point"]
                             ),
                         )
-            if self.state.cursor == 64 and self.state.updates:
+            if self.state.cursor == end and self.state.updates:
                 model = handoff(
                     self.plan, self.ident, self.state, log.parent, self.suite
                 )

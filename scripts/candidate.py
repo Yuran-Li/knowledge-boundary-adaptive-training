@@ -59,7 +59,6 @@ def main():
             p.add_argument(
                 "--accept-gap-through",
                 type=int,
-                choices=range(1, 65),
                 help="explicit lost-host replay risk through this batch at a Lab-verified point",
             )
             mode = p.add_mutually_exclusive_group(required=True)
@@ -104,7 +103,10 @@ def main():
                 type=Path,
                 help="opt-in unified checkpoint policy JSON",
             )
-            p.add_argument("--through", type=int, choices=range(1, 65), default=64)
+            p.add_argument("--epochs", type=int, default=1)
+            p.add_argument(
+                "--through", type=int, help="global batch prefix, default all epochs"
+            )
         if action == "restore":
             p.add_argument(
                 "--point",
@@ -141,6 +143,23 @@ def main():
             p.add_argument("--history", type=Path)
             p.add_argument("--isd-layer", type=Path)
     a = parser.parse_args()
+    if a.action in ("plan", "train"):
+        from src.kbat.unified.epochs import batches
+
+        if a.epochs < 1:
+            parser.error("--epochs must be positive")
+        end = batches(a.epochs)
+        if a.through is None:
+            a.through = end
+        if not 1 <= a.through <= end:
+            parser.error("--through outside training plan")
+        if getattr(a, "model_manifest", None) and a.epochs != 1:
+            parser.error("external evaluation derives epochs from the model")
+        if (
+            getattr(a, "accept_gap_through", None) is not None
+            and not 1 <= a.accept_gap_through <= end
+        ):
+            parser.error("invalid recovery bound")
     if getattr(a, "checkpoint_config", None):
         from research.journal import get, direct
         from src.kbat.unified.retention import policy

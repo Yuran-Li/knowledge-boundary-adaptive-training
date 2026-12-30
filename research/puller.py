@@ -564,7 +564,8 @@ def sealed(c, d, result):
             and s["identity"] == c["identity"]
             and ("receipt" not in c or s.get("receipt_head") == key)
             and s["phase"] == "archived"
-            and s["batch"] == s["observed"] == 64
+            and s["batch"] == s["observed"]
+            and (c.get("format") == "unified-v1" or s["batch"] == 64)
             and not s.get("last_error")
             and not s["remaining"]
             and not any((d / "partial").iterdir())
@@ -576,7 +577,9 @@ def sealed(c, d, result):
 
             doc = archive.validate(c, j.parse(meta(c, d, "index.json")), key)
             check(
-                doc["phase"] == "archived" and doc == archive.index(c, d, key),
+                doc["phase"] == "archived"
+                and doc["manifest"]["generation"] == s["batch"]
+                and doc == archive.index(c, d, key),
                 "unstable terminal publication",
             )
         else:

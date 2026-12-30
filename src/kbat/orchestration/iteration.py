@@ -37,7 +37,14 @@ def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
     )
     svc.bind(batch, pairs, items, bound)
     shared = inputs.shared_answers(
-        recipe, step, version, bound, items, svc.reuse, siblings=svc.siblings
+        recipe,
+        step,
+        version,
+        bound,
+        items,
+        svc.reuse,
+        siblings=svc.siblings,
+        first_only=cfg["epochs"] > 1,
     )
     missing = {j: x for j, x in enumerate(items) if x.key not in shared}
     evidence = {

@@ -106,6 +106,7 @@ class Adaptive:
             s.version,
             fingerprint(s.ema),
             len(ctx.parts),
+            schedule_cfg=ctx.cfg,
         )
         return report, reduced
 

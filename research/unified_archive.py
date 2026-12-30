@@ -3,13 +3,18 @@
 import time
 from . import journal as j, puller
 from src.kbat.common import check, digest
-from src.kbat.unified import replica, retention
+from src.kbat.unified import replica, retention, epochs
 
 
 def validate(c, doc, point=None):
     m, files, sizes, scope = (doc[k] for k in ("manifest", "files", "sizes", "scope"))
-    n = j.vr(m["generation"])
+    n = m["generation"]
     ident = m["identity"]
+    end = epochs.total(ident)
+    check(
+        type(n) is int and 1 <= n <= end and (doc["phase"] == "batch" or n == end),
+        "invalid publication cursor or terminal",
+    )
     check(
         n
         and scope == dict(instance=c["instance"], generation=c["generation"])
@@ -67,6 +72,7 @@ def checkpoint(path, rec):
         pkt["identity"] == rec["identity"]
         and pkt["cursor"] == rec["cursor"]
         and pkt["version"] == rec["version"]
+        and ("updates" not in rec or rec["updates"] == pkt["optimizer_updates"])
         and checksum(pkt) == rec["state"]
         and digest(pkt["transaction"]) == rec["transaction"]
         and len(pkt["rng"]["logical"]) == logical_width(rec["identity"]["runtime"])
@@ -159,6 +165,35 @@ def verify(c, d, key, known=(), *, deep=True):
                 ),
                 "training claim coverage",
             )
+            if epochs.total(ident) > epochs.BATCHES:
+                check(
+                    i == 1
+                    and len(tx["reused"]) == epochs.SLOTS
+                    or i > 1
+                    and not tx["reused"],
+                    "multi-epoch history boundary",
+                )
+                if retention.epoch_export(ident, i):
+                    prefix = epochs.model_dir(i) + "/"
+                    student = read(prefix + "model.json")
+                    check(
+                        student["source"] == "unified_epoch"
+                        and student["identity"] == ident
+                        and student["steps"] == i
+                        and student["commit"] == rec
+                        and student["checkpoint"] == parent
+                        and student["updates"] == rec["updates"]
+                        and student["files"]["adapter_model.safetensors"]
+                        == tx["adapter"]
+                        and all(
+                            files[prefix + k] == student["files"][k]
+                            for k in (
+                                "adapter_model.safetensors",
+                                "adapter_config.json",
+                            )
+                        ),
+                        "epoch model receipt",
+                    )
             if doc["phase"] == "archived":
                 diagnostic = read(f"graded-4k-{i:03}.json")
                 check(
@@ -223,16 +258,16 @@ def verify(c, d, key, known=(), *, deep=True):
     if doc["phase"] in ("trained", "archived"):
         model = read("model.json")
         check(
-            n == 64
+            n == epochs.total(ident)
             and live
             and model["identity"] == ident
             and model["checkpoint"] == parent
             and model["source"] == "unified_cuda"
-            and model["steps"] == 64
+            and model["steps"] == n
             and model["updates"] > 0
             and read("handoff.json") == dict(model=digest(model), head=parent)
             and all(
-                files["online/step-065/" + k] == model["files"][k]
+                files[epochs.model_dir(n) + "/" + k] == model["files"][k]
                 for k in ("adapter_model.safetensors", "adapter_config.json")
             ),
             "invalid trained handoff",
@@ -289,7 +324,7 @@ def verify(c, d, key, known=(), *, deep=True):
             and report["model"] == digest(model)
             and report["report_manifest"] == files["evaluation/report.json"]
             and report["result_manifest"] == files["evaluation/rows.json"]
-            and all(f"graded-4k-{i:03}.json" in files for i in range(1, 65)),
+            and all(f"graded-4k-{i:03}.json" in files for i in range(1, n + 1)),
             "final evaluation incomplete",
         )
     return doc
@@ -298,7 +333,10 @@ def verify(c, d, key, known=(), *, deep=True):
 def pull(c, d, s, t, force, probe):
     doc = validate(c, j.parse(puller.meta(c, d, "index.json")))
     key, m = doc["point"], doc["manifest"]
-    check(not retention.config(m["identity"]).get("local_only"),"local-only policy cannot participate in Lab backup")
+    check(
+        not retention.config(m["identity"]).get("local_only"),
+        "local-only policy cannot participate in Lab backup",
+    )
     prior = j.pointer(d)
     if prior:
         old = index(c, d, prior)

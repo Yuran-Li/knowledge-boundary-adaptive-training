@@ -13,6 +13,8 @@ CUDA_VISIBLE_DEVICES='' python -IB scripts/unified.py --method isdpo-kbat --run 
 
 独立性能选项在 [快速阅读地图](docs/READ_CODE_FIRST.md) 首节。无标志时保留 4+4、并发 16 和原题号分片，外评按单引擎执行。重排训练题会影响 Dropout，禁用于严等价对照。窗口 B 的 [准入机制](docs/integration/runtime-efficiency/DESIGN.md) 保持默认关闭。
 
+统一候选默认一轮。使用 `./kbatctl candidate plan --platform vast --method m1 --epochs 2` 预览两轮 128 批。多轮共享封存首批，后续在线生成，按有效更新次数统一衰减学习率。见[多轮训练与独立外评](SERVER_OPERATIONS.md#多轮训练与独立外评)中的分层题序、签收、暂停和恢复命令。
+
 ### 选择 S0、S3 或 Hybrid
 
 在 [统一候选入口](SERVER_OPERATIONS.md#统一候选的显式入口) 所需的环境和只读资产已配置后，以下 Bash 示例预览 Vast 上的 M1 Hybrid 计划。每次只选一种调度，使用新的运行身份、训练目录和镜像目录。S0 用空数组，S3 只去掉 `--hybrid`。

@@ -23,7 +23,7 @@ def encode(tok, row, cfg):
 
 
 def slots(cfg, pairs, step, version):
-    check(1 <= step <= 64 and len(pairs) == 16, "batch cursor")
+    check(1 <= step <= cfg["steps"] and len(pairs) == 16, "batch cursor")
     return [
         Slot(
             trajectory_key(None, cfg, step, version, j, x),
@@ -34,9 +34,11 @@ def slots(cfg, pairs, step, version):
     ]
 
 
-def shared_answers(recipe, step, version, binding, items, lookup, *, siblings=None):
+def shared_answers(
+    recipe, step, version, binding, items, lookup, *, siblings=None, first_only=False
+):
     """lookup returns verified commit, step row, binding, claims and signed records."""
-    if step != 1 and recipe.reuse == "shared_first":
+    if step != 1 and (first_only or recipe.reuse == "shared_first"):
         return {}
     shared = {}
     # Baselines permit a cold first step. Both I variants require all 128 shared.
@@ -76,7 +78,7 @@ def shared_answers(recipe, step, version, binding, items, lookup, *, siblings=No
             check(shared.setdefault(k, rec) == rec, "conflicting shared answer")
         if len(shared) == 128:
             return shared
-    check(baseline or step != 1, "missing shared initial batch")
+    check((baseline and not first_only) or step != 1, "missing shared initial batch")
     return shared
 
 

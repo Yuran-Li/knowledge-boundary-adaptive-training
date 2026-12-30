@@ -2,13 +2,20 @@
 
 from ..common import check, digest
 from ..baseline import core
+from . import epochs
 from ..baseline.evaluation import compile_inputs
 from ..evaluation.protocol import generation
 
 
-def handoff(plan, ident, state, head, suite):
+def handoff(plan, ident, state, head, suite, *, epoch_end=False):
     check(
-        state.cursor == 64 and state.updates > 0 and suite in core.SUITES,
+        0 < state.cursor <= plan["recipe"]["steps"] == epochs.total(ident)
+        and (
+            state.cursor == plan["recipe"]["steps"]
+            or (epoch_end and state.cursor % epochs.BATCHES == 0)
+        )
+        and 0 < state.updates <= state.cursor
+        and suite in core.SUITES,
         "unfinished or empty model",
     )
     check(ident["plan"] == digest(plan), "foreign plan")
@@ -50,7 +57,8 @@ def requests(model, compiled=None):
     suite = model["suite"]
     check(
         model["kind"] == "lora"
-        and model["steps"] == 64
+        and 0 < model["steps"] <= epochs.total(model["identity"])
+        and model["steps"] % epochs.BATCHES == 0
         and model["updates"] > 0
         and model["method_id"] == model["identity"]["method_id"]
         and model["spec"] == core.cfg(suite)

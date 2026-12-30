@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from . import retention
 from ..common import check, sha, read, digest, js
-from ..baseline.state import schedule
+from .epochs import schedule, total
 from ..isdpo.objective import flat, fingerprint
 from ..orchestration.state import checksum
 
@@ -119,7 +119,7 @@ class State:
     def validate(pkt, cfg, sd):
         n, u = pkt["cursor"], pkt["optimizer_updates"]
         check(
-            0 < n <= 64
+            0 < n <= cfg["steps"] == total(pkt["identity"])
             and n
             == pkt["consumed_batches"]
             == pkt["recovery_generation"]
@@ -279,6 +279,8 @@ class Journal:
                 evidence=pkt["transaction"],
                 state=checksum(pkt),
             )
+            if self.ident.get("runtime", {}).get("epochs", 1) > 1:
+                rec["updates"] = pkt["optimizer_updates"]
             if self.replay:
                 self.verify_replay(rec)
             publish(d / "commit.json", rec)
@@ -314,7 +316,8 @@ class Journal:
         return manifest
 
     def load(self, resume, verify=None):
-        dirs = sorted(self.root.glob("step-*"))
+        dirs = sorted(self.root.glob("step-*"), key=lambda p: int(p.name[5:]))
+        check(len(dirs) <= total(self.ident), "checkpoint beyond plan")
         check(bool(dirs) == resume, "explicit resume or new directory required")
         if not dirs:
             check(not (self.root / "recovery.json").exists(), "missing checkpoint")
@@ -333,7 +336,7 @@ class Journal:
                 check(
                     digest(r) == self.replay["head"]
                     and r["identity"] == self.ident
-                    and r["cursor"] == last["generation"] + 1 <= 64
+                    and r["cursor"] == last["generation"] + 1 <= total(self.ident)
                     and r["parent"] == last["head"]
                     and digest(r["evidence"]) == r["transaction"],
                     "replay binding",
@@ -378,11 +381,19 @@ class Journal:
                 check(last["head"] == self.parent, "recovery mismatch")
         if self.replay and verify:
             verify(n + 1, self.replay["record"]["evidence"])
-        pkt = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+        # A long-lived resumed trainer must not pin a retired recovery point in
+        # /proc/maps. Preserve the reader guard and the low-RAM audit path.
+        eager = (
+            verify is not None
+            and retention.sparse(self.ident)
+            and self.ident["runtime"].get("epochs", 1) > 1
+        )
+        pkt = torch.load(path, map_location="cpu", weights_only=True, mmap=not eager)
         check(
             pkt["identity"] == self.ident
             and pkt["cursor"] == n
             and pkt["version"] == rec["version"]
+            and ("updates" not in rec or rec["updates"] == pkt["optimizer_updates"])
             and digest(pkt["transaction"]) == rec["transaction"]
             and checksum(pkt) == rec["state"],
             "checkpoint",

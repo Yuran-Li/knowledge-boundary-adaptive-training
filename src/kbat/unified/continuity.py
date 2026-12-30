@@ -4,6 +4,7 @@ import fcntl, os, secrets, shutil, warnings
 from contextlib import contextmanager
 from ..common import check, read, digest, local, sha
 from .state import publish, sync
+from .epochs import total
 from .replica import local_volume, published_paths, intact
 from . import telemetry as tm
 
@@ -196,7 +197,7 @@ class Ledger:
                         s["pending"] == "eval"
                         and doc["phase"] == "archived"
                         and head == s["head"]
-                        and m["generation"] == s["batch"] == 64,
+                        and m["generation"] == s["batch"] == total(identity),
                         "pending evaluation not archived",
                     )
                     from .evaluation import issued
@@ -240,7 +241,9 @@ class Ledger:
             check(not token.exists(), "recovery requires a fresh verified restore")
             doc = verified_point(root, identity, head, retired, scope)
             n = doc["manifest"]["generation"]
-            check(n <= gap <= 64, "explicit possible progress bound required")
+            check(
+                n <= gap <= total(identity), "explicit possible progress bound required"
+            )
             loss = dict(
                 run_id=identity["run_id"],
                 identity=key,

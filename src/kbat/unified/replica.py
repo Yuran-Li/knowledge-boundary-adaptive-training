@@ -2,7 +2,7 @@
 
 import os, shutil, tempfile, fcntl, re
 from pathlib import Path
-from . import retention
+from . import retention, epochs
 from ..common import local, check, read, sha, digest
 
 
@@ -104,9 +104,9 @@ def local_volume(path):
 def transferable(name):
     return bool(
         re.fullmatch(
-            r"step-\d{3}/(?:commit\.json|state\.pt)|(?:binding|model|handoff|(?:bound|score|graded(?:-4k)?|auto(?:-4k)?|effective)-\d{3})\.json"
-            r"|online/step-\d{3}/(?:adapter_config\.json|adapter_model\.safetensors|[0-9a-f]{64}\.(?:json|claim|lp))"
-            r"|validation-\d{3}\.json|recovery-gap-[0-9a-f]{64}\.json|diagnostics-\d{3}\.(?:json|npy)|(?:prefix|evaluation/cache)/[0-9a-f]{64}\.json|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
+            r"step-\d{3,}/(?:commit\.json|state\.pt)|(?:binding|model|handoff|(?:bound|score|graded(?:-4k)?|auto(?:-4k)?|effective)-\d{3,})\.json"
+            r"|online/step-\d{3,}/(?:model\.json|adapter_config\.json|adapter_model\.safetensors|[0-9a-f]{64}\.(?:json|claim|lp))"
+            r"|validation-\d{3,}\.json|recovery-gap-[0-9a-f]{64}\.json|diagnostics-\d{3,}\.(?:json|npy)|(?:prefix|evaluation/cache)/[0-9a-f]{64}\.json|reward_cache/(?:epoch-\d{3,}/)?[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
             name,
         )
     )
@@ -202,7 +202,7 @@ def replicate(root, target, manifest, *, scope=None, final=False):
                 )
         if final:
             check(
-                n == 64
+                n == epochs.total(manifest["identity"])
                 and manifest["identity"]["backend_identity"] == "unified_cuda/1",
                 "unfinished archive",
             )
@@ -296,7 +296,10 @@ def previous(target, m, files):
     transaction must replay to the original typed state before it can publish.
     """
     n = m["generation"]
-    check(1 < n <= 64 and "replay" not in m, "no preceding checkpoint")
+    check(
+        1 < n <= epochs.total(m["identity"]) and "replay" not in m,
+        "no preceding checkpoint",
+    )
     receipt, state = f"step-{n:03}/commit.json", f"step-{n:03}/state.pt"
     path = local(target, state)
     check(
@@ -344,7 +347,7 @@ def _restore(target, root, *, previous_if_corrupt=False, point=None):
             not previous_if_corrupt and re.fullmatch("[a-f0-9]{64}", point),
             "exact retained index required",
         )
-        (path,) = local(target, "indexes").glob("???-" + point + ".json")
+        (path,) = local(target, "indexes").glob("*-" + point + ".json")
         index = read(local(target, "indexes/" + path.name))
         check(not local(target, ".retired/" + point).exists(), "retired point")
         check(
@@ -381,7 +384,7 @@ def install(target, root, index, *, objects=False, previous_if_corrupt=False):
         "backup index",
     )
     check(
-        1 <= m["generation"] <= 64
+        1 <= m["generation"] <= epochs.total(m["identity"])
         and m["objects"] == retention.objects(m)
         and files == retention.projected(m, files),
         "backup coverage",

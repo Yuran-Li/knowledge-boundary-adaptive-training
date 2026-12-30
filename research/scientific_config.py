@@ -5,8 +5,10 @@ from src.kbat.science.recipes import Recipe, I_METHODS
 from research import records
 
 
-def resolve(method, model="qwen3-4b", suite="level1", platform="lab"):
-    plan = records.config(model, method, suite, platform)
+def resolve(method, model="qwen3-4b", suite="level1", platform="lab", *, epochs=1):
+    from src.kbat.unified.epochs import extend
+
+    plan = extend(records.config(model, method, suite, platform), epochs)
     return Recipe.resolve(plan), plan
 
 
@@ -44,6 +46,10 @@ def provenance(plan):
         for k in ("method_id", "arm"):
             sources[k] = ["configs/kbat1024/" + model + ".json#run,arms → core.recipe"]
             assembled[k] = cfg[k]
+    if cfg["epochs"] != 1:
+        for k in ("steps", "epochs"):
+            assembled[k] = cfg[k]
+            sources[k].append("unified.epochs.extend")
     check(assembled == cfg, "uncatalogued recipe layer")
     for path, value in leaves(cfg):
         name = path.split(".")[0]

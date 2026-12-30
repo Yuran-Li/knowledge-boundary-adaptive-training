@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from research import journal as j, puller, unified_archive as archive
 from src.kbat.common import check, digest, local, read, sha
-from src.kbat.unified import replica, retention as r
+from src.kbat.unified import replica, retention as r, epochs
 
 
 def number(doc):
@@ -642,7 +642,9 @@ def receive(run, store, backup, proof):
         return result
 
 
-def prepare_rolling(folder, run, reader, target, instance, generation, plan_args):
+def prepare_rolling(
+    folder, run, reader, target, instance, generation, plan_args, *, milestone=False
+):
     """Create a private Lab configuration for a fresh deployment. No transport or daemon."""
     import subprocess
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -676,7 +678,8 @@ def prepare_rolling(folder, run, reader, target, instance, generation, plan_args
     policy = folder / "policy.json"
     cfg = r.policy(
         dict(
-            policy="rolling",
+            policy="milestone" if milestone else "rolling",
+            **(dict(every=epochs.BATCHES, weights_only=True) if milestone else {}),
             keep_last=2,
             lab_keep_last=2,
             lab_public_key=private.public_key().public_bytes_raw().hex(),
@@ -763,14 +766,24 @@ if __name__ == "__main__":
     p.add_argument(
         "--receive", action="store_true", help="receive a signed Lab proof on stdin"
     )
-    p.add_argument("--prepare-rolling", type=Path, metavar="PRIVATE_LAB_DIRECTORY")
+    prepare = p.add_mutually_exclusive_group()
+    prepare.add_argument(
+        "--prepare-rolling", type=Path, metavar="PRIVATE_LAB_DIRECTORY"
+    )
+    prepare.add_argument(
+        "--prepare-milestone",
+        type=Path,
+        metavar="PRIVATE_LAB_DIRECTORY",
+        help="retain an independent Student at each epoch boundary",
+    )
     p.add_argument("--reader", type=Path)
     p.add_argument("--target")
     p.add_argument("--instance")
     p.add_argument("--generation")
     p.add_argument("--plan-args", nargs=argparse.REMAINDER)
     args = vars(p.parse_args())
-    folder = args.pop("prepare_rolling")
+    milestone = args.pop("prepare_milestone")
+    folder = args.pop("prepare_rolling") or milestone
     setup = {
         k: args.pop(k)
         for k in ("reader", "target", "instance", "generation", "plan_args")
@@ -780,10 +793,15 @@ if __name__ == "__main__":
             all(setup.values()) and not any(v for k, v in args.items() if k != "run"),
             "provide reader, target, labels and plan arguments only",
         )
-        print(json.dumps(prepare_rolling(folder, args["run"], **setup)))
+        print(
+            json.dumps(
+                prepare_rolling(folder, args["run"], **setup, milestone=bool(milestone))
+            )
+        )
         sys.exit(0)
     check(
-        all(v is None for v in setup.values()), "setup flags require --prepare-rolling"
+        all(v is None for v in setup.values()),
+        "setup flags require --prepare-rolling or --prepare-milestone",
     )
     if args.pop("receive"):
         check(

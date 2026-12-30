@@ -5,7 +5,7 @@ from . import telemetry as tm
 import math
 import torch
 from ..common import check
-from ..baseline.state import schedule
+from .epochs import schedule
 from ..science.operators import strategy, ema_update, fingerprint, flat
 from .state import parameters
 
@@ -62,7 +62,7 @@ class Update:
     def apply(self, execute, ack):
         s = self.state
         step = len(s.history) + 1
-        check(0 <= s.updates < step <= 64, "update cursor")
+        check(0 <= s.updates < step <= self.cfg["steps"], "update cursor")
         check(
             self.opt.param_groups[0]["lr"] == schedule(self.cfg, s.updates)["lr"],
             "schedule",

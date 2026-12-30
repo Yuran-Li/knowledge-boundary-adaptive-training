@@ -219,7 +219,7 @@ Lab 的稳定源码、功能工作树和数据分别使用同级的 `kbat-main`�
 
 状态内容和逻辑 rank 数由统一训练后端定义，保留模块不转换拓扑。每次保存 Student 用于继续优化、AdamW 一二阶矩与步号用于延续更新、EMA 用于延续教师，RNG、版本和游标约束下一批。LoRA 是生成与外评消费的独立文件。工作区和镜像分别持久化。新清单 `kbat.retained/1` 对每个保留点声明完整依赖，保留所有 commit、判分、回答、概率、路由、梯度与诊断记录、配置身份和评估证据。缺失必需对象即失败。对淘汰步骤只能核对历史事务和摘要，不能恢复当时张量或声称逐步数值重放通过。普通归档签收不证明 GPU 更新逐位一致。
 
-选择 best 时另加 `best` 对象，指定 `split="validation"`、独立数据的 `dataset_sha256`、`metric` 和 `direction="min"` 或 `"max"`。研究者须确保与测试集独立。外部验证方在下一次发布前、对应权重仍可用时，原子放入工作区 `validation-NNN.json`。字段为 step、有限 value、config（digest(best)）、identity（digest(运行身份)）、student（该步 commit.json 中的 version）。仅比较已提供观测，同分取最早步，64 步仍无观测则拒绝签收。无需也不会触发额外外评。最佳模型不取代最终模型。
+选择 best 时另加 `best` 对象，指定 `split="validation"`、独立数据的 `dataset_sha256`、`metric` 和 `direction="min"` 或 `"max"`。研究者须确保与测试集独立。外部验证方在下一次发布前、对应权重仍可用时，原子放入工作区 `validation-NNN.json`。字段为 step、有限 value、config（digest(best)）、identity（digest(运行身份)）、student（该步 commit.json 中的 version）。仅比较已提供观测，同分取最早步，计划末步仍无观测则拒绝签收。无需也不会触发额外外评。最佳模型不取代最终模型。
 
 **分开管理保存、传输和释放。** 首个有效点、累计四批、有变化且超过 30 分钟、协议规定的收尾点触发 Lab 拉取。Lab 最近两次签收可能不相邻。滚动配置默认只改变恢复集合、传输内容及可回收范围，物理回收仍需显式授权。仅本机且从不启用 Lab 的任务才允许 `local_only:true`。启用 Lab 时，在初始策略中写入专用 `lab_public_key`（Ed25519 原始公钥的 64 位十六进制字符串）。缺少公钥不会允许云端释放。不要使用 SSH 身份作签名密钥。
 
@@ -310,6 +310,110 @@ CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate eval --store "$LIVE" --
 
 Lab 用 `./kbatctl backup status --config "$C"` 对照 head、verified_head、receipt_head、gap 和 alerts。首个发布前允许暂时找不到镜像。重新连接后按原进程退避重试，签收失败不要求重复传输。Lab 中可用 `./kbatctl backup flush --config "$C"` 强制一次同步，`./kbatctl backup stop --config "$C"` 只停本次拉取。完成后用 `./kbatctl views --init --vault "$D/vault/$RUN/$INSTANCE/$GEN" --point "$POINT" --label "$RUN"` 登记已验证的归档。POINT 取最终 VERIFIED。logs 下的 loss、results 下的 answers.csv、objects.csv 和 ckpt 下的 final 都通过相同的模型、方法、标签导航。索引不是独立备份，禁止经链接编辑对象。
 
+### 多轮训练与独立外评
+
+统一候选的 `--epochs` 默认为 1，限定正整数。每轮 1,024 题，每批 16 题，每题 8 答，输出上限 8,192 tokens。省略 `--through` 即跑完整计划。该参数只截取全局批次前缀，不改变学习率分母。两轮共 128 批、16,384 个回答槽位。五法保留原配方。多轮首批必须匹配封存的 128 答，后续 16,256 答在线生成。首轮沿用冻结顺序。第 e 轮（e ≥ 2）按原始来源和分层在各池内用独立的 `Random(42 + e - 1)` 洗牌，保留每个位置的层别。两轮采样种子依次为 100000–108191 和 108192–116383。后续轮次继续递增，评分内容缓存分轮隔离。
+
+学习率为 `5e-6 × (1 - u / (64 × epochs))`，u 只统计有效更新。无更新批次仍提交数据游标。跨轮不重置 Student、AdamW、EMA、随机流或历史。第 64 批只导出里程碑，第 65 批继续使用当前 Student。第 128 批完成训练交接。不要用两个独立单轮运行模拟两轮，也不要给已经开始的单轮运行追加轮数。
+
+**Lab，每次只选一种方法。** 沿用上节的 LAB、READER、TARGET 和 INSTANCE。GRPO-only 设 `METHOD=grpo`，M1 设 `METHOD=m1`，原始 I-SDPO 设 `METHOD=isdpo`。每次生成新的 RUN，保存打印的赋值供 Vast 使用。下面命令需实验授权。
+
+```bash
+set -euo pipefail
+umask 077
+cd "$LAB/kbat-main"
+export KBAT_PYTHON="$LAB/prf/runtime/env/bin/python" KBAT_DATA_ROOT="$LAB/prf/stage0c/private"
+METHOD=grpo
+RUN="$METHOD-e2-$(date -u +%Y%m%dT%H%M%SZ)"
+GEN=g0
+REV=$(git rev-parse HEAD)
+D="$LAB/kbat-runs/$RUN/$GEN"
+C="$D/pull.json"
+./kbatctl checkpoints --run "$RUN" --prepare-milestone "$D" --reader "$READER" \
+  --target "$TARGET" --instance "$INSTANCE" --generation "$GEN" --plan-args \
+  --method "$METHOD" --suite level1 --epochs 2 --hybrid --placement weighted \
+  --rollout-order length --wave 16 --telemetry
+W="/workspace/k/runs/$RUN/$GEN"
+ssh -oStrictHostKeyChecking=yes -oForwardAgent=no "$TARGET" \
+  "umask 077; mkdir -p /workspace/k/runs && mkdir /workspace/k/runs/$RUN && mkdir $W"
+scp -oStrictHostKeyChecking=yes -oForwardAgent=no "$D/policy.json" "$TARGET:$W/policy.json"
+./kbatctl backup start --config "$C"
+./kbatctl backup status --config "$C"
+printf 'METHOD=%q RUN=%q GEN=%q INSTANCE=%q REV=%q POLICY_SHA=%q\n' \
+  "$METHOD" "$RUN" "$GEN" "$INSTANCE" "$REV" "$(sha256sum "$D/policy.json" | cut -d' ' -f1)"
+```
+
+**Vast，启动和续训共用环境。** 在获准的持久会话粘贴 Lab 打印的赋值，指定原共享账本 LEDGER 和单次监督时限 SECONDS_LIMIT（秒）。保留同一发布版本及私有层。续训时重新载入以下定义，不重复执行 Lab 初始化。首次运行原始 I-SDPO 才会生成本次私有层。单次时限届满会强制收尾，不能用作安全暂停。
+
+```bash
+set -euo pipefail
+umask 077
+T=/workspace/k
+cd "$T/releases/code/$REV"
+test "$(git rev-parse HEAD)" = "$REV"
+export KBAT_PYTHON="$T/runtime/env/bin/python" KBAT_DATA_ROOT="$T/stage0c/private"
+export GIT_OPTIONAL_LOCKS=0 HF_HUB_OFFLINE=1
+W="$T/runs/$RUN/$GEN"
+LIVE="$W/train"
+PUB="/workspace/kbat-pull/$RUN/$GEN"
+LOG="$T/logs/runs/$RUN/$GEN"
+test "$(sha256sum "$W/policy.json" | cut -d' ' -f1)" = "$POLICY_SHA"
+COMMON=(--platform vast --run "$RUN" --instance "$INSTANCE" --generation "$GEN"
+        --method "$METHOD" --suite level1 --epochs 2 --wave 16 --telemetry
+        --hybrid --placement weighted --rollout-order length --checkpoint-config "$W/policy.json")
+LAYER="$W/build/integrated/runs/research/qwen1024-isdpo-bikl-g8-8k-level1-v1"
+run_candidate() {
+  local extra=()
+  if [[ "$METHOD" == isdpo ]]; then
+    if [[ ! -e "$W/build" && $# == 0 ]]; then
+      CUDA_VISIBLE_DEVICES='' /usr/bin/python3 -IB research/isdpo/build.py "$T" "$W/build" vast isdpo
+    fi
+    test -f "$LAYER/protocol.json"
+    extra=(--isd-layer "$LAYER")
+  fi
+  mkdir -p "$LOG"
+  CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate train "${COMMON[@]}" "${extra[@]}" \
+    --history "$T/stage0c/isdpo/reference" --ack-dropout-drift --ledger "${LEDGER:?}" \
+    --timeout-seconds "${SECONDS_LIMIT:?}" --execute "$@" >> "$LOG/train.log" 2>&1
+}
+```
+
+首次执行前，核对下列预览与 Lab 的 plan.json 中 publication_identity 一致。
+
+```bash
+CUDA_VISIBLE_DEVICES='' ./kbatctl candidate plan "${COMMON[@]}"
+run_candidate
+```
+
+**安全暂停与恢复。** 首批发布后在另一终端载入相同环境，按需逐条操作。请求可能在当前批次完成后才生效。等日志返回 PAUSED、监督进程退出并确认设备释放，再用于其他工作。暂停时保持 Lab 拉取器运行。续训从最新完整提交的下一批开始。如果计划终点已经交接，无需续训。跨主机接管仍遵守原签收、隔离和代次规则。
+
+```bash
+./kbatctl monitor --store "$LIVE" --publication "$PUB"
+./kbatctl candidate pause --store "$LIVE" --run "$RUN" --request
+tail -n 5 "$LOG/train.log"
+# 仅在安全暂停后恢复
+run_candidate --resume
+```
+
+**保留和外评。** 上述 milestone 配置在两端分别保护最近两个可靠恢复点。Vast 等待 Lab 签收后才回收旧的大型状态。回执延迟会增加磁盘占用，原有下一次写入空间保护仍有效。各轮末永久保留同目录下的 model.json、adapter_config.json、adapter_model.safetensors。第 n 批产生的 LoRA 用于第 n+1 批，因此第 64 和 128 批分别对应 `$LIVE/online/step-065` 和 `$LIVE/online/step-129`。最终完整状态在 `$LIVE/step-128/state.pt`，总交接在 `$LIVE/model.json`。保留全部科学记录。Lab 归档视图的 epoch-001 和 epoch-002 用于导航，外评读取经过验证的实体文件。
+
+独立 Level 2 每次只选一个轮末，在训练目录外单独保存结果。训练运行原有 Level 1 评估与终态签收仍走上节对应的 eval 命令。独立 Level 2 不会关闭训练归档。下例先预览，外评另获授权才执行 GPU 命令。
+
+```bash
+STEP=64  # 第二轮改为 128
+M=$(printf '%s/online/step-%03d/model.json' "$LIVE" "$((STEP+1))")
+E="$W/level2-$STEP"
+EB="$T/backup/runs/$RUN/$GEN/level2-$STEP"
+CUDA_VISIBLE_DEVICES='' ./kbatctl candidate plan --platform vast --suite level2 --model-manifest "$M"
+mkdir -p "$E" "$EB"
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate eval --platform vast \
+  --suite level2 --model-manifest "$M" --store "$E" --backup "$EB" --eval-gpus 8 \
+  --instance "$INSTANCE" --generation "$GEN" --ledger "$LEDGER" \
+  --timeout-seconds "${EVAL_SECONDS_LIMIT:?}" --execute
+```
+
+验证范围为 CPU 合成恢复、计划、评分与归档检查。长程 Hybrid、跨轮真实采样、独立外评生成及在线回执仍需实机验证。增加轮数前须核实容量、发布索引与归档安全上限。
+
 ### 最终归档和费用
 
 ```bash
@@ -319,7 +423,7 @@ Lab 用 `./kbatctl backup status --config "$C"` 对照 head、verified_head、re
 
 verify 核验现有恢复点。finalize 强制同步并核验最后发布点，只有最新完整 archived 才成功。若拉取锁正被占用，等本次传输结束后重试。若只见 trained、缺少外评或发现损坏，保留源数据和实例，查明缺漏。不得用空文件、重写摘要或人工填状态结案。完成后单独按保留策略归档日志、回执、Lab 仓库和用于恢复的同版源码。关闭实例、删除卷、清理历史均须另行授权。
 
-- 正式训练的分离监督进程、工作进程、本机导出器分别驻留到结束。专属拉取器在 64 批正式归档签收、远端终态与本代最终点一致且无分片后，以 STOPPED / ARCHIVED 自动退出。手动 stop 在安全边界结束，记录 USER_STOP，异常退出记 FAILED。归档前的暂停或等待外评不会自动退出。重启仍须显式 start，monitor 可随时退出。已分离进程在操作系统保留会话的前提下不依赖 Codex 或 VS Code。候选 train、eval 和 monitor 默认前台运行，需事先使用获准的持久会话或作业管理器。断开前台终端可能终止它们。没有安装自动重启或开机服务。
+- 正式训练的分离监督进程、工作进程、本机导出器分别驻留到结束。专属拉取器在计划末批正式归档签收、远端终态与本代最终点一致且无分片后，以 STOPPED / ARCHIVED 自动退出。手动 stop 在安全边界结束，记录 USER_STOP，异常退出记 FAILED。归档前的暂停或等待外评不会自动退出。重启仍须显式 start，monitor 可随时退出。已分离进程在操作系统保留会话的前提下不依赖 Codex 或 VS Code。候选 train、eval 和 monitor 默认前台运行，需事先使用获准的持久会话或作业管理器。断开前台终端可能终止它们。没有安装自动重启或开机服务。
 - 网络慢、Lab 离线、积压 8 或 16 批、SSH 短断、单次失败和过期监控心跳只增加丢失风险。真实事务错误、写盘失败、校验损坏、并发写者、未知生成、设备或评分失败、LoRA ACK 缺失、授权暂停、明确停止或监督超时可阻断启动、推进或恢复。旧正式部署入口仍受原策略约束，统一候选不依赖 Lab 在线。Stage 1 设备验收有自己的超时规则，不用于日常训练观察。
 - 云端实例闲置、等待同步、暂停后保留实例，以及磁盘、快照、网络流量、跨机复制、真实预检、训练与评估都可能产生费用。暂停训练不会自动释放租用资源。只读监控不会申请新实例或开启 GPU 工作。
 - 复核用 `CUDA_VISIBLE_DEVICES='' python -IB tests/server_operations.py`，仅在隔离的干净检出与核准 CPU 环境运行。测试使用本地临时目录和模拟断线。没有验证真实 SSH、SFTP 权限、云端容量、GPU 或真实六基准归档。

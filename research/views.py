@@ -107,8 +107,11 @@ def expose(assets, vault, key, label):
                 yield k, p, h, n
 
         rows = entries()
-        final = "online/step-065/"
-        state = "step-064/state.pt"
+        from src.kbat.unified import epochs
+
+        end = epochs.total(i)
+        final = epochs.model_dir(end) + "/"
+        state = f"step-{end:03}/state.pt"
     else:
         i, files = native(vault, key)
         run, method, model = i["run"], i["method"], i["model"]
@@ -137,6 +140,20 @@ def expose(assets, vault, key, label):
             and parts[-2].startswith("step-")
         ):
             answer_writer.writerow([int(parts[-2][5:]), k, p, h, n])
+        if (
+            k.startswith("online/step-")
+            and parts[-1]
+            in ("adapter_model.safetensors", "adapter_config.json", "model.json")
+            and "/".join(parts[:-1]) + "/model.json" in files
+        ):
+            step = int(parts[-2][5:]) - 1
+            links[
+                assets
+                / "views/ckpt"
+                / rel
+                / f"epoch-{step//epochs.BATCHES:03}"
+                / parts[-1]
+            ] = p
         if k.startswith(("train/step-", "diagnostics-")):
             links[assets / "views/logs" / rel / "loss" / Path(k).name] = p
         if (

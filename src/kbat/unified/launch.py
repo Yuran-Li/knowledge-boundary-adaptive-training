@@ -1,6 +1,6 @@
 """Independent candidate entry, explicitly selected with kbatctl candidate."""
 
-from . import telemetry as tm
+from . import telemetry as tm, epochs
 
 import os, sys, subprocess, fcntl
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +11,7 @@ from ..baseline import core, execution
 from ..devices import reserve
 from ..handoff import CONFIG, WEIGHT
 from .replica import replicate, local_volume
-from .device import Device, immutable, seal
+from .device import Device, immutable, seal, epoch_model, export_epoch
 from .state import Journal, State, identity
 from .trainer import Trainer
 from .evaluation import (
@@ -49,6 +49,8 @@ def profile(args):
         pipeline=args.pipeline,
         placement=args.placement,
     )
+    if getattr(args, "epochs", 1) != 1:
+        rt["epochs"] = args.epochs
     if getattr(args, "hybrid", False):
         check(args.placement == "weighted", "hybrid requires --placement weighted")
         rt.update(train=8, rollout=8, logical=8, hybrid="resident-kv-v1")
@@ -65,7 +67,10 @@ def profile(args):
 
 def plan(args, source, method):
     recipe, p = resolve(
-        method, suite=args.suite, platform=getattr(args, "platform", "lab")
+        method,
+        suite=args.suite,
+        platform=getattr(args, "platform", "lab"),
+        epochs=getattr(args, "epochs", 1),
     )
     rt = profile(args)
     ident = identity(args.run, p, source, dict(**rt, suite=args.suite))
@@ -81,6 +86,11 @@ def plan(args, source, method):
         shared=p["budget"]["shared_first"],
         stress=recipe.zero == "SDPO",
         through=args.through,
+        **(
+            {"budget": dict(p["budget"], nominal_per_rank=epochs.SLOTS // rt["train"])}
+            if p["recipe"]["epochs"] > 1
+            else {}
+        ),
         gpu="GPU_RUNTIME_PENDING",
     )
 
@@ -270,7 +280,7 @@ def pause(root, run, source):
     check(
         ident["run_id"] == run
         and ident["source"] == source
-        and 0 < last["generation"] < 64,
+        and 0 < last["generation"] < epochs.total(ident),
         "no matching resumable checkpoint",
     )
     write(root / "PAUSE", dict(identity=digest(ident), after=last["generation"]), True)
@@ -288,7 +298,8 @@ def resume_prefix(args, spec, log, pkt, ledger):
             == pkt["transaction"]["adapter"],
             "resume adapter",
         )
-    if log.n < 64:
+    end = epochs.total(ident)
+    if log.n < end:
         check(
             not any(
                 (root / k).exists()
@@ -300,31 +311,34 @@ def resume_prefix(args, spec, log, pkt, ledger):
         return None
     if ledger and ledger.state["pending"] == "train":
         check(log.n > ledger.state["batch"], "uncommitted batch beyond prefix")
-    if log.n == 64 and pkt["optimizer_updates"]:
+    if log.n % epochs.BATCHES == 0:
         _, plan = resolve(
             ident["method"],
             suite=args.suite,
             platform=ident["runtime"].get("platform", "lab"),
+            epochs=ident["runtime"].get("epochs", 1),
         )
+        export_epoch(root, plan, ident, log.n)
+    if log.n == end and pkt["optimizer_updates"]:
         state = SimpleNamespace(
-            cursor=64, updates=pkt["optimizer_updates"], version=pkt["version"]
+            cursor=end, updates=pkt["optimizer_updates"], version=pkt["version"]
         )
         model = seal(
             handoff(plan, ident, state, log.parent, args.suite),
-            root / "online/step-065",
+            root / epochs.model_dir(epochs.total(ident)),
         )
         finalize(root, model, log.parent)
     if ledger:
-        from ..baseline import scoring_client
+        from . import pipeline
 
         os.environ["KBAT_1024_MODEL"] = core.Q
         arm = (
             core.cfg(core.Q)["arms"]["m1"] if spec["stress"] else spec["config"]["arm"]
         )
-        scoring_client.diagnostics(root, dict(arm=arm), log.n)
+        pipeline.diagnostics(root, arm, log.n)
     manifest = log.export()
     final = bool(
-        ledger and log.n == 64 and (root / "evaluation/manifest.json").exists()
+        ledger and log.n == end and (root / "evaluation/manifest.json").exists()
     )
     if final:
         verified_evaluation(root, read(root / "model.json"))
@@ -535,11 +549,15 @@ def train(args, source):
         "stress and shared history required",
     )
     check(
-        1 <= args.through <= 64 and args.resume == root.exists(),
+        1 <= args.through <= spec["config"]["steps"] and args.resume == root.exists(),
         "explicit resume or unused store",
     )
     from .history import History
 
+    check(
+        args.history or spec["config"]["epochs"] == 1,
+        "multi-epoch requires sealed first batch",
+    )
     args.archive = History(args.history) if args.history else None
     root.mkdir(parents=True, exist_ok=args.resume)
     with (root / ".launch").open("a") as lock:
@@ -567,7 +585,10 @@ def train(args, source):
             verifier = Device(args, [], args.isd_layer, profile(args))
             if spec["identity"]["backend_identity"] == "unified_cuda/1" and args.resume:
                 recipe, p = resolve(
-                    args.method, suite=args.suite, platform=args.platform
+                    args.method,
+                    suite=args.suite,
+                    platform=args.platform,
+                    epochs=spec["config"]["epochs"],
                 )
                 verifier.inputs(p, recipe)
             pkt = tm.call(
@@ -660,6 +681,7 @@ def verify(root, source, *, read_only=False):
         ident["method"],
         suite=ident["runtime"]["suite"],
         platform=ident["runtime"]["platform"],
+        epochs=ident["runtime"].get("epochs", 1),
     )
     check(
         ident == identity(ident["run_id"], p, source, ident["runtime"])
@@ -676,7 +698,7 @@ def verify(root, source, *, read_only=False):
         )
         expect = seal(
             handoff(p, ident, state, j.parent, ident["runtime"]["suite"]),
-            root / "online/step-065",
+            root / epochs.model_dir(epochs.total(ident)),
         )
         check(
             doc == expect
@@ -701,7 +723,9 @@ def external_student(args, source):
     )
     original = sha(path)
     raw = read(path)
-    if raw.get("source") == "unified_cuda":
+    unified = raw.get("source") in ("unified_cuda", "unified_epoch")
+    count = 1
+    if unified:
         producer = raw["identity"]["source"]
         check(
             producer
@@ -712,7 +736,25 @@ def external_student(args, source):
             ),
             "unreviewed unified producer",
         )
-        model = verify(path.parent, producer, read_only=True)
+        train_id = raw["identity"]
+        count = train_id["runtime"].get("epochs", 1)
+        if raw["source"] == "unified_epoch":
+            _, parent = resolve(
+                train_id["method"],
+                suite=train_id["runtime"]["suite"],
+                platform=train_id["runtime"]["platform"],
+                epochs=count,
+            )
+            check(
+                train_id
+                == identity(train_id["run_id"], parent, producer, train_id["runtime"])
+                and raw["commit"]["identity"] == train_id
+                and raw == epoch_model(path.parent, parent, raw["commit"]),
+                "unverified epoch export",
+            )
+            model = dict(raw, adapter_path=str(path.parent))
+        else:
+            model = verify(path.parent, producer, read_only=True)
         method = model["identity"]["method"]
         updates, head, adapter = (
             model["updates"],
@@ -730,8 +772,8 @@ def external_student(args, source):
             raw.get("baseline", {}).get("method"),
         )
     check(method in METHODS, "unknown Student method")
-    _, p = resolve(method, platform=args.platform)
-    if raw.get("source") != "unified_cuda":
+    _, p = resolve(method, platform=args.platform, epochs=count)
+    if not unified:
         updates, head, adapter = exported_student(path, raw, method, p)
     check(sha(path) == original, "manifest changed during verification")
     origin = dict(manifest=original, code=producer, checkpoint=head)
@@ -741,14 +783,27 @@ def external_student(args, source):
         suite=args.suite,
         purpose="independent-eval",
     )
+    if count > 1:
+        runtime["epochs"] = count
     prefix = "level2-"
     if getattr(args, "g3_fixed", False):
         runtime["purpose"] = "acceptance-g3-fixed-v1"
         prefix = "g3-fixed-"
+    if count > 1:
+        prefix += str(raw["steps"]) + "-" + original[:16] + "-"
     ident = identity(prefix + raw["weight_id"], p, source, runtime)
     ident["origin"] = origin
-    state = SimpleNamespace(cursor=64, updates=updates, version=raw["weight_id"])
-    doc = handoff(p, ident, state, head, args.suite)
+    state = SimpleNamespace(
+        cursor=raw["steps"], updates=updates, version=raw["weight_id"]
+    )
+    doc = handoff(
+        p,
+        ident,
+        state,
+        head,
+        args.suite,
+        epoch_end=raw.get("source") == "unified_epoch",
+    )
     return doc | dict(
         source="independent-eval",
         files=raw["files"],
@@ -761,7 +816,10 @@ def evaluate(args, source):
     check(args.store.is_dir() and args.store.resolve() == args.store, "evaluation root")
     if getattr(args, "model_manifest", None):
         origin = args.model_manifest.resolve().parent
-        if read(args.model_manifest).get("schema") == "kbat.model/1":
+        raw = read(args.model_manifest)
+        if raw.get("source") == "unified_epoch" and origin.parent.name == "online":
+            origin = origin.parent.parent
+        elif raw.get("schema") == "kbat.model/1":
             origin = origin.parent
         for folder in (args.store, args.backup, args.ledger):
             local_volume(folder)

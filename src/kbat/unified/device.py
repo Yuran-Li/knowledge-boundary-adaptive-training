@@ -8,10 +8,10 @@ import torch
 from ..common import sha, check, digest, read, lines, write, js, local
 from ..handoff import CONFIG, WEIGHT, check_adapter
 from ..devices import envgpu
-from ..baseline import core, loader, scoring_client
+from ..baseline import core, loader
 from ..science.batch import Routing
 from ..isdpo.objective import flat
-from . import workers, pipeline, balance, residency
+from . import workers, pipeline, balance, residency, epochs
 from .replica import replicate, copy
 from .history import ARMS
 from .state import sync as fsync
@@ -58,10 +58,14 @@ class Device:
     def inputs(self, plan, recipe):
         self.cfg, self.recipe = plan["recipe"], recipe
         self.rows, self.order, _ = loader.dataset(self.cfg)
+        self.order = epochs.order_for(self.order, self.cfg["epochs"], self.cfg["seed"])
         check(digest(self.order) == plan["order"], "training order")
         self.tok = core.tokenizer(core.Q)
         self.roster = list(lines(core.asset(core.Q + "/train_slots.jsonl")))
-        check(len(self.roster) == 8192, "roster")
+        self.roster = epochs.roster_for(
+            self.order, self.roster, self.cfg["rollout_seed"]
+        )
+        check(len(self.roster) == plan["budget"]["slots"], "roster")
         if self.profile.get("rollout_order") == "length":
             self.strata = {
                 r["id"]: r["layer"]
@@ -338,9 +342,9 @@ class Device:
         immutable(self.root / f"score-{step:03}.json", request)
         # The locked worker accepts baseline arm names. Its raw tags are common.
         arm = core.cfg(core.Q)["arms"]["m1"] if self.raw else self.cfg["arm"]
-        if self.raw:
+        if self.raw and step <= epochs.BATCHES:
             self.archive.seed(self, delivery.answers)
-        scoring_client.score_batch(self.root, dict(arm=arm), step)
+        pipeline.score_batch(self.root, arm, step)
         doc = read(self.root / f"graded-{step:03}.json")
         if self.raw:
             route = Routing.bind(
@@ -439,7 +443,14 @@ class Device:
             "behavior or adapter binding",
         )
         shared = shared_answers(
-            self.recipe, n, v, bound, items, self.reuse, siblings=self.siblings
+            self.recipe,
+            n,
+            v,
+            bound,
+            items,
+            self.reuse,
+            siblings=self.siblings,
+            first_only=self.cfg["epochs"] > 1,
         )
         answers = [r["record"]["token_ids"] for r in samples]
         check(
@@ -576,17 +587,48 @@ class Device:
         )
 
     def finish(self):
-        for task in scoring_client.pending:
-            task.result()
-        for n in range(1, self.last["generation"] + 1):
-            if not (self.root / f"graded-4k-{n:03}.json").exists():
-                scoring_client.score(
-                    self.root,
-                    core.cfg(core.Q)["arms"]["m1"] if self.raw else self.cfg["arm"],
-                    n,
-                    4096,
-                )
+        arm = core.cfg(core.Q)["arms"]["m1"] if self.raw else self.cfg["arm"]
+        pipeline.diagnostics(self.root, arm, self.last["generation"])
         self.backup(self.last)
+
+
+def epoch_model(folder, plan, record):
+    """An independently verifiable LoRA plus its committed step, without Adam state."""
+    from .evaluation import handoff
+    from types import SimpleNamespace
+    from . import retention
+
+    ident, step = record["identity"], record["cursor"]
+    check(
+        ident["backend_identity"] == "unified_cuda/1"
+        and retention.epoch_export(ident, step)
+        and record["transaction"] == digest(record["evidence"])
+        and record["version"] == record["evidence"]["after"],
+        "epoch commit",
+    )
+    state = SimpleNamespace(
+        cursor=step, updates=record["updates"], version=record["version"]
+    )
+    model = handoff(
+        plan, ident, state, digest(record), ident["runtime"]["suite"], epoch_end=True
+    )
+    model = seal(model, folder)
+    check(model["files"][WEIGHT] == record["evidence"]["adapter"], "epoch adapter")
+    return model | dict(source="unified_epoch", adapter_path=".", commit=record)
+
+
+def export_epoch(root, plan, ident, step):
+    from . import retention
+
+    if ident["backend_identity"] != "unified_cuda/1" or not retention.epoch_export(
+        ident, step
+    ):
+        return
+    rec = read(local(root, f"step-{step:03}/commit.json"))
+    check(rec["cursor"] == step and rec["identity"] == ident, "epoch identity")
+    folder = local(root, epochs.model_dir(step))
+    immutable(local(folder, "model.json"), epoch_model(folder, plan, rec))
+    fsync(folder)
 
 
 def seal(model, path):
@@ -597,7 +639,7 @@ def seal(model, path):
         source="unified_cuda",
         files=files,
         weight_id=wid,
-        adapter_path="online/step-065",
+        adapter_path=epochs.model_dir(model["steps"]),
         generation_namespace=digest(
             [wid, model["engine"], model["tokenizer"], model["template"]]
         ),
