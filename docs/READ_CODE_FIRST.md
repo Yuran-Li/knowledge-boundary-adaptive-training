@@ -1,5 +1,16 @@
 # 30 分钟读懂 KBAT
 
+## 统一候选的一页地图
+
+1. 先看 [CLI](../scripts/candidate.py) 和 [launch](../src/kbat/unified/launch.py) 的 plan、train、evaluate，确认入口、执行授权和独立评估边界。生产命令照旧。
+2. 再看 [Trainer.run → batch](../src/kbat/unified/trainer.py) 和 [Update.apply](../src/kbat/unified/update.py)。五法只有一套游标、同步和提交逻辑。公式沿用下方正式对照的解释。
+3. 在 [Device](../src/kbat/unified/device.py) 跟一次实际模型加载、历史资格、评分、梯度回传与 ACK。核对 [worker](../src/kbat/unified/workers.py) 和 [恢复链](../src/kbat/unified/state.py) 使用的学生版本、EMA 和四条随机流。
+4. 只比较运行策略时，对照 `python -IB scripts/candidate.py plan` 和同一命令追加 `--host --pipeline --telemetry` 的输出。性能字段单列，真实执行需新 run 和目录。[Host 与评分](../src/kbat/unified/pipeline.py) 只预处理下一批题面、提前处理本批已完成的回答。
+5. [动态外评](../src/kbat/unified/dynamic.py) 由 eval 的 `--eval-gpus 1..8` 控制。使用 `--through-slots` 做短测，未覆盖全量时禁止汇总。compare 只读两个或更多完整结果。单引擎也保留八卡环境预检。
+6. [负载分配](../src/kbat/unified/balance.py) 的 length、effective、teacher、weighted 均有 CPU 掩码漂移证据，训练需显式确认。`--wave 17` 和 `--wave 18` 各自复检。[3+5](../src/kbat/unified/topology.py) 和 [Hybrid](../src/kbat/unified/hybrid.py) 仅作 CPU 实验。验证见 [performance.py](../tests/unified/performance.py)。
+
+## 旧后端与科研公式
+
 适用于 clean 候选的 Qwen 1024 五法。参阅[科研导读](RESEARCH_CODE_GUIDE.md)和[开发约定](DEVELOPMENT_WORKFLOW.md)。
 
 **先记住两个问题。** 这道题的八答里有没有可比较的正负样本？如果八答确定全错，教师应该提供什么信号？前者决定是否走 GRPO，后者区分跳过、冻结教师与 EMA 教师。四个对齐方法共享标准 GRPO，原版 I-SDPO 另保留一套配方。

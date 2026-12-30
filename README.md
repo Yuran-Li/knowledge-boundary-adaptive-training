@@ -11,6 +11,8 @@ CUDA_VISIBLE_DEVICES='' python -IB scripts/candidate.py plan
 CUDA_VISIBLE_DEVICES='' python -IB scripts/unified.py --method isdpo-kbat --run check --store /tmp/kbat-check-01 --through 64
 ```
 
+独立性能选项在 [快速阅读地图](docs/READ_CODE_FIRST.md) 首节。无标志时保留 4+4、并发 16 和原题号分片，外评按单引擎执行。重排训练题会影响 Dropout，禁用于严等价对照。窗口 B 的 [准入机制](docs/integration/runtime-efficiency/DESIGN.md) 保持默认关闭。
+
 **原静态候选**　正式后端和原有锁不变。独立 [scientific.py](scripts/scientific.py) 可预览五法身份，并对两版 I-SDPO 执行一个合成 CPU 批次。候选未接入正式调度、旧检查点或 GPU。命令及前提见[运行手册](docs/OPERATIONS_GUIDE.md)。
 
 模型独立解一道题时，八次尝试有时对错混合，有时全部失败。KBAT 研究如何据此选择监督信号，以及新获得的能力能否巩固、原有能力能否保留。[实验记录](docs/experiments.md)区分训练题收益与独立留出表现。
