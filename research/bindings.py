@@ -3,7 +3,7 @@
 import hashlib, json
 from pathlib import Path
 
-OPERATIONS = "c6eb8661b54f4e5e7a73f41794a6d61c582874b2860e3c0d0ed4f8f81c8205cc"
+OPERATIONS = "f96e074be1b43b66c460664ce6cef49477dc9d0726dcd072b3f418067c3721ad"
 RUNTIME = "312e9b21ad3e333d9354f8ab9e61510ea8ac3adab266d44fa847ba98fe4c7281"
 CONTINUITY = "c689120bbebc0d60ebcb510dd70bdcee96f39b592a793f19d4bad9ff6f848adb"
 PIN_LOCK = "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834"
@@ -59,12 +59,27 @@ def check_files(root):
         "unexpected runtime review scope",
     )
     ops = load("configs/research/operations.lock.json", OPERATIONS)
-    changed = {"kbatctl", "research/continuity.py", "research/puller.py", "research/journal.py"}
-    added = {"research/monitor.py", "research/unified_archive.py"}
+    changed = {
+        "kbatctl",
+        "research/continuity.py",
+        "research/puller.py",
+        "research/journal.py",
+        "research/split.py",
+    }
+    added = {
+        "research/monitor.py",
+        "research/unified_archive.py",
+        "research/views.py",
+        "research/layout.py",
+    }
     require(
         ops["base"] == "ff9433546043470d8b26a3a7cc4ece721f361ffc"
-        and ops["previous"] == {**{k: overlay[k] for k in changed}, "research/control.py": runtime["research/control.py"]}
-        and set(ops["files"]) == changed | added | {"research/control.py"}
+        and ops["previous"]
+        == {
+            **{k: overlay[k] for k in changed},
+            "research/control.py": runtime["research/control.py"],
+        }
+        and set(ops["files"]) == changed | added | {"research/control.py"} | {"research/control.py"}
         and (changed | added).isdisjoint(v.keys() | runtime.keys())
         and added.isdisjoint(overlay),
         "operations overlay scope",

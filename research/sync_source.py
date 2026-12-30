@@ -8,14 +8,14 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from research import deploy, source
+from research import deploy, source, layout
 from src.kbat.common import ROOT, check, sha
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", help="SSH alias with a pinned host key")
-    parser.add_argument("--root", type=Path, default=Path("/workspace/k"))
+    parser.add_argument("--root", type=Path, default=layout.base("vast"))
     args = parser.parse_args()
     check(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", args.target), "SSH alias")
     root = args.root

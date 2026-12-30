@@ -118,3 +118,8 @@ venv/
 /jobs/
 **/experiment.json
 **/checks.json
+
+# Local navigation links (including symlinks, not just directories).
+/ckpt
+/results
+/logs

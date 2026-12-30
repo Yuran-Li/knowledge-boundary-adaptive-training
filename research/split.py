@@ -8,7 +8,9 @@ from src.kbat.common import check, digest
 ARM = "isdpo-kbat"
 SLOTS = ["grpo", "m1", "m1-f", "m1-f", ARM, ARM]
 # Independent of --store, deployment and checkout. Never reset on retry.
-HOME = Path("/workspace/.kbat-split-admission")
+# Never allow a different --root to bypass a consumed machine budget.
+_legacy = Path("/workspace/.kbat-split-admission")
+HOME = _legacy if os.path.lexists(_legacy) else Path("/workspace/k/.kbat-split-admission")
 BOOT = Path("/proc/sys/kernel/random/boot_id")
 
 

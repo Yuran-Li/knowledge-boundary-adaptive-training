@@ -72,7 +72,7 @@ def parse(argv):
             "resume",
             "smoke",
         ):
-            a.add_argument("--store", type=Path, default=BASE / "runs/records")
+            a.add_argument("--store", type=Path)
         if op in ("status", "progress", "logs", "stop", "pause", "export", "resume"):
             a.add_argument("id")
         if op in ("logs", "progress"):
@@ -119,7 +119,7 @@ def parse(argv):
         if op == "import":
             a.add_argument("folder", type=Path)
         if op == "history-state":
-            a.add_argument("--store", type=Path, default=BASE / "runs/records")
+            a.add_argument("--store", type=Path)
             a.add_argument("--run-id")
         if op == "list":
             for k in ("server", "seed", "protocol", "status"):
@@ -127,6 +127,30 @@ def parse(argv):
     flags = [x.split("=")[0] for x in argv if x.startswith("--")]
     check(len(set(flags)) == len(flags), "duplicate option")
     a = p.parse_args(argv)
+    if hasattr(a, "store") and a.store is None:
+        from research.layout import records
+
+        platform = getattr(a, "platform", "lab")
+        root = getattr(a, "root", None)
+        legacy = BASE / "runs/records"
+        if legacy.exists() and a.op in (
+            "status",
+            "progress",
+            "logs",
+            "pause",
+            "stop",
+            "resume",
+            "export",
+        ):
+            a.store = legacy
+        else:
+            a.store = records(
+                platform,
+                root,
+                "validation" if a.op == "smoke" else "runs",
+                getattr(a, "generation", None) if a.op == "train" else None,
+            )
+
     for k, v in vars(a).items():
         if isinstance(v, Path):
             check(
