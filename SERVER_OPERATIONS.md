@@ -154,6 +154,14 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 
 更改调度需新运行身份。恢复时沿用原选项与源码。不同运行时身份不能直接拼接轨迹或作为同一执行条件的配对科研结果。`--telemetry` 记录 `placement_compute`、`placement`、`rollout_order`、`rollout_priority` 等启用项，可用于核对分配和耗时。
 
+#### 同卡 Hybrid 8+8（功能分支）
+
+在 S3 的 plan 和 train 选项中增加 `--hybrid`。训练示例为 `--hybrid --placement weighted --rollout-order length --ack-dropout-drift --telemetry`。省略 `--rollout-order length` 可保持原始队列顺序。八个引擎按槽号模 8 分发，八个训练 rank 按整题负载分配，空分片仍参与屏障。冻结配方不变，实际拓扑以运行身份为准。跨拓扑续训不受支持。旧轨迹按原源码和原调度恢复，Lab 核验八流备份时也必须使用支持该拓扑的版本。
+
+[显存切换](src/kbat/unified/residency.py) 只支持已验证的 vLLM 0.8.4 V1 分配器接口。两套冻结底座常驻，各引擎按 0.64 比例规划显存。在本批评分、路由和必要的旧策略 prefill 完成后，排空请求并清除前缀索引，仅解除 KV 页映射。训练侧完成全局更新并释放临时显存后恢复同一虚拟地址，按版本确认八份 LoRA，再提交及导出。只有初次启动和进程重启重建引擎。监控中 `lora_sync` 包含主卡释放临时显存和 `hybrid_wake`，各子项不可重复累加。
+
+Hybrid wave16 的 I 系列可复用同一提交、同一环境和引擎配置已通过的基线探测，保留原始签名，仍须校验私有层并具备独立的压力测试凭据。五种方法共用训练入口。短程验证不代表 64 批稳定性或长期科研结果等价。
+
 #### 启动检查
 
 1. 首次部署核验包、资产、内存、设备、NCCL 和运行环境。部署硬件验收命令独立于候选训练。以 --offline-preflight 代替 --execute 可以在无设备时预留新 run、验证本地身份和空间。随后必须沿用原参数并加 --resume。设备授权允许时用 --execute --preflight-only 在实际模型准入后停止。

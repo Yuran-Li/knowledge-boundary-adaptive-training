@@ -252,6 +252,20 @@ def admission(w):
         assert resume()
         print("independent training placement and rollout order tickets")
 
+        a.hybrid, a.placement = True, "weighted"
+        assert not resume() and resume()
+        count, count_sd = gp.call_count, sd.call_count
+        a.isd_layer = layer_at(w / "hybrid")
+        assert not run("private") and run("private")
+        assert gp.call_count == count and sd.call_count == count_sd + 1
+        a.isd_layer = layer_at(w / "hybrid-cold")
+        a.fresh_compile_cache = True
+        assert not run("fresh")
+        assert gp.call_count == count + 1 and sd.call_count == count_sd + 2
+        a.hybrid, a.placement, a.isd_layer = False, "original", None
+        a.fresh_compile_cache = False
+        print("hybrid baseline reusable, private stress mandatory, fresh gate honored")
+
         cfg = core.cfg(core.Q)
         a.execute = True
         adapter = w / "adapter"
