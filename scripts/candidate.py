@@ -76,10 +76,16 @@ def main():
                     help="stop after device admission",
                 )
         if action in ("plan", "train"):
-            from src.kbat.unified.balance import POLICIES
+            from src.kbat.unified.balance import POLICIES, ROLLOUT_ORDERS
 
             p.add_argument("--platform", choices=("lab", "vast"), default="lab")
             p.add_argument("--placement", choices=POLICIES, default="original")
+            p.add_argument(
+                "--rollout-order",
+                choices=ROLLOUT_ORDERS,
+                default="original",
+                help="length prioritizes predicted long training requests within each engine",
+            )
             p.add_argument("--wave", type=int, choices=(16, 17, 18), default=16)
             p.add_argument("--host", action="store_true")
             p.add_argument("--pipeline", action="store_true")

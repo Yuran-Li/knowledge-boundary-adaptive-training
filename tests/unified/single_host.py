@@ -240,6 +240,18 @@ def admission(w):
             "allocator and workspace changes rechecked once each, unrelated label and resume reused"
         )
 
+        a.rollout_order = "original"
+        assert resume()
+        a.rollout_order = "length"
+        assert not resume() and resume()
+        a.placement = "weighted"
+        assert not resume() and resume()
+        a.rollout_order = "original"
+        assert not resume() and resume()
+        a.placement = "original"
+        assert resume()
+        print("independent training placement and rollout order tickets")
+
         cfg = core.cfg(core.Q)
         a.execute = True
         adapter = w / "adapter"

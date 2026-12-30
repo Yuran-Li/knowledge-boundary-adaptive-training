@@ -534,6 +534,9 @@ def admission_context(args, ledger):
     }
     # GPU work depends on the engine and profile, not on run_id, Git HEAD, output paths
     # or the date. Hash only the validated, portable parts of a private I layer.
+    order = getattr(args, "rollout_order", "original")
+    if args.placement != "original" or order != "original":
+        code["unified/balance"] = sha(ROOT / "src/kbat/unified/balance.py")
     private = None
     if args.isd_layer:
         protocol = read(local(args.isd_layer, "protocol.json"))
@@ -554,6 +557,7 @@ def admission_context(args, ledger):
                 args.placement,
                 args.host,
                 args.pipeline,
+                *([order] if order != "original" else []),
             ],
             base=info["base"],
             train=info["train"],

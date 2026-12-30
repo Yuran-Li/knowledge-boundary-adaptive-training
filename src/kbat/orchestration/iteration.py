@@ -102,8 +102,9 @@ def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
     if policy != "original":
         from ..unified.balance import place, estimates
 
-        costs = estimates(route.jobs, delivery.answers, recipe)
-        op.parts = place(route.jobs, costs, policy)
+        with tm.span("placement_compute"):
+            costs = estimates(route.jobs, delivery.answers, recipe)
+            op.parts = place(route.jobs, costs, policy, width=len(op.parts))
         tm.event(
             "placement",
             policy=policy,

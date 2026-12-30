@@ -11,7 +11,7 @@ from ..devices import envgpu
 from ..baseline import core, loader, scoring_client
 from ..science.batch import Routing
 from ..isdpo.objective import flat
-from . import workers, pipeline
+from . import workers, pipeline, balance
 from .replica import replicate, copy
 from .history import ARMS
 from .state import sync as fsync
@@ -61,6 +61,12 @@ class Device:
         self.tok = core.tokenizer(core.Q)
         self.roster = list(lines(core.asset(core.Q + "/train_slots.jsonl")))
         check(len(self.roster) == 8192, "roster")
+        if self.profile.get("rollout_order") == "length":
+            self.strata = {
+                r["id"]: r["layer"]
+                for r in core.table("build/membership.csv")
+                if r["status"] == "selected"
+            }
 
     def build(self, plan, recipe):
         from ..baseline import runtime
@@ -202,7 +208,14 @@ class Device:
     def generate(self, step, adapter, missing):
         check((step, adapter) == (self.step, self.fp), "actor version")
         groups = [[] for c in self.roll]
-        for j, x in missing.items():
+        order = missing
+        if self.profile.get("rollout_order") == "length":
+            order = tm.call(
+                "rollout_order", balance.dispatch, missing, self.batch["ids"], self.strata
+            )
+            tm.event("rollout_priority", slots=order)
+        for j in order:
+            x = missing[j]
             claim = self.path / (x.key + ".claim")
             expect = dict(
                 step=step,

@@ -36,7 +36,7 @@ METHODS = ("grpo", "m1", "m1-f", "isdpo", "isdpo-kbat")
 
 
 def profile(args):
-    return dict(
+    rt = dict(
         platform=getattr(args, "platform", "lab"),
         train=4,
         rollout=4,
@@ -48,6 +48,11 @@ def profile(args):
         pipeline=args.pipeline,
         placement=args.placement,
     )
+    # Keep existing default runtime identities byte-compatible.
+    if getattr(args, "rollout_order", "original") != "original":
+        check(args.rollout_order == "length", "rollout order")
+        rt["rollout_order"] = args.rollout_order
+    return rt
 
 
 def plan(args, source, method):
