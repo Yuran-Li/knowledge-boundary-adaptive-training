@@ -8,6 +8,12 @@ from ..isdpo import inputs
 class Offline(Simulation):
     profile = dict(train=4, rollout=4, wave=16, adapter="synthetic-v1", logical=4)
 
+    def __init__(self):
+        self.events = []
+
+    def acknowledge(self, step, version, gate):
+        return (step, version) == (self.batch["step"], self.bound["version"])
+
     def build(self, plan, recipe):
         super().__init__(recipe, plan)
         self.events = []
