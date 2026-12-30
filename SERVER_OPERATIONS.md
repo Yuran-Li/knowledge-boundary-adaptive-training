@@ -119,7 +119,11 @@ permit 单独记录原因和新代次，未启动训练。使用新 `--store`、
 
 ### 统一候选的显式入口
 
+新验收在源码仓库外使用独立、持久的本地目录。同一块盘可以分别容纳训练根、发布区与私有状态目录。显式指定 `--ledger`，同一实例各次启动沿用原目录，不能另建目录绕过锁。迁移包恢复后在包内 `code/<提交号>` 使用以下入口，`T` 指向恢复根。先进入已授权的持久会话（如 `tmux new -s kbat-g0`），再在会话内设置环境与参数。监督父进程负责限时与子进程清场，不保证前台 SSH 断开后仍存活。
+
 ```bash
+export KBAT_PYTHON="$T/runtime/env/bin/python" KBAT_DATA_ROOT="$T/stage0c/private"
+export GIT_OPTIONAL_LOCKS=0 HF_HUB_OFFLINE=1
 LABELS=(--instance "$INSTANCE" --generation "$GEN")
 GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 ./kbatctl candidate plan --platform "$PLATFORM" --method "$METHOD" --run "$RUN" "${LABELS[@]}"
@@ -129,6 +133,8 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 ./kbatctl candidate eval --store "$LIVE" --backup "$PUB" "${LABELS[@]}" "${GUARD[@]}" --execute
 ```
 
+以上 `candidate eval` 读取已完成训练的原交接套件。五法 Student 的六基准评估统一按[独立 Level 2 外评](docs/evaluation.md)使用 `--suite level2 --model-manifest`、独立输出和发布目录，保留多卡调度。两种 I 方法训练仍按 Level 1 交接。外评必须另获授权，`--through-slots` 只截取有序前缀，不能保证六个基准均被覆盖。
+
 以上为设备操作模板，仅在获准后执行。实例、代次和监督总时限必须明确。可省略 --ledger，默认使用仓库 runs/candidate-local。它保存单写锁、本地事务和模型兼容凭据，需要本机持久目录、0700、当前用户所有、与训练及发布目录互不包含。三者可在同一盘。所有操作者须固定使用同一状态目录，禁止另开目录绕过互斥。该锁不跨机。训练与外评分开执行。训练完成、模型导出、外评完成、本地发布、Lab VERIFIED 和终态 LAB_VERIFIED 各有独立证据。
 
 **禁止 Codex 临时引入未经负责人确认的自动暂停规则。** 监控默认只读，不能因低吞吐、时间经过、规划余量、备份落后、断网或心跳过期控制训练。必须通过已有授权接口请求实验控制。远端失联期间报告最后已验证批次和未备份量，最新状态不可见时标为未知。关闭编辑器前确认进程由持久会话或作业调度器托管，前台 SSH 退出可能导致挂断。
@@ -137,9 +143,11 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 
 1. 首次部署核验包、资产、内存、设备、NCCL 和运行环境。部署硬件验收命令独立于候选训练。以 --offline-preflight 代替 --execute 可以在无设备时预留新 run、验证本地身份和空间。随后必须沿用原参数并加 --resume。设备授权允许时用 --execute --preflight-only 在实际模型准入后停止。
 2. [launch.admit](src/kbat/unified/launch.py) 仅在缺少可信兼容回执、环境或相关配置变化、显式重建编译缓存时执行完整模型检查。默认 wave16 执行一次基线 gate，I 系列额外执行一次冻结 stress。I 需要 --history 指向冷恢复目录 stage0c/isdpo/reference，--isd-layer 指向按当前源码构建的私有协议目录。重做检查时需提供无旧 PREFLIGHT 的合格层。命中时仍校验层源码，跳过两项压力测试及其外评引擎。保留旧损坏缓存，核清未决请求后显式传 --fresh-compile-cache 生成独立命名空间，禁止自动重发生成。
-3. 每次实际启动仍核对设备 UUID、驱动、型号、可见卡、内存、共享内存、资源配额、包和模型内容、科研输入及锁。当前启动环境和二进制摘要影响兼容性。旧硬件入口的 24 小时窗口不用于模型压力测试复用。正常设备变化不能在原轨迹上静默接续。
+3. 每次实际启动仍核对设备 UUID、驱动、型号、可见卡、内存、共享内存、资源配额、包和模型内容、科研输入及锁。当前启动环境和二进制摘要影响兼容性。冻结版 PyTorch 的 `PYTORCH_CUDA_ALLOC_CONF`、`PYTORCH_NO_CUDA_MEMORY_CACHING`、`PYTORCH_NO_HIP_MEMORY_CACHING`、`CUBLAS_WORKSPACE_CONFIG` 和 `CUDNN_FRONTEND_ATTN_DP_WORKSPACE_LIMIT` 均纳入模型回执身份。相关值变化后须有匹配证据，不能沿用旧环境回执。旧硬件入口的 24 小时窗口不用于模型压力测试复用。正常设备变化不能在原轨迹上静默接续。
 4. 同机先确认旧进程退出，带原参数 --resume。先验证提交链、模型、优化器、RNG、身份和发布点，拒绝未决生成、冲突写者及损坏文件。正常续训原地读取，无整链搬迁。已达目标时复验交接与归档后快返，不派发外评。需要新批时才初始化训练模型、恢复状态与同步 LoRA。暂停请求到下一批边界生效。
 5. [continuity.space](src/kbat/unified/continuity.py) 按文件系统分别计算下一批状态、适配器、诊断、并发写入、缺失镜像和 inode。临时文件改名不再计第二份完整状态。全程空间预测偏低只告警。下一批写入不安全才在批次边界返回 PAUSED_STORAGE，初始空间不足拒绝启动。运行中实际写盘失败停止提交，先核验最后完整点，禁止自动删除唯一资产。
+
+授权总时限按每次 CLI 调用分别计算，含准入时间。到限或收到停止信号，监督进程会终止本任务子进程。跨命令的付费预算须按剩余总时间分配。写入不安全、提交或身份校验失败、单写冲突、未决生成、非有限数值、设备及关键进程故障、LoRA 确认失败会阻止推进。监控心跳、备份积压和规划告警均无自动停止权。
 
 #### 接管与签收
 

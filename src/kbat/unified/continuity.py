@@ -543,6 +543,18 @@ def admission_context(args, ledger):
             python=sha(sys.executable),
             versions=versions,
             binaries=binaries,
+            # Exact names consumed by the frozen cu124 allocator and workspaces.
+            # Keep an unset switch distinct from a present but empty one.
+            allocator={
+                k: os.environ.get(k)
+                for k in (
+                    "PYTORCH_CUDA_ALLOC_CONF",
+                    "PYTORCH_NO_CUDA_MEMORY_CACHING",
+                    "PYTORCH_NO_HIP_MEMORY_CACHING",
+                    "CUBLAS_WORKSPACE_CONFIG",
+                    "CUDNN_FRONTEND_ATTN_DP_WORKSPACE_LIMIT",
+                )
+            },
             env={
                 k: v
                 for k, v in os.environ.items()

@@ -139,6 +139,15 @@ def admission(w):
                 dict(stress=True),
             )[1]
 
+        allocator = {
+            "PYTORCH_CUDA_ALLOC_CONF": "max_split_size_mb:128",
+            "PYTORCH_NO_CUDA_MEMORY_CACHING": "1",
+            "PYTORCH_NO_HIP_MEMORY_CACHING": "1",
+            "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
+            "CUDNN_FRONTEND_ATTN_DP_WORKSPACE_LIMIT": "1048576",
+        }
+        for key in allocator:
+            os.environ.pop(key, None)
         assert not run("a")
         proof = next(w.glob("model-*.json"))
         os.utime(proof, (1, 1))
@@ -164,6 +173,30 @@ def admission(w):
         proof.write_bytes(b"{")
         reject(run, "b")
         print("changed runtime revalidated, corrupt proof not reused")
+
+        # Exercise the real admission branch with a baseline ticket, independently
+        # of the I layer's rejection of a second stress run in an existing tree.
+        a.isd_layer = None
+        a.ledger = w / "baseline"
+        a.ledger.mkdir(mode=0o700)
+
+        def resume():
+            return L.admit(
+                a, ledger, dict(identity=dict(source="unit")), dict(stress=False)
+            )[1]
+
+        assert not resume() and resume()
+        with patch.dict(os.environ, PYTORCH_UNUSED_TEST_LABEL="changed"):
+            assert resume()
+        before = gp.call_count
+        for key, value in allocator.items():
+            with patch.dict(os.environ, {key: value}):
+                assert not resume() and resume(), key
+            assert resume(), key
+        assert gp.call_count == before + len(allocator) and sd.call_count == 2
+        print(
+            "allocator and workspace changes rechecked once each, unrelated label and resume reused"
+        )
 
 
 def capacity(w):
