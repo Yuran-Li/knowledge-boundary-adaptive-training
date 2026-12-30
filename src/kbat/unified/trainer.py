@@ -171,6 +171,11 @@ class Trainer:
         lp, sources = inputs.old_probabilities(
             route.jobs, items, delivery, step, svc.prefill
         )
+        lp_files = (
+            svc.record_probabilities(items, delivery, lp, sources)
+            if hasattr(svc, "record_probabilities")
+            else {}
+        )
         op = Update(
             self.recipe,
             self.plan,
@@ -211,6 +216,7 @@ class Trainer:
             receipt=digest(receipt),
             gate=digest(report),
             sources=digest(sources),
+            lp_files=lp_files,
             before=version,
             after=s.version,
             adapter=fp,

@@ -233,6 +233,25 @@ class Device:
         c.pipe.send(("prefill", self.step, fp, self.path, requests))
         return c.result("prefill", self.step, fp)
 
+    def record_probabilities(self, items, delivery, lp, sources):
+        files = {}
+        for j, values in lp.items():
+            slot = items[j]
+            record = dict(
+                key=slot.key,
+                adapter=self.fp,
+                ids=digest(delivery.answers[j]),
+                prompt=digest(slot.prompt),
+                lp=values,
+                source=sources[j],
+            )
+            path = self.path / (slot.key + ".lp")
+            if sources[j] == "vllm_v1_prefill":
+                immutable(path, record)
+            check(read(path) == record, "old probability file")
+            files[slot.key] = sha(path)
+        return files
+
     def auto_sha(self, step):
         return sha(self.root / f"auto-{step:03}.json")
 
@@ -311,6 +330,13 @@ class Device:
             "restored score or binding drift",
         )
         folder = self.root / "online" / f"step-{n:03}"
+        check(
+            all(
+                k in bound["keys"] and sha(local(folder, k + ".lp")) == h
+                for k, h in tx["lp_files"].items()
+            ),
+            "restored LP drift",
+        )
         samples = [read(local(folder, k + ".json")) for k in bound["keys"]]
         check(
             all(
