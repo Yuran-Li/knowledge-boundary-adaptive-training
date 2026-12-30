@@ -18,6 +18,9 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
+    subs.add_parser("compare").add_argument(
+        "--stores", type=Path, nargs="+", required=True
+    )
     for action in ("plan", "train", "restore", "eval"):
         p = subs.add_parser(action)
         if action != "restore":
@@ -57,6 +60,10 @@ def main():
             launch.plan(a, source, m)
             for m in ([a.method] if a.method else launch.METHODS)
         ]
+    elif a.action == "compare":
+        from src.kbat.unified.paired import reports
+
+        result = reports(a.stores)
     elif a.action == "restore":
         result = replica.restore(a.backup, a.store)
     else:

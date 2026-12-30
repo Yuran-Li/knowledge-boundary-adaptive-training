@@ -93,6 +93,36 @@ def loads():
     return out
 
 
+def paired():
+    from src.kbat.unified.paired import compare
+
+    spec = dict(benchmarks={"toy": [2, 2]}, budgets=[4096, 8192])
+    rows = [
+        dict(
+            bench="toy",
+            budget=cap,
+            arm=a,
+            id=u,
+            draw=j,
+            seed=10 * u + j,
+            correct=None if a == "b" and u == 1 else a == "a",
+            eos=j == 1,
+            parsed=True,
+            truncated=j == 0,
+            tokens=2,
+        )
+        for a in "abcd"
+        for u in range(2)
+        for cap in spec["budgets"]
+        for j in range(2)
+    ]
+    out = compare(rows, spec)
+    assert len(out["pairs"]) == 96
+    assert out["pairs"][0]["n"] == 1 and out["pairs"][0]["pp"] == 100
+    reject(compare, rows[:-1], spec)
+    return len(out["pairs"])
+
+
 def evaluate(d):
     data, pilot = compile_inputs(core.Q)
     records = {}
@@ -219,7 +249,11 @@ if __name__ == "__main__":
         d = Path(name)
         overlap(d)
         out = dict(
-            hybrid=cycle(), events=trace(d), placement=loads(), evaluation=evaluate(d)
+            paired=paired(),
+            hybrid=cycle(),
+            events=trace(d),
+            placement=loads(),
+            evaluation=evaluate(d),
         )
         assert not torch.cuda.is_initialized()
         print(
