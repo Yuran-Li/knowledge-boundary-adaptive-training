@@ -20,6 +20,8 @@ def main():
     subs = parser.add_subparsers(dest="action", required=True)
     for action in ("plan", "train", "restore", "eval"):
         p = subs.add_parser(action)
+        if action != "restore":
+            p.add_argument("--telemetry", action="store_true")
         if action != "plan":
             p.add_argument("--store", required=True, type=Path)
         if action in ("train", "restore"):

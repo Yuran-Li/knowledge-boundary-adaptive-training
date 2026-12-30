@@ -1,5 +1,7 @@
 """Live ports of the unified lifecycle. Model imports follow device admission."""
 
+from . import telemetry as tm
+
 from pathlib import Path
 import os, shutil, json
 import torch
@@ -77,7 +79,7 @@ class Device:
         os.environ.update(envgpu(self.ids[0]))
         for child in self.roll:
             child.ready()
-        net, ps, _, _ = runtime.setup()
+        net, ps, _, _ = tm.call("model_load", runtime.setup)
         torch.cuda.manual_seed(42)
         check(
             runtime.fingerprint(runtime.adapter(net)) == self.cfg["initial"],
@@ -232,7 +234,8 @@ class Device:
 
     def execute(self, op, parts, calc):
         s = op.state
-        self.buffer[128].copy_(flat(op.ps))
+        with tm.span("broadcast"):
+            self.buffer[128].copy_(flat(op.ps))
         if self.raw:
             self.buffer[129].copy_(s.ema)
         prior = any(r["D"] for r in s.history) if self.raw else False
@@ -251,7 +254,7 @@ class Device:
         rows, current = workers.calculate(op, parts[0], s.streams[0])
         s.streams[0] = torch.tensor(list(current), dtype=torch.uint8)
         for i, c in enumerate(self.train, 1):
-            n, v, answers, new = c.receive()
+            n, v, answers, new = tm.call("gradient_barrier", c.receive)
             check(
                 (n, v) == (self.step, s.version)
                 and [r["j"] for r in answers] == [j for j, *_ in parts[i]],

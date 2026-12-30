@@ -1,5 +1,7 @@
 """Spawned per-device processes. Only the coordinator updates AdamW or advances the cursor."""
 
+from . import telemetry as tm
+
 import os, sys, importlib, multiprocessing as mp
 from types import SimpleNamespace as Bundle
 import torch
@@ -13,7 +15,10 @@ from .update import strategy
 def calculate(ctx, part, state):
     torch.cuda.set_rng_state(state)
     before = torch.get_rng_state()
-    rows = strategy(ctx.recipe).calculate(ctx, part)
+    with tm.span("rank_compute", tokens=sum(len(v[3]) for v in part)), tm.forwards(
+        ctx, part
+    ):
+        rows = strategy(ctx.recipe).calculate(ctx, part)
     after = torch.cuda.get_rng_state()
     check(
         torch.equal(before, torch.get_rng_state())
@@ -30,7 +35,7 @@ def calculate(ctx, part, state):
 def train_rank(pipe, rank, recipe, cfg, buffer, stops):
     from ..baseline import runtime
 
-    net, ps, _, _ = runtime.setup()
+    net, ps, _, _ = tm.call("model_load", runtime.setup)
     check(runtime.fingerprint(runtime.adapter(net)) == cfg["initial"], "helper model")
     torch.cuda.manual_seed(42 + rank)
     pipe.send(("ready", os.getpid(), bytes(torch.cuda.get_rng_state())))
@@ -39,6 +44,7 @@ def train_rank(pipe, rank, recipe, cfg, buffer, stops):
     )
     while (msg := pipe.recv()) is not None:
         step, version, part, denom, lp, prior, stream = msg
+        tm.step(step)
         objective.install(ps, buffer[128])
         check(objective.fingerprint(objective.flat(ps)) == version, "student broadcast")
         ctx.state = Bundle(
@@ -129,12 +135,13 @@ def rollout_rank(pipe, model, raw):
             == "733af9a288d2977ff6b5c98babdef6f92736889c54e33c2b8ac7301c38d26b59",
             "prefill source",
         )
-    llm, Params, Request = create(model, 10240, training=True)
+    llm, Params, Request = tm.call("vllm_init", create, model, 10240, training=True)
     eng = llm.llm_engine
     pipe.send(("ready", os.getpid()))
     loaded = None
     while (msg := pipe.recv()) is not None:
         op, step, fp, path, data = msg
+        tm.step(step)
         check(
             sha(path / WEIGHT) == fp and not eng.has_unfinished_requests(),
             "busy or wrong sampler",
@@ -148,7 +155,8 @@ def rollout_rank(pipe, model, raw):
         check(set(eng.list_loras()) == {step}, "LoRA")
         result = None
         if op == "generate":
-            sample(llm, Params, req, path, step, fp, data, bool(raw))
+            with tm.span("rollout_rank", requests=len(data)):
+                sample(llm, Params, req, path, step, fp, data, bool(raw))
         elif op == "prefill":
             check(raw and step == 1, "prefill scope")
             result = eng.collective_rpc(module.prefill, args=(req, data))[0]
@@ -157,11 +165,16 @@ def rollout_rank(pipe, model, raw):
         pipe.send((op, step, fp, os.getpid(), result))
 
 
+def launch_worker(folder, fn, *args):
+    tm.enable(folder)
+    fn(*args)
+
+
 class Child:
     def __init__(self, card, fn, *args):
         ctx = mp.get_context("spawn")
         self.pipe, end = ctx.Pipe()
-        self.proc = ctx.Process(target=fn, args=(end, *args))
+        self.proc = ctx.Process(target=launch_worker, args=(tm._folder, fn, end, *args))
         os.environ.update(envgpu(card))
         self.proc.start()
         end.close()

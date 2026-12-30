@@ -1,5 +1,7 @@
 """Independent candidate entry. Never invoked by kbatctl."""
 
+from . import telemetry as tm
+
 import os, sys, subprocess, fcntl
 from types import SimpleNamespace
 from research.scientific_config import resolve
@@ -17,7 +19,14 @@ METHODS = ("grpo", "m1", "m1-f", "isdpo", "isdpo-kbat")
 
 
 def profile(args):
-    return dict(train=4, rollout=4, wave=16, adapter="peft-vllm", logical=4)
+    return dict(
+        train=4,
+        rollout=4,
+        wave=16,
+        adapter="peft-vllm",
+        logical=4,
+        telemetry=args.telemetry,
+    )
 
 
 def plan(args, source, method):
@@ -125,9 +134,16 @@ def train(args, source):
         immutable(root / "binding.json", binding)
         for claim in root.glob("online/*/*.claim"):
             check(claim.with_suffix(".json").is_file(), "unknown inflight generation")
-        execution.prepare(core.Q, root / "preflight", digest(binding))
-        raw = stress(args.isd_layer, args.method) if spec["stress"] else None
-        with reserve(8) as cards:
+        tm.enable(root / "telemetry" if args.telemetry else None)
+        tm.call(
+            "admission", execution.prepare, core.Q, root / "preflight", digest(binding)
+        )
+        raw = (
+            tm.call("stress", stress, args.isd_layer, args.method)
+            if spec["stress"]
+            else None
+        )
+        with reserve(8) as cards, tm.monitor(cards):
             service = Device(args, cards, raw, profile(args))
             try:
                 job = Trainer(args.method, args.run, source, root, service, args.suite)
@@ -167,6 +183,14 @@ def verify(root, source):
 
 
 def evaluate(args, source):
+    tm.enable(args.store / "telemetry" if args.telemetry else None)
+    with tm.monitor(os.environ["CUDA_VISIBLE_DEVICES"].split(",")), tm.span(
+        "evaluation"
+    ):
+        return run_evaluation(args, source)
+
+
+def run_evaluation(args, source):
     from ..baseline import live, stats, protocol_guard
     from ..baseline.evaluation import lookup
 

@@ -1,5 +1,7 @@
 """One synchronous five-recipe lifecycle. All external effects are explicit."""
 
+from . import telemetry as tm
+
 import torch
 from research.scientific_config import resolve
 from ..common import digest, check
@@ -77,7 +79,9 @@ class Trainer:
     def sync(self):
         s = self.state
         version = s.version
-        fp, acks = self.service.sync(s.cursor + 1, version, self.net)
+        fp, acks = tm.call(
+            "lora_sync", self.service.sync, s.cursor + 1, version, self.net
+        )
         width = self.service.profile["rollout"]
         check(
             bool(fp) and acks == [(i, s.cursor + 1, version, fp) for i in range(width)],
@@ -97,7 +101,8 @@ class Trainer:
     def batch(self, adapter):
         svc, s = self.service, self.state
         step, version = s.cursor + 1, getattr(svc, "behavior_version", s.version)
-        batch, pairs, roster = svc.read_batch(step)
+        tm.step(step)
+        batch, pairs, roster = tm.call("host_batch", svc.read_batch, step)
         check(batch["step"] == step and len(set(batch["index"])) == 16, "cursor")
         items = inputs.slots(self.cfg, pairs, step, version)
         keys = [x.key for x in items]
@@ -125,7 +130,7 @@ class Trainer:
             if j not in missing
         }
         if missing:
-            fresh = svc.generate(step, adapter, missing)
+            fresh = tm.call("generation", svc.generate, step, adapter, missing)
             check(
                 fresh.keys() == missing.keys()
                 and all(v["claimed"] for v in fresh.values()),
@@ -138,7 +143,15 @@ class Trainer:
             evidence,
         )
         inputs.validate_rollout(items, delivery, step, adapter, shared)
-        receipt = svc.score(step, items, delivery)
+        lengths = sorted(map(len, delivery.answers))
+        tm.event(
+            "lengths",
+            tokens=sum(lengths),
+            reused=len(shared),
+            longest=lengths[-1],
+            distribution=lengths,
+        )
+        receipt = tm.call("scoring_wait", svc.score, step, items, delivery)
         request = dict(step=step, version=version, batch=batch, keys=keys, fp=adapter)
         check(
             (receipt["version"], receipt["rule"], receipt["request"], receipt["auto"])
@@ -151,7 +164,9 @@ class Trainer:
             "scorer binding",
         )
         tags = receipt["rewards"]
-        route = Routing.bind(self.recipe, pairs, delivery.answers, tags)
+        route = tm.call(
+            "router", Routing.bind, self.recipe, pairs, delivery.answers, tags
+        )
         route.verify(receipt)
         lp, sources = inputs.old_probabilities(
             route.jobs, items, delivery, step, svc.prefill
@@ -202,13 +217,18 @@ class Trainer:
             fp = self.sync()
             if packet:
                 check(fp == packet["transaction"]["adapter"], "restored adapter")
-                self.service.backup(log.export())
+                with tm.span("export"):
+                    self.service.backup(log.export())
             while self.state.cursor < through:
-                fp, tx = self.batch(fp)
-                log.commit(
-                    self.state.capture(self.net, self.opt, self.cfg, self.ident, tx)
+                tm.step(self.state.cursor + 1)
+                fp, tx = tm.call("batch", self.batch, fp)
+                tm.call(
+                    "commit",
+                    log.commit,
+                    self.state.capture(self.net, self.opt, self.cfg, self.ident, tx),
                 )
-                self.service.backup(log.export())
+                with tm.span("export"):
+                    self.service.backup(log.export())
             if self.state.cursor == 64 and self.state.updates:
                 model = handoff(
                     self.plan, self.ident, self.state, log.parent, self.suite

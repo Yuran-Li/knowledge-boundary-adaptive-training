@@ -1,5 +1,7 @@
 """One optimizer path. Strategies differ in forward passes, reduction and numerical gates."""
 
+from . import telemetry as tm
+
 import math
 import torch
 from research.isdpo.kernel import ema_update
@@ -138,13 +140,16 @@ class Update:
         )
         check([r["j"] for r in rows] == list(self.route.denominators), "rank coverage")
         self.net.zero_grad(set_to_none=True)
-        report, reduced = self.policy.reduce(self, rows)
+        report, reduced = tm.call("reduce_clip", self.policy.reduce, self, rows)
         check(ack(s.cursor + 1, s.version, report) is True, "gradient gate ACK")
         before = objective.flat(self.ps)
         if rows:
-            self.opt.step()
+            tm.call("optimizer", self.opt.step)
             if self.policy.ema:
-                ema_update(s.ema, objective.flat(self.ps), alpha=self.cfg["ema_new"])
+                with tm.span("ema"):
+                    ema_update(
+                        s.ema, objective.flat(self.ps), alpha=self.cfg["ema_new"]
+                    )
             s.updates += 1
             self.opt.param_groups[0]["lr"] = schedule(self.cfg, s.updates)["lr"]
             check(
