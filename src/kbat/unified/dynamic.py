@@ -4,7 +4,6 @@ from pathlib import Path
 from multiprocessing.connection import wait
 import time, os, fcntl
 from ..common import check, sha, read, digest, write, local
-from ..baseline import core, execution
 from ..evaluation.protocol import generation
 from ..devices import reserve
 from .workers import Child, shutdown
@@ -119,7 +118,7 @@ def recover(cache, jobs):
     return recovered
 
 
-def dispatch(cache, doc, jobs, width, folder):
+def dispatch(cache, doc, jobs, width, admit):
     q = Queue(jobs, width)
     owner = "unified-" + str(time.time_ns())
     out = cache.path.parent / owner
@@ -134,16 +133,17 @@ def dispatch(cache, doc, jobs, width, folder):
         ),
         True,
     )
-    tm.call(
-        "admission",
-        execution.prepare,
-        core.Q,
-        folder,
-        digest([doc["weight_id"], doc["engine"], core.integrity()]),
-    )
+    check(all(x["cap"] == 8192 for _, x in jobs), "missing historical 16K source")
+    admit()
     os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(
         os.environ["CUDA_VISIBLE_DEVICES"].split(",")[:width]
     )
+    if width == 1:
+        # Keep the original single-engine scheduler. live.dispatch sees the
+        # completed generations and only fills missing scores.
+        from ..evaluation.runner import generate
+
+        return generate(cache, doc, [(k, doc["engine"], x) for k, x in jobs], owner)
     children = []
     with reserve(width) as cards:
         try:

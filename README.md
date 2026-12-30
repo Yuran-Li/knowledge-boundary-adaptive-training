@@ -4,7 +4,7 @@
 
 [算法与公式](docs/ISDPO_IMPLEMENTATION.md) · [训练编排和服务边界](docs/ARCHITECTURE.md) · [服务器运维与恢复](SERVER_OPERATIONS.md) · [服务器部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md) · [评估与分析](docs/evaluation.md) · [备份恢复](docs/integration/VERIFIED_BACKUP_RESUME.md) · [历史兼容](docs/HISTORICAL_INDEX.md)
 
-**五法统一候选** 从 [Trainer.run](src/kbat/unified/trainer.py) 阅读。使用独立的 Qwen 4+4 入口，默认生产命令不变。先在干净快照设置只读资产路径 KBAT_DATA_ROOT，再执行以下 CPU 命令。输出目录须独立。真实训练和评估仍待单独 GPU 授权与验收。
+**五法统一候选** 从 [Trainer.run](src/kbat/unified/trainer.py) 阅读。使用独立的 Qwen 4+4 入口，默认生产命令不变。先在干净快照设置只读资产路径 KBAT_DATA_ROOT，再执行以下 CPU 命令。输出目录须独立。合并候选代码不改变正式后端。真实运行需另行授权。
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python -IB scripts/candidate.py plan
@@ -49,7 +49,16 @@ Lab 的 `qwen3-4b` 支持五法，`gemma3-4b-it` 支持前三法。Vast 配置�
 
 - **评估**　在生产该模型的快照下用 `./kbatctl eval --manifest "$M" --suite level1` 预览基线计划，`M` 指向模型清单。执行参数见[日常指南第 6 节](docs/integration/DAILY_RESEARCH_GUIDE.md)。I-SDPO 使用专属 Level 1 链。分母与缓存见[外评协议](docs/evaluation.md)。
 - **新服务器**　先核对同提交 full 包、独立摘要与目标目录，再按[部署指南](docs/integration/VAST_DEPLOYMENT_GUIDE.md)执行 `./kbatctl deploy` 的 CPU 阶段。源码快照不含环境和私有资产。
-- **备份和断点**　训练端配置导出目录、实例与代次，Lab 端通过 `./kbatctl backup` 自动增量拉取。核验后用 `./kbatctl recover` 在隔离目录恢复。详见[备份与接管](docs/integration/VERIFIED_BACKUP_RESUME.md)。本次仓库整理未进行 GPU 验收。
+- **备份和断点**　训练端配置导出目录、实例与代次，Lab 端通过 `./kbatctl backup` 自动增量拉取。核验后用 `./kbatctl recover` 在隔离目录恢复。详见[备份与接管](docs/integration/VERIFIED_BACKUP_RESUME.md)。
+
+## 日常开发与已知限制
+
+Lab 开发 → 针对性测试 → 合并 main → 推送 GitHub → Vast 同步源码 → 按授权运行实验。见[开发与源码同步](docs/DEVELOPMENT_WORKFLOW.md)。普通修改按影响范围验收。只有涉及底层训练、恢复、运行环境或性能的变化，才按需重验相应阶段。无需每次跑完整 G0–G4。
+
+- 默认正式入口为 `./kbatctl train`，默认预览。统一候选用 `./kbatctl candidate plan` 预览，实际运行入口是 `./kbatctl candidate train`。两者的运行目录、凭证及恢复身份不可混用。
+- 统一候选的 I-SDPO 评分资源跨目录时按原始清单、相对角色、真实路径和内容校验。独立 Student 外评单卡、多卡可以复用匹配的外评模型预检，仍核对引擎、权重、卡数、依赖和实时设备。训练探针不能替代 Student 外评凭证。这两项修复已有针对性 CPU 回归，真实设备复用效果待验证。
+- 六基准工程样本用 `./kbatctl candidate plan --suite level2 --model-manifest "$M" --g3-fixed` 查看。要求完整 Student 清单，六题各八答、双视图。实际抽样验收使用独立检出和输出目录，不签发完整 Level 2 结果。
+- **G2 已知限制**。固定输入下恢复状态逐位一致（PASS），GPU 下一步更新逐位一致性未通过（FAIL）。不中断的重复计算也在学生反传阶段出现差异。未发现明确的恢复特有系统性偏差或科研算法实现错误。从头训练具备运行能力，尚未证明长期统计等价。保留原标准，不能将代码合并视为严格等价续训通过。见[恢复核验](tests/unified/fixed_replay.py)及[数值诊断](tests/unified/fixed_numeric.py)。
 
 ## 新方法和旧实验
 

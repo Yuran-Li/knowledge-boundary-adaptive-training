@@ -422,6 +422,35 @@ def prepare_attempt(args, ledger, platform):
     tm.event("equipment", inventory=digest(env), cache=generation)
 
 
+def reward_binding(layer, pins):
+    """Verify the exact relocation performed by portable.isd_assets.make."""
+    from pathlib import Path
+    from ..common import ROOT
+
+    pin = local(layer, "reward_pin.json")
+    mapping = local(layer, "reward-paths.json")
+    check(
+        sha(pin) == read(ROOT / "configs/research/native-b-v1.json")["pin"]
+        and sha(mapping) == pins["reward-paths.json"],
+        "reward manifest drift",
+    )
+    expected = read(pin)["files"]
+    paths = read(mapping)
+    check(paths.keys() == expected.keys(), "reward member set")
+    # The frozen source names share one project root. Preserve each relative
+    # role and require its exact destination under this layer's own project.
+    origin = Path(os.path.commonpath(list(expected)))
+    project = layer.parents[2]
+    check(layer.parent == project / "runs/research", "private layer layout")
+    for name, h in expected.items():
+        target = local(project, Path(name).relative_to(origin))
+        check(
+            paths[name] == str(target) and target.is_file() and sha(target) == h,
+            "reward relocation drift: " + name,
+        )
+    return digest(expected)
+
+
 def admission_context(args, ledger):
     """Refresh live prerequisites even when the expensive device proof can be reused."""
     import sys, platform
@@ -508,11 +537,14 @@ def admission_context(args, ledger):
     private = None
     if args.isd_layer:
         protocol = read(local(args.isd_layer, "protocol.json"))
+        pins = dict(protocol["pins"])
+        pins.pop("nm_worker_target.py", None)  # checked by verify_layer
+        pins["reward-paths.json"] = reward_binding(args.isd_layer, pins)
         private = [
             protocol["commit"],
             protocol["code"],
             sha(args.isd_layer / "stress.py"),
-            {k: v for k, v in protocol["pins"].items() if k != "nm_worker_target.py"},
+            pins,
         ]
     return digest(
         dict(
@@ -582,7 +614,7 @@ def admission_context(args, ledger):
     )
 
 
-def reusable(path, context, stress, wave):
+def reusable(path, context, stress, wave, *, evaluation=None):
     from research.runtime_policy import guarded
 
     if not path.exists():
@@ -598,6 +630,7 @@ def reusable(path, context, stress, wave):
             and all(
                 p["status"] == "PASS"
                 and p["restored"]
+                and (evaluation is None or (p["signature"], p["model"]) == evaluation)
                 and p["external_engine"]["finite"]
                 and len(p["driver"]) == 8
                 for p in body["proofs"]

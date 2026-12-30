@@ -93,6 +93,24 @@ def main():
             tasks = launch.requests(doc, compiled)
             assert len(tasks) == 24048 and doc["spec"] == core.cfg("level2")
             assert all(t["budgets"] == [4096, 8192] for t in tasks)
+            a.g3_fixed = True
+            sample = launch.external_student(a, "test")
+            assert sample["identity"]["run_id"] != doc["identity"]["run_id"]
+            assert sample["weight_id"] == doc["weight_id"]
+            fixed = launch.fixed_slots(tasks)
+            assert len(fixed) == 48 and len({t["id"] for t in fixed}) == 6
+            assert fixed == launch.fixed_slots(launch.requests(sample, compiled))
+            first = tasks[0]
+            for damaged in (
+                tasks[:-1],
+                [first | dict(draw=7)] + tasks[1:],
+                [first | dict(request=first["request"] | dict(seed=-1))] + tasks[1:],
+            ):
+                try:
+                    launch.fixed_slots(damaged)
+                except ValueError:
+                    continue
+                raise AssertionError("unverified selection")
             # The same fixture weights must give identical generation keys and scoring plans.
             if expected is None:
                 expected = tasks

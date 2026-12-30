@@ -9,12 +9,18 @@ from research.scientific_config import resolve
 from ..common import ROOT, check, read, sha, digest, local, write
 from ..baseline import core, execution
 from ..devices import reserve
-from ..handoff import WEIGHT
+from ..handoff import CONFIG, WEIGHT
 from .replica import replicate, local_volume
 from .device import Device, immutable, seal
 from .state import Journal, State, identity
 from .trainer import Trainer
-from .evaluation import exported_student, ISD_REVISIONS, issued, EvaluationClaims
+from .evaluation import (
+    fixed_slots,
+    exported_student,
+    ISD_REVISIONS,
+    issued,
+    EvaluationClaims,
+)
 from .evaluation import handoff, requests, finalize, cached, save_slot, cache_root
 from .continuity import (
     ownership,
@@ -257,19 +263,80 @@ def resume_prefix(args, spec, log, pkt, ledger):
     )
 
 
-def admit(args, ledger, binding, spec):
+def admit_evaluation(args, ledger, doc):
+    # A training gate exercises a probe adapter, not the sealed Student. Reuse
+    # the same ticket machinery, but require explicit evaluation coverage.
+    from pathlib import Path
+
+    cfg = core.cfg(core.Q)
+    check(
+        args.execute
+        and doc["model"] == core.Q
+        and doc["base"] == cfg["base"]
+        and doc["engine"] == cfg["eval"]
+        and set(doc["files"]) == {CONFIG, WEIGHT}
+        and doc["weight_id"] == digest(dict(base=doc["base"], adapter=doc["files"]))
+        and all(
+            sha(local(Path(doc["adapter_path"]), k)) == h
+            for k, h in doc["files"].items()
+        ),
+        "evaluation model drift",
+    )
+    profile = SimpleNamespace(
+        **(
+            vars(args)
+            | dict(
+                platform=doc["identity"]["runtime"]["platform"],
+                isd_layer=None,
+                wave=cfg["wave"],
+                placement="original",
+                host=False,
+                pipeline=False,
+            )
+        )
+    )
+    return admit(profile, ledger, doc, dict(stress=False), evaluation=True)[1]
+
+
+def admit(args, ledger, binding, spec, *, evaluation=False):
     from research.runtime_policy import publish
     from ..baseline.protocol_guard import verify as verify_protocol
 
     root = args.store
     prepare_attempt(args, ledger, args.platform)
     context = admission_context(args, ledger)
+    signature = digest(binding)
+    folder = root / "preflight"
+    if evaluation:
+        folder = root / "eval-preflight"
+        signature = digest([binding["weight_id"], binding["engine"], core.integrity()])
+        context = digest(
+            [
+                "evaluation-v1",
+                context,
+                signature,
+                args.eval_gpus,
+                binding["tokenizer"],
+                binding["template"],
+                sha(ROOT / "src/kbat/unified/dynamic.py"),
+                sha(ROOT / "src/kbat/evaluation/runner.py"),
+            ]
+        )
     ticket = local(args.ledger, "model-" + context + ".json")
     layer = args.isd_layer
     if not args.fresh_compile_cache and reusable(
-        ticket, context, bool(layer), args.wave
+        ticket,
+        context,
+        bool(layer),
+        args.wave,
+        evaluation=(signature, core.Q) if evaluation else None,
     ):
         verify_protocol(core.Q)
+        if evaluation:
+            # A cold gate reserves all eight before the scheduler selects its
+            # GPU subset. Retain those live idle observations and locks on hits.
+            with reserve(8):
+                pass
         tm.event("admission_reused", context=context)
         return (local(layer, "worktree/src/kbat/rawprob.py") if layer else None), True
     publish(ticket, dict(status="RECHECK_REQUIRED"))
@@ -278,16 +345,14 @@ def admit(args, ledger, binding, spec):
             not (layer / "PREFLIGHT.json").exists(),
             "expired I-SDPO admission: supply a fresh verified private layer",
         )
-    paths = [root / "preflight"] + (
-        [root / "wave-preflight"] if args.wave != 16 else []
-    )
+    paths = [folder] + ([root / "wave-preflight"] if args.wave != 16 else [])
     before = {p for d in paths for p in d.glob("preflight-*.json")}
     tm.call(
         "admission",
         execution.prepare,
         core.Q,
-        root / "preflight",
-        digest(binding),
+        folder,
+        signature,
     )
     if args.wave != 16:
         # Preserve the frozen 16-probe. Re-run admission at the experimental width.
@@ -297,7 +362,7 @@ def admit(args, ledger, binding, spec):
         os.environ["KBAT_WAVE"] = str(args.wave)
         with tm.span("wave_admission"):
             proc = mp.get_context("spawn").Process(
-                target=gate, args=(root / "wave-preflight", digest(binding))
+                target=gate, args=(root / "wave-preflight", signature)
             )
             proc.start()
             proc.join()
@@ -314,7 +379,7 @@ def admit(args, ledger, binding, spec):
         check(
             proof["status"] == "PASS"
             and proof["restored"]
-            and proof["signature"] == digest(binding)
+            and proof["signature"] == signature
             and proof["commit"] == binding["identity"]["source"]
             and proof["model"] == core.Q
             and proof["external_engine"]["finite"]
@@ -562,7 +627,11 @@ def external_student(args, source):
         suite=args.suite,
         purpose="independent-eval",
     )
-    ident = identity("level2-" + raw["weight_id"], p, source, runtime)
+    prefix = "level2-"
+    if getattr(args, "g3_fixed", False):
+        runtime["purpose"] = "acceptance-g3-fixed-v1"
+        prefix = "g3-fixed-"
+    ident = identity(prefix + raw["weight_id"], p, source, runtime)
     ident["origin"] = origin
     state = SimpleNamespace(cursor=64, updates=updates, version=raw["weight_id"])
     doc = handoff(p, ident, state, head, args.suite)
@@ -591,6 +660,11 @@ def evaluate(args, source):
             and not (args.backup / "index.json").exists(),
             "do not reuse training storage",
         )
+    check(
+        getattr(args, "g3_fixed", False)
+        or not (ROOT / "cache/kbat1024" / core.Q / ".g3-owner").exists(),
+        "checkout reserved for G3",
+    )
     bound = args.store / ".publication"
     if bound.exists():
         publication = read(bound)
@@ -702,12 +776,32 @@ def dispatch_evaluation(args, doc, ledger):
     todo = []
     tasks = requests(doc)
     full = len(tasks)
+    fixed = getattr(args, "g3_fixed", False)
+    if fixed:
+        check(
+            doc["identity"]["runtime"]["purpose"] == "acceptance-g3-fixed-v1"
+            and args.through_slots is None
+            and doc["suite"] == "level2",
+            "invalid G3 namespace",
+        )
+        tasks = fixed_slots(tasks)
+        # The locked Live backend uses a checkout-local SQLite journal. Never
+        # share that journal with a production evaluation, even on re-entry.
+        cache = ROOT / "cache/kbat1024" / core.Q
+        owner = cache / ".g3-owner"
+        check(
+            owner.exists() or not (cache / "live.sqlite").exists(),
+            "G3 requires a dedicated acceptance checkout",
+        )
+        immutable(owner, dict(store=str(args.store), model=digest(doc)))
     if args.through_slots is not None:
         check(1 <= args.through_slots <= full, "invalid evaluation prefix")
         tasks = tasks[: args.through_slots]
     targets = read(core.asset("level2/targets.json"))
     current = live.Live(core.Q)
     keys = [t["key"] for t in tasks]
+    if fixed:
+        check(set(current.cache.live) <= set(keys), "foreign G3 generations")
     for prefix in (args.store / "prefix").glob("*.json"):
         p = read(prefix)
         check(
@@ -752,14 +846,16 @@ def dispatch_evaluation(args, doc, ledger):
                 )
             )
     jobs = [(v[5], v[6]) for v in todo if v[5] not in current.cache.live]
-    if jobs:
-        prepare_attempt(args, ledger, doc["identity"]["runtime"]["platform"])
     if todo:
         known = set(keys) - {k for k, _ in jobs}
         current.cache = EvaluationClaims(current.cache, ledger, keys, known)
-    if jobs and args.eval_gpus > 1:
+    if jobs:
         dynamic.dispatch(
-            current.cache, doc, jobs, args.eval_gpus, args.store / "eval-preflight"
+            current.cache,
+            doc,
+            jobs,
+            args.eval_gpus,
+            lambda: admit_evaluation(args, ledger, doc),
         )
         current = live.Live(core.Q)
         check(
@@ -801,6 +897,11 @@ def dispatch_evaluation(args, doc, ledger):
             model=digest(read(args.store / "model.json")),
             width=args.eval_gpus,
         )
+        if fixed:
+            # Never issue a complete Level 2 manifest for an engineering sample.
+            prefix["selection"] = "g3-fixed-v1"
+            prefix["sample_complete"] = len(rows) == 96
+            check(prefix["sample_complete"], "incomplete G3 sample")
         immutable(args.store / "prefix" / (digest(prefix) + ".json"), prefix)
         return prefix
     summary, pairs = stats.aggregate(rows, doc["spec"])
