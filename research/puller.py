@@ -82,6 +82,7 @@ def sftp(c, commands, limit):
         "--",
         *ssh(c),
     ]
+    j.boundary()
     proc = sp.Popen(
         cmd,
         stdin=sp.PIPE,
@@ -91,10 +92,22 @@ def sftp(c, commands, limit):
         env={"PATH": "/usr/bin:/bin", "LANG": "C"},
     )
     try:
-        proc.communicate(("\n".join(commands) + "\n").encode(), timeout=1800)
+        end = time.monotonic() + 1800
+        payload = ("\n".join(commands) + "\n").encode()
+        while True:
+            j.boundary()
+            try:
+                proc.communicate(payload, timeout=0.5)
+                break
+            except sp.TimeoutExpired:
+                if time.monotonic() >= end:
+                    raise
+                payload = None
     except BaseException:
         if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGKILL)
+            # This private session owns only the SFTP client and its SSH child.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGTERM)
         proc.wait()
         raise
     check(proc.returncode == 0, "SFTP failure, check pinned host/auth/path or retry")
@@ -123,7 +136,9 @@ def receive(c, pairs, limit):
             off = j.file(p).stat().st_size if p.exists() else 0
             with src.open("rb") as f, p.open("ab") as g:
                 f.seek(off)
-                shutil.copyfileobj(f, g, 1 << 20)
+                while chunk := f.read(1 << 20):
+                    g.write(chunk)
+                    j.boundary()
                 g.flush()
                 os.fsync(g.fileno())
 
@@ -260,6 +275,7 @@ def transfer(c, d, s, t, wanted, kinds, rebuilds, known, sources=None):
     j.mkdir(d / "objects")
     j.mkdir(d / "partial")
     for a, size in wanted.items():
+        j.boundary()
         o = j.obj(d, a)
         if o.exists():
             check(
@@ -414,6 +430,7 @@ def pull(c, d, force=False, probe=False):
                 ):
                     rebuilds[sync[0]] = st[0]
                 for rel, (a, size) in v["files"].items():
+                    j.boundary()
                     tensor = j.is_tensor(rel)
                     if tensor and (
                         not promote or not j.needed(m["identity"], rel, m["batch"])
@@ -460,6 +477,7 @@ def pull(c, d, force=False, probe=False):
             )
             for k, v in reversed(pending):
                 j.put(d / "verified-parents" / k, dict(parent=v["parent"]))
+            j.boundary()
             j.put(d / "snapshots" / key, dict(point=key, batch=m["batch"], prior=prior))
             j.put(d / "VERIFIED", dict(point=key, batch=m["batch"], at=time.time()))
             s.update(
@@ -630,17 +648,32 @@ def service(config, op):
                 pulse("PAUSED" if cmd == "pause" else "RUNNING")
                 if cmd != "pause" and time.time() >= deadline:
                     try:
-                        point = sealed(c, d, pull(c, d))
+                        next_check = 0.0
+
+                        def stopping():
+                            nonlocal next_check
+                            if time.monotonic() < next_check:
+                                return False
+                            next_check = time.monotonic() + 0.1
+                            return j.parse((d / "control").read_bytes()) == "stop"
+
+                        with j.interruptible(stopping):
+                            result = pull(c, d)
+                            j.boundary()
+                            point = sealed(c, d, result)
                         if point:
                             reason = "ARCHIVED"
                             break
                         deadline = time.time() + interval
                         delay = 5
+                    except j.StopRequested:
+                        reason = "USER_STOP"
+                        break
                     except Exception as exc:
                         pulse("RETRY", error=str(exc)[:240])
                         deadline = time.time() + delay
                         delay = min(300, delay * 2)
-                time.sleep(2)
+                time.sleep(0.25)
         finally:
             done.set()
             heartbeat.join()

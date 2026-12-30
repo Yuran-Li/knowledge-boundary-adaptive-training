@@ -3,13 +3,17 @@
   "files": {
     "kbatctl": "f9466f18ea0a8beba8312926a59427a581515e6e9d9767023c7e67b53cf1ea1a",
     "research/continuity.py": "90a7418f955d6814422d6c8ef2517cbeb844b2f94234f9fc789d5911c9ced2d6",
+    "research/control.py": "c71c2f1f3deea7b43a73ed5226b6186d1202eb473405db05c14d49bcb39daf7e",
+    "research/journal.py": "1aa0f4fea53dd5894510a257e9f9d669bb63bd86db9d0fb9bd4698f569b8c6a2",
     "research/monitor.py": "d239035428e42fc9f138f16cd895806e63e36143b51416d1165975a5575e00d9",
-    "research/puller.py": "2f0b1f27ff479618e9420172b2e5e72878bc384a1f3ecc56db074b4e6a8122ae",
-    "research/unified_archive.py": "8d63c6931dfcabee0faa679fbdcb11a0f781566de75b325991c1031191099bc0"
+    "research/puller.py": "1b73878dd7845b03d7f150f20059871cd39749871dd98c55661c73431dff188a",
+    "research/unified_archive.py": "00186ac2aebb7dbfdac87ea0983a3a25cd07964d40b9418edd1c35b12906b137"
   },
   "previous": {
     "kbatctl": "109cd068741f974baf09a5689484039e296b3e0178ee75fecd983671ee93b6dd",
     "research/continuity.py": "ea1a22d53a0ad793f65dd8830dba595a6d5200eaac4ccf81154ada34ea6e9d64",
+    "research/control.py": "c71c2f1f3deea7b43a73ed5226b6186d1202eb473405db05c14d49bcb39daf7e",
+    "research/journal.py": "f1555c1f455595f981baa87df4c7e7180e1919ca734bc244d1357d04279b86b9",
     "research/puller.py": "2af18732874b79c58c286b78fd3ca4034dcaf473938b3316a0e51c38f581c7e1"
   }
 }

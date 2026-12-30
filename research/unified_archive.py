@@ -319,6 +319,7 @@ def pull(c, d, s, t, force, probe):
         and (doc["phase"] != "archived" or latest["point"] == key),
         "upstream changed",
     )
+    j.boundary()
     j.put(d / "VERIFIED", dict(point=key, batch=m["generation"], at=time.time()))
     s.update(
         observed_at=time.time(),

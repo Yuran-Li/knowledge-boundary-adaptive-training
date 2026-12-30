@@ -94,3 +94,99 @@ class Lifecycle(unittest.TestCase):
         ):
             p.service(self.cfg, "daemon")
         self.assertEqual(j.get(self.d / "daemon.json")["state"], "FAILED")
+
+
+class Interrupt(unittest.TestCase):
+    setUp = Lifecycle.setUp
+
+    def exercise(self, operation):
+        import threading
+
+        started = threading.Event()
+
+        def loop(*args):
+            started.set()
+            operation()
+            return {}
+
+        with patch.object(p, "pull", loop):
+            t = threading.Thread(target=p.service, args=(self.cfg, "daemon"))
+            t.start()
+            self.assertTrue(started.wait(3))
+            start = time.monotonic()
+            p.service(self.cfg, "stop")
+            t.join(4)
+            self.assertFalse(t.is_alive())
+            print(self._testMethodName, round(time.monotonic() - start, 3), "seconds")
+            self.assertEqual(j.get(self.d / "daemon.json")["reason"], "USER_STOP")
+            self.assertEqual(j.pointer(self.d), self.key)
+
+    def test_idle(self):
+        self.exercise(lambda: None)
+
+    def test_retry(self):
+        self.exercise(lambda: (_ for _ in ()).throw(ConnectionError("offline")))
+
+    def test_scan(self):
+        def scan():
+            while True:
+                j.file(self.d / "status")
+
+        self.exercise(scan)
+
+    def test_sha(self):
+        path = self.root / "hash"
+        path.write_bytes(b"a" * (2 << 20))
+
+        def hashing():
+            while True:
+                j.sha(path)
+
+        self.exercise(hashing)
+        with j.interruptible(lambda: True), self.assertRaises(j.StopRequested):
+            j.sha(path)
+
+    def test_partial(self):
+        f = self.root / "source" / "x"
+        f.parent.mkdir()
+        f.write_bytes(b"b" * (3 << 20))
+        dest = self.d / "partial" / "x"
+        counter = iter([False, False, True])
+        with j.interruptible(lambda: next(counter, True)), self.assertRaises(
+            j.StopRequested
+        ):
+            p.receive(self.c, [("x", dest)], 4 << 20)
+        self.assertTrue(0 < dest.stat().st_size < f.stat().st_size)
+        self.assertEqual(j.pointer(self.d), self.key)
+        p.receive(self.c, [("x", dest)], 4 << 20)
+        self.assertEqual(j.sha(f), j.sha(dest))
+
+    def test_atomic(self):
+        def commit():
+            j.put(self.d / "atomic", {"ok": True})
+            time.sleep(0.12)
+            j.boundary()
+            self.fail("entered next operation")
+
+        self.exercise(commit)
+        self.assertTrue(j.get(self.d / "atomic")["ok"])
+
+    def test_sftp_poll(self):
+        from unittest.mock import MagicMock
+        import subprocess
+
+        proc = MagicMock()
+        proc.communicate.side_effect = subprocess.TimeoutExpired("sftp", 0.5)
+        proc.poll.return_value = None
+        proc.pid = 123
+        flags = iter([False, False, True])
+        with patch.object(p, "ssh", return_value=[]), patch.object(
+            p.sp, "Popen", return_value=proc
+        ), patch.object(p.os, "killpg") as term, j.interruptible(
+            lambda: next(flags)
+        ), self.assertRaises(
+            j.StopRequested
+        ):
+            p.sftp(self.c, ["get x"], 1000)
+        term.assert_called_once_with(proc.pid, p.signal.SIGTERM)
+        proc.wait.assert_called_once()

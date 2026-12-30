@@ -1,6 +1,7 @@
 """Durable content-addressed, append-only recovery journals. No transport executes code."""
 
 from pathlib import Path
+from contextvars import ContextVar
 import os, re, hashlib, json, time, stat, fcntl, tempfile, contextlib, shutil, secrets
 from src.kbat.common import digest, check
 
@@ -32,7 +33,31 @@ def direct(p):
     return p
 
 
+# Active only inside a pull daemon. Never interrupt publish/rename/fsync.
+_cancel = ContextVar("pull_cancel", default=None)
+
+
+class StopRequested(BaseException):
+    """Control flow, not corruption or a retryable transport failure."""
+
+
+def boundary():
+    request = _cancel.get()
+    if request is not None and request():
+        raise StopRequested
+
+
+@contextlib.contextmanager
+def interruptible(request):
+    token = _cancel.set(request)
+    try:
+        yield
+    finally:
+        _cancel.reset(token)
+
+
 def file(p):
+    boundary()
     p = direct(p)
     s = p.lstat()
     check(stat.S_ISREG(s.st_mode) and s.st_nlink == 1, "not a private regular file")
@@ -67,7 +92,13 @@ def encode(v):
 
 def sha(p):
     with file(p).open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        if _cancel.get() is None:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+            boundary()
+        return h.hexdigest()
 
 
 def fs(d):
