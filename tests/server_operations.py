@@ -105,9 +105,86 @@ def native(tmp):
     claim.touch()
     cli(*cmd, fail=True)
     claim.unlink()
+    state = data / "state-004.pt"
+    saved = state.read_bytes()
+    state.write_bytes(b"bad")
+    cli(*cmd, fail=True)
+    state.write_bytes(saved)
     point = j.loadpoint(export, key)
     j.obj(export, point["files"]["train/state-004.pt"][0]).write_bytes(b"damage")
     cli(*cmd, fail=True)
+
+
+def controls(tmp):
+    from src.kbat.unified import launch, replica
+    from src.kbat.unified.offline import Offline
+    from types import SimpleNamespace as Args
+
+    jobs = runpy.run_path(str(ROOT / "tests/unified/lifecycle.py"))
+    live = tmp / "active"
+
+    class Operator(Offline):
+        def backup(self, manifest):
+            super().backup(manifest)
+            if manifest["generation"] == 2:
+                launch.pause(live, "fixture", "candidate")
+
+    result = jobs["job"](live, "grpo", Operator()).run(5)
+    assert (result["status"], result["cursor"]) == ("PAUSED", 2)
+    assert jobs["job"](live, "grpo").run(5, True)["cursor"] == 5
+    assert not (live / "PAUSE").exists()
+    with patch.object(Path, "read_text", return_value="1 2 3:4 / / rw - nfs4 mock rw"):
+        rejected(replica.local_volume, tmp)
+    with patch.object(puller, "sftp") as transport:
+        target = tmp / "partial"
+        puller.receive(
+            dict(mode="sftp", source="/readonly"), [("index.json", target)], j.META
+        )
+        assert transport.call_args.args[1] == [
+            "get -af /readonly/index.json " + str(target)
+        ]
+        rejected(
+            puller.receive,
+            dict(mode="sftp", source="/readonly"),
+            [("../escape", target)],
+            j.META,
+        )
+        assert transport.call_count == 1
+    # The device launcher may reconcile a completed prefix without any admission
+    # or worker call. Only replace GPU-specific evidence in this control test.
+    store = tmp / "prefix"
+    args = Args(
+        store=store,
+        backup=tmp / "mirror",
+        scope=None,
+        isd_layer=None,
+        history=None,
+        through=1,
+        wave=16,
+        telemetry=False,
+        host=False,
+        pipeline=False,
+        placement="original",
+        resume=True,
+        method="grpo",
+    )
+    trainer = jobs["job"](store, "grpo")
+    trainer.run(1)
+    j.put(store / "binding.json", dict(identity=trainer.ident, history="None"))
+    j.put(store / "graded-4k-001.json", {})
+    with patch.object(
+        launch, "plan", return_value=dict(identity=trainer.ident, stress=False)
+    ), patch.object(launch.Device, "verify_evidence") as verify, patch.object(
+        launch, "sha", return_value=trainer.state.version
+    ), patch.object(
+        launch.execution, "prepare", side_effect=AssertionError("repeated admission")
+    ), patch.object(
+        launch, "reserve", side_effect=AssertionError("device reservation")
+    ):
+        assert launch.train(args, "candidate")["status"] == "PREFIX_ALREADY_COMMITTED"
+        verify.assert_called_once()
+        (store / "step-001/state.pt").write_bytes(b"damage")
+        rejected(launch.train, args, "candidate")
 
 
 def lifecycle(tmp):
@@ -157,8 +234,22 @@ def lifecycle(tmp):
     j.put(d / "daemon.json", dict(at=1, pid=1, state="RUNNING"))
     for n in (9, 17):
         assert train(store, n)["result"]["cursor"] == n
-        args = ["monitor", "--config", config, "--store", store, "--reserve-gib", 10**6]
+        args = [
+            "monitor",
+            "--config",
+            config,
+            "--store",
+            store,
+            "--publication",
+            pub,
+            "--reserve-gib",
+            10**6,
+        ]
         report = cli(*args)
+        assert (
+            report["server"]["published"] == n
+            and report["server"]["capacity"]["same_device_export"]
+        )
         assert (
             report["unverified_batches"] == n - 1 and report["recoverable_through"] == 1
         )
@@ -260,6 +351,6 @@ if __name__ == "__main__":
     assert __debug__ and os.environ["CUDA_VISIBLE_DEVICES"] == ""
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as temp:
-        for test in (locks, native, lifecycle):
+        for test in (locks, controls, native, lifecycle):
             test(Path(temp) / test.__name__)
             print(test.__name__, "PASS", flush=True)

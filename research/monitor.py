@@ -48,6 +48,7 @@ def server(job, store, reserve, publication=None):
             exported = m["batch"] if m else 0
         files = sorted(data.glob("state-???.pt"))[-3:]
         live = dict(
+            point=head if info else None,
             supervisor=status.get("pid"),
             worker=status.get("worker"),
             heartbeat=status.get("heartbeat"),
@@ -80,6 +81,12 @@ def server(job, store, reserve, publication=None):
                 "unrelated publication",
             )
         live = dict(
+            point=doc.get("point") if publication else None,
+            publication_identity=(
+                digest([doc["scope"], index["identity"]])
+                if publication and doc.get("scope")
+                else None
+            ),
             published=index["generation"] if publication else None,
             state="HANDOFF" if (data / "model.json").exists() else "CHECKPOINT",
             pause_requested=(data / "PAUSE").exists(),
@@ -143,7 +150,10 @@ def sample(a):
                 )
             )
             check(
-                c["run"] == host["run"] and expected == c["identity"],
+                c["run"] == host["run"]
+                and expected == c["identity"]
+                and (host["native"] == (c.get("format", "native") == "native"))
+                and (not a.publication or expected == host["publication_identity"]),
                 "unrelated observations",
             )
         if not d.exists():
@@ -157,6 +167,7 @@ def sample(a):
             k: s.get(k)
             for k in (
                 "observed",
+                "point",
                 "verified",
                 "last_success",
                 "rate",

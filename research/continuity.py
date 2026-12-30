@@ -257,6 +257,17 @@ def same_instance(a):
         and commit["version"] == tip["version"],
         "damaged or divergent native head",
     )
+    for ancestor in reversed(j.chain(root, point)):
+        refs = j.loadpoint(root, ancestor)["files"]
+        k = f"train/commit-{n:03}.json"
+        if k in refs:
+            check(
+                j.sha(data / f"commit-{n:03}.json") == refs[k][0],
+                "native receipt differs from export",
+            )
+            break
+    else:
+        raise ValueError("missing native receipt")
     if a.write:
         check(
             a.dest and not j.direct(a.dest).is_relative_to(a.job),
@@ -337,7 +348,7 @@ def seed(previous, current):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    commands = "challenge certify finalize seed same-instance test once start daemon pause unpause stop flush status verify list gc plan restore permit probe check-import send seal watch legacy install-isd install-tail"
+    commands = "challenge certify readiness finalize seed same-instance test once start daemon pause unpause stop flush status verify list gc plan restore permit probe check-import send seal watch legacy install-isd install-tail"
     p.add_argument("action", choices=commands.split())
     for opt in "config archive dest restore job attempt".split():
         p.add_argument("--" + opt, type=Path)
@@ -349,6 +360,10 @@ def main():
         p.add_argument("--" + opt, action="store_true")
     a = p.parse_args()
     op = a.action
+    if op == "readiness":
+        from research import runtime_backup
+
+        return runtime_backup.observe(j.direct(a.config))
     if op == "finalize":
         status = puller.service(j.direct(a.config), "flush")
         check(status["terminal"] == "LAB_VERIFIED", "ARCHIVE_PENDING")
