@@ -14,7 +14,13 @@ from .replica import replicate, local_volume
 from .device import Device, immutable, seal
 from .state import Journal, State, identity
 from .trainer import Trainer
-from .evaluation import exported_student, ISD_REVISIONS, issued, EvaluationClaims
+from .evaluation import (
+    fixed_slots,
+    exported_student,
+    ISD_REVISIONS,
+    issued,
+    EvaluationClaims,
+)
 from .evaluation import handoff, requests, finalize, cached, save_slot, cache_root
 from .continuity import (
     ownership,
@@ -562,7 +568,11 @@ def external_student(args, source):
         suite=args.suite,
         purpose="independent-eval",
     )
-    ident = identity("level2-" + raw["weight_id"], p, source, runtime)
+    prefix = "level2-"
+    if getattr(args, "g3_fixed", False):
+        runtime["purpose"] = "acceptance-g3-fixed-v1"
+        prefix = "g3-fixed-"
+    ident = identity(prefix + raw["weight_id"], p, source, runtime)
     ident["origin"] = origin
     state = SimpleNamespace(cursor=64, updates=updates, version=raw["weight_id"])
     doc = handoff(p, ident, state, head, args.suite)
@@ -591,6 +601,11 @@ def evaluate(args, source):
             and not (args.backup / "index.json").exists(),
             "do not reuse training storage",
         )
+    check(
+        getattr(args, "g3_fixed", False)
+        or not (ROOT / "cache/kbat1024" / core.Q / ".g3-owner").exists(),
+        "checkout reserved for G3",
+    )
     bound = args.store / ".publication"
     if bound.exists():
         publication = read(bound)
@@ -702,12 +717,32 @@ def dispatch_evaluation(args, doc, ledger):
     todo = []
     tasks = requests(doc)
     full = len(tasks)
+    fixed = getattr(args, "g3_fixed", False)
+    if fixed:
+        check(
+            doc["identity"]["runtime"]["purpose"] == "acceptance-g3-fixed-v1"
+            and args.through_slots is None
+            and doc["suite"] == "level2",
+            "invalid G3 namespace",
+        )
+        tasks = fixed_slots(tasks)
+        # The locked Live backend uses a checkout-local SQLite journal. Never
+        # share that journal with a production evaluation, even on re-entry.
+        cache = ROOT / "cache/kbat1024" / core.Q
+        owner = cache / ".g3-owner"
+        check(
+            owner.exists() or not (cache / "live.sqlite").exists(),
+            "G3 requires a dedicated acceptance checkout",
+        )
+        immutable(owner, dict(store=str(args.store), model=digest(doc)))
     if args.through_slots is not None:
         check(1 <= args.through_slots <= full, "invalid evaluation prefix")
         tasks = tasks[: args.through_slots]
     targets = read(core.asset("level2/targets.json"))
     current = live.Live(core.Q)
     keys = [t["key"] for t in tasks]
+    if fixed:
+        check(set(current.cache.live) <= set(keys), "foreign G3 generations")
     for prefix in (args.store / "prefix").glob("*.json"):
         p = read(prefix)
         check(
@@ -801,6 +836,11 @@ def dispatch_evaluation(args, doc, ledger):
             model=digest(read(args.store / "model.json")),
             width=args.eval_gpus,
         )
+        if fixed:
+            # Never issue a complete Level 2 manifest for an engineering sample.
+            prefix["selection"] = "g3-fixed-v1"
+            prefix["sample_complete"] = len(rows) == 96
+            check(prefix["sample_complete"], "incomplete G3 sample")
         immutable(args.store / "prefix" / (digest(prefix) + ".json"), prefix)
         return prefix
     summary, pairs = stats.aggregate(rows, doc["spec"])

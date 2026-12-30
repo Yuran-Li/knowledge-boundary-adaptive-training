@@ -269,3 +269,37 @@ class EvaluationClaims:
     def register(self, keys, owner):
         self.cache.register(keys, owner)
         self.mark(keys)
+
+
+def fixed_slots(tasks):
+    """Subset of real Level 2 slots, pinned before the first device dispatch."""
+    from ..common import ROOT, read, sha
+
+    path = ROOT / "configs/research/g3-fixed.json"
+    check(
+        sha(path) == "03a45ce02e6a17f23869441c506ec4eeaf2992d639451a4225d7524525710a6d",
+        "changed G3 selection",
+    )
+    spec = read(path)
+    check(
+        sha(core.asset("level2/roster.jsonl")) == spec["roster_sha256"]
+        and len(tasks) == 24048,
+        "G3 roster",
+    )
+    selected = []
+    for bench, pick in spec["selection"].items():
+        for j, seed in enumerate(pick["seeds"]):
+            t = tasks[8 * (pick["line"] - 1) + j]
+            req = t["request"]
+            check(
+                (t["bench"], t["id"], t["draw"]) == (bench, pick["id"], j)
+                and req["seed"] == seed
+                and req["cap"] == pick["cap"] == 8192
+                and req["slot"] == digest([pick["id"], j])
+                and t["budgets"] == [4096, 8192]
+                and t["scorer"] == core.cfg("level2")["scorers"][bench],
+                "G3 slot mismatch",
+            )
+            selected.append(t)
+    check(len({t["key"] for t in selected}) == len(selected) == 48, "G3 coverage")
+    return selected

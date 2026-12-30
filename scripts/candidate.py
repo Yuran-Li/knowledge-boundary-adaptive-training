@@ -29,6 +29,12 @@ def main():
     for action in ("plan", "train", "restore", "eval"):
         p = subs.add_parser(action)
         if action != "restore":
+            if action in ("plan", "eval"):
+                p.add_argument(
+                    "--g3-fixed",
+                    action="store_true",
+                    help="isolated Level 2 acceptance only: six fixed questions x eight draws",
+                )
             p.add_argument("--telemetry", action="store_true")
         if action != "plan":
             p.add_argument("--store", required=True, type=Path)
@@ -132,6 +138,13 @@ def main():
             bool(a.model_manifest) == bool(a.suite),
             "use --model-manifest with --suite level2",
         )
+    if getattr(a, "g3_fixed", False):
+        check(
+            a.model_manifest
+            and a.suite == "level2"
+            and getattr(a, "through_slots", None) is None,
+            "G3 requires independent Level 2 Student and no prefix",
+        )
     if a.action == "plan":
         if a.model_manifest:
             check(
@@ -140,6 +153,8 @@ def main():
             )
             doc = launch.external_student(a, source)
             tasks = launch.requests(doc)
+            if a.g3_fixed:
+                tasks = launch.fixed_slots(tasks)
             result = dict(
                 method=doc["identity"]["method"],
                 weight_id=doc["weight_id"],
