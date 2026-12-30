@@ -41,7 +41,11 @@ def reference(root, history, origin):
         "producer",
     )
     recipe, p = resolve(m, platform="vast")
-    check(i == launch.identity(i["run_id"], p, origin, rt), "scientific identity")
+    # JSON sorts mapping keys, while the checkpoint checksum binds insertion
+    # order. Reconstruct exactly the runtime identity used by Trainer.__init__.
+    profile = launch.profile(SimpleNamespace(**rt))
+    native = launch.identity(i["run_id"], p, origin, dict(**profile, suite=rt["suite"]))
+    check(i == native, "scientific identity")
     archive = History(history)
     check(b["history"] == archive.identity, "history")
     dev = launch.Device(SimpleNamespace(store=root, archive=archive), [], True, rt)
@@ -61,6 +65,7 @@ def reference(root, history, origin):
         State.validate(pkt, p["recipe"], True)
         check(
             pkt["identity"] == i
+            and checksum(pkt["identity"]) == checksum(native)
             and checksum(pkt) == doc["state"]
             and digest(pkt["transaction"]) == doc["transaction"]
             and (n == 1 or not pkt["transaction"]["reused"]),
@@ -108,7 +113,7 @@ def replay(opts):
         generation="fixed-replay",
         archive=archive,
         method=i["method"],
-        run="verify-" + head[:32],
+        run="replay-native-" + head[:32],
         history=opts.history,
         through=3,
         reuse_only=True,
@@ -168,7 +173,7 @@ def replay(opts):
 
     def match(n, job, tx):
         expected = read(root / f"step-{n:03}/commit.json")
-        actual = job.state.capture(job.net, job.opt, job.cfg, i, tx)
+        actual = job.state.capture(job.net, job.opt, job.cfg, job.ident, tx)
         State.validate(actual, job.cfg, True)
         expected_packet = torch.load(
             root / f"step-{n:03}/state.pt",
@@ -217,7 +222,9 @@ def replay(opts):
                         weights_only=True,
                         map_location="cpu",
                     )
-                    job.state = State.restore(pkt, i, job.net, job.opt, job.cfg, True)
+                    job.state = State.restore(
+                        pkt, job.ident, job.net, job.opt, job.cfg, True
+                    )
                 fp = job.sync()
                 check(fp == pkt["transaction"]["adapter"], "restored adapter")
                 match(1, job, pkt["transaction"])
