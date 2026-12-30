@@ -153,7 +153,7 @@ def observe(c, d):
     return head, m
 
 
-def status(d, c=None):
+def status(d, c=None, *, checked=None):
     s = j.get(d / "status") if (d / "status").exists() else {}
     now = time.time()
     a = []
@@ -171,7 +171,7 @@ def status(d, c=None):
     gap = s.get("observed", 0) - n
     if gap > 4:
         a.append("LAG_OVER_4")
-    if m and m["phase"] == "archived":
+    if m and m["phase"] == "archived" and key != checked:
         try:
             if unified:
                 archive.verify(c, d, key, deep=False)
@@ -179,15 +179,21 @@ def status(d, c=None):
                 j.verify(d, key, s["identity"], deep=False)
         except Exception:
             a.append("ARCHIVE_DAMAGED")
-    if s.get("last_error") or now - s.get("observed_at", 0) > 180:
+    heart = j.get(d / "daemon.json") if (d / "daemon.json").exists() else {}
+    closed = (
+        key
+        and heart.get("state") == "STOPPED"
+        and heart.get("reason") == "ARCHIVED"
+        and heart.get("point") == key
+    )
+    if s.get("last_error") or (not closed and now - s.get("observed_at", 0) > 180):
         a.append("OFFLINE_OR_STALE")
     if (
         s.get("head") != key
         and now - s.get("last_success", s.get("first_seen", 0)) > 1800
     ):
         a.append("NEW_UNVERIFIED_30M")
-    if (d / "daemon.json").exists():
-        heart = j.get(d / "daemon.json")
+    if heart:
         if now - heart["at"] > 150 and heart["state"] != "STOPPED":
             a.append("STALE_DAEMON")
         s["daemon"] = heart
@@ -464,7 +470,7 @@ def pull(c, d, force=False, probe=False):
                 retries=0,
             )
             j.put(d / "status", s)
-            return status(d)
+            return status(d, checked=key)
         except Exception as e:
             s.update(
                 last_error=str(e)[:280],
@@ -500,6 +506,50 @@ def select(d, key=None, expected=None):
         except Exception:
             k = j.get(d / "verified-parents" / k)["parent"]
     raise ValueError("no verified ancestor " + str(failed[:3]))
+
+
+def sealed(c, d, result):
+    # Only a verified terminal export for this exact generation can retire its reader.
+    if not result or result.get("terminal") != "LAB_VERIFIED":
+        return None
+    with j.locked(d / "pull.lock"):
+        key = j.pointer(d)
+        s = j.get(d / "status")
+        if not (
+            key
+            and key == result["point"] == s["head"] == s["verified_head"]
+            and s["identity"] == c["identity"]
+            and s["phase"] == "archived"
+            and s["batch"] == s["observed"] == 64
+            and not s.get("last_error")
+            and not s["remaining"]
+            and not any((d / "partial").iterdir())
+            and j.get(d / "control") == "unpause"
+        ):
+            return None
+        if c.get("format") == "unified-v1":
+            from . import unified_archive as archive
+
+            doc = archive.validate(c, j.parse(meta(c, d, "index.json")), key)
+            check(
+                doc["phase"] == "archived" and doc == archive.index(c, d, key),
+                "unstable terminal publication",
+            )
+        else:
+            if s.get("science_head") != key or j.pointer(d, "STAGED") != key:
+                return None
+            point, m = observe(c, d)
+            if m["identity"]["scope"] != "formal":
+                return None
+            check(
+                point == key
+                and m["phase"] == "archived"
+                and not m["inflight"]
+                and m == j.loadpoint(d, key)
+                and meta(c, d, "points/" + key + "/COMPLETE") == j.encode(key),
+                "terminal head changed",
+            )
+        return key if j.get(d / "control") == "unpause" else None
 
 
 def service(config, op):
@@ -540,7 +590,7 @@ def service(config, op):
                     close_fds=True,
                 )
             for _ in range(100):
-                if p.poll() != None:
+                if p.poll() is not None and p.returncode:
                     raise ValueError("daemon startup failed")
                 if (d / "daemon.json").exists() and j.get(d / "daemon.json")[
                     "pid"
@@ -551,8 +601,11 @@ def service(config, op):
     check(op == "daemon", "unknown action")
     with j.locked(d / "daemon.lock"):
 
-        def pulse(state):
-            j.put(d / "daemon.json", dict(at=time.time(), pid=os.getpid(), state=state))
+        def pulse(state, **details):
+            j.put(
+                d / "daemon.json",
+                dict(at=time.time(), pid=os.getpid(), state=state, **details),
+            )
 
         import threading
 
@@ -567,22 +620,30 @@ def service(config, op):
         interval = 60
         deadline = 0
         delay = 5
+        reason, point = "ERROR", None
         try:
             while True:
                 cmd = j.get(d / "control")
                 if cmd == "stop":
+                    reason = "USER_STOP"
                     break
                 pulse("PAUSED" if cmd == "pause" else "RUNNING")
                 if cmd != "pause" and time.time() >= deadline:
                     try:
-                        pull(c, d)
+                        point = sealed(c, d, pull(c, d))
+                        if point:
+                            reason = "ARCHIVED"
+                            break
                         deadline = time.time() + interval
                         delay = 5
-                    except Exception:
+                    except Exception as exc:
+                        pulse("RETRY", error=str(exc)[:240])
                         deadline = time.time() + delay
                         delay = min(300, delay * 2)
                 time.sleep(2)
         finally:
             done.set()
             heartbeat.join()
-            pulse("STOPPED")
+            pulse(
+                "FAILED" if reason == "ERROR" else "STOPPED", reason=reason, point=point
+            )

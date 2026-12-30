@@ -332,7 +332,7 @@ def pull(c, d, s, t, force, probe):
         phase=latest["phase"],
     )
     j.put(d / "status", s)
-    return puller.status(d, c)
+    return puller.status(d, c, checked=key)
 
 
 def recover(c, d, args):
