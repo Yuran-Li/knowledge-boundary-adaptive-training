@@ -3,6 +3,7 @@
 from . import telemetry as tm
 
 import os, sys, subprocess, fcntl
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from research.scientific_config import resolve
 from ..common import ROOT, check, read, sha, digest, local, write
@@ -26,6 +27,8 @@ def profile(args):
         adapter="peft-vllm",
         logical=4,
         telemetry=args.telemetry,
+        host=args.host,
+        pipeline=args.pipeline,
     )
 
 
@@ -143,8 +146,9 @@ def train(args, source):
             if spec["stress"]
             else None
         )
-        with reserve(8) as cards, tm.monitor(cards):
+        with reserve(8) as cards, tm.monitor(cards), ThreadPoolExecutor(1) as host:
             service = Device(args, cards, raw, profile(args))
+            service.executor = host
             try:
                 job = Trainer(args.method, args.run, source, root, service, args.suite)
                 check(job.ident == spec["identity"], "execution identity")

@@ -29,6 +29,8 @@ def main():
         if action in ("train", "eval"):
             p.add_argument("--execute", action="store_true", required=True)
         if action in ("plan", "train"):
+            p.add_argument("--host", action="store_true")
+            p.add_argument("--pipeline", action="store_true")
             p.add_argument(
                 "--method", choices=launch.METHODS, required=action == "train"
             )

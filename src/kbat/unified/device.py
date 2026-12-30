@@ -11,7 +11,7 @@ from ..devices import envgpu
 from ..baseline import core, loader, scoring_client
 from ..science.batch import Routing
 from ..isdpo.objective import flat
-from . import workers
+from . import workers, pipeline
 from .replica import replicate, copy
 
 
@@ -47,6 +47,7 @@ class Device:
         self.args, self.ids, self.raw, self.profile = args, ids, raw, profile
         self.root = args.store
         self.train, self.roll = [], []
+        self.prepared = None
 
     def build(self, plan, recipe):
         from ..baseline import runtime
@@ -103,6 +104,14 @@ class Device:
 
     def read_batch(self, step):
         check(not (self.root / "PAUSE").exists(), "paused")
+        if self.prepared:
+            value = self.prepared.result()
+            self.prepared = None
+            check(value[0]["step"] == step, "host cursor")
+            return value
+        return self.prepare_batch(step)
+
+    def prepare_batch(self, step):
         b = self.order[step - 1]
         pairs = [
             core.prompt_pair(self.tok, core.Q, self.cfg, self.rows[i])
@@ -129,14 +138,21 @@ class Device:
                     for f in (CONFIG, WEIGHT):
                         copy(src / f, path / f, sha(src / f))
                     break
+        saved = None
         if not (path / WEIGHT).exists():
-            runtime.save(net, path, self.behavior_version)
+            saved = runtime.save(net, path, self.behavior_version)
         check_adapter(path, base=core.cfg(core.Q)["base"])
-        check(
-            runtime.fingerprint(load_file(str(path / WEIGHT))) == self.behavior_version,
-            "LoRA archive",
+        if not (self.profile["host"] and saved):
+            check(
+                runtime.fingerprint(load_file(str(path / WEIGHT)))
+                == self.behavior_version,
+                "LoRA archive",
+            )
+        self.path, self.fp, self.step = (
+            path,
+            saved if self.profile["host"] and saved else sha(path / WEIGHT),
+            step,
         )
-        self.path, self.fp, self.step = path, sha(path / WEIGHT), step
         for c in self.roll:
             c.pipe.send(("sync", step, self.fp, path, None))
         acks = []
@@ -147,6 +163,8 @@ class Device:
 
     def bind(self, batch, pairs, items, bound):
         self.batch, self.pairs, self.bound = batch, pairs, bound
+        if self.profile["host"] and self.step < self.args.through:
+            self.prepared = self.executor.submit(self.prepare_batch, self.step + 1)
         immutable(self.root / f"bound-{self.step:03}.json", bound)
 
     def reuse(self, n, arm):
@@ -181,6 +199,7 @@ class Device:
                 )
                 groups[j % len(groups)].append((j, x, claim, expect))
         active = []
+        positions = {}
         for c, group in zip(self.roll, groups, strict=True):
             if not group:
                 continue
@@ -190,8 +209,12 @@ class Device:
                 ("generate", step, adapter, self.path, [(j, x) for j, x, _, _ in group])
             )
             active.append(c)
-        for c in active:
-            c.result("generate", step, adapter)
+            positions[c] = [j for j, *_ in group]
+        if self.profile["pipeline"]:
+            pipeline.complete(active, positions, self.root, step, adapter)
+        else:
+            for c in active:
+                c.result("generate", step, adapter)
         return {
             j: dict(
                 sample=read(self.path / (x.key + ".json")),
