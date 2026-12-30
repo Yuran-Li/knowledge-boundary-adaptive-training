@@ -4,7 +4,7 @@
 
 [算法与公式](docs/ISDPO_IMPLEMENTATION.md) · [训练编排和服务边界](docs/ARCHITECTURE.md) · [服务器运维与恢复](SERVER_OPERATIONS.md) · [服务器部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md) · [评估与分析](docs/evaluation.md) · [备份恢复](docs/integration/VERIFIED_BACKUP_RESUME.md) · [历史兼容](docs/HISTORICAL_INDEX.md)
 
-**五法统一候选** 从 [Trainer.run](src/kbat/unified/trainer.py) 阅读。使用独立的 Qwen 4+4 入口，默认生产命令不变。先在干净快照设置只读资产路径 KBAT_DATA_ROOT，再执行以下 CPU 命令。输出目录须独立。合并候选代码不改变正式后端。真实运行需另行授权。
+**五法统一候选** 从 [Trainer.run](src/kbat/unified/trainer.py) 阅读。Qwen 候选入口默认使用 4+4，可显式启用 Hybrid 8+8，默认生产命令不变。先在干净快照设置只读资产路径 KBAT_DATA_ROOT，再执行以下 CPU 命令。输出目录须独立。合并候选代码不改变正式后端。真实运行需另行授权。
 
 ```bash
 CUDA_VISIBLE_DEVICES='' python -IB scripts/candidate.py plan
@@ -12,6 +12,28 @@ CUDA_VISIBLE_DEVICES='' python -IB scripts/unified.py --method isdpo-kbat --run 
 ```
 
 独立性能选项在 [快速阅读地图](docs/READ_CODE_FIRST.md) 首节。无标志时保留 4+4、并发 16 和原题号分片，外评按单引擎执行。重排训练题会影响 Dropout，禁用于严等价对照。窗口 B 的 [准入机制](docs/integration/runtime-efficiency/DESIGN.md) 保持默认关闭。
+
+### 选择 S0、S3 或 Hybrid
+
+在 [统一候选入口](SERVER_OPERATIONS.md#统一候选的显式入口) 所需的环境和只读资产已配置后，以下 Bash 示例预览 Vast 上的 M1 Hybrid 计划。每次只选一种调度，使用新的运行身份、训练目录和镜像目录。S0 用空数组，S3 只去掉 `--hybrid`。
+
+```bash
+schedule=(--hybrid --placement weighted --rollout-order length)
+common=(--platform vast --method m1 --suite level1 --wave 16 --telemetry
+        --run "$RUN" --instance "$INSTANCE" --generation "$GEN" --through 4)
+CUDA_VISIBLE_DEVICES='' ./kbatctl candidate plan "${common[@]}" "${schedule[@]}"
+```
+
+获准后在八张独占设备上沿用同一计划执行。S0 省略 `--ack-dropout-drift`。I 系列另需 `--isd-layer` 和对应的封存历史，详见[启动检查](SERVER_OPERATIONS.md#启动检查)。
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate train \
+  "${common[@]}" "${schedule[@]}" --ack-dropout-drift --history "$HISTORY" \
+  --store "$LIVE" --backup "$PUB" --ledger "$LEDGER" \
+  --timeout-seconds "$SECONDS_LIMIT" --execute
+```
+
+Hybrid 在相同八卡间切换生成和训练，依赖 vLLM 0.8.4 V1 的 KV 显存管理接口。训练分片和生成顺序会影响随机流及采样轨迹。续训必须保持原源码、拓扑与调度。八卡短测覆盖 M1 连续训练和恢复、I-SDPO-KBAT 封存首批更新，尚未验证 64 批稳定性或 I 系列后续在线批次。
 
 **原静态候选**　正式后端和原有锁不变。独立 [scientific.py](scripts/scientific.py) 可预览五法身份，并对两版 I-SDPO 执行一个合成 CPU 批次。候选未接入正式调度、旧检查点或 GPU。命令及前提见[运行手册](docs/OPERATIONS_GUIDE.md)。
 

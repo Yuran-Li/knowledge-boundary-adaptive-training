@@ -154,7 +154,7 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 
 更改调度需新运行身份。恢复时沿用原选项与源码。不同运行时身份不能直接拼接轨迹或作为同一执行条件的配对科研结果。`--telemetry` 记录 `placement_compute`、`placement`、`rollout_order`、`rollout_priority` 等启用项，可用于核对分配和耗时。
 
-#### 同卡 Hybrid 8+8（功能分支）
+#### 同卡 Hybrid 8+8（显式启用）
 
 在 S3 的 plan 和 train 选项中增加 `--hybrid`。训练示例为 `--hybrid --placement weighted --rollout-order length --ack-dropout-drift --telemetry`。省略 `--rollout-order length` 可保持原始队列顺序。八个引擎按槽号模 8 分发，八个训练 rank 按整题负载分配，空分片仍参与屏障。冻结配方不变，实际拓扑以运行身份为准。跨拓扑续训不受支持。旧轨迹按原源码和原调度恢复，Lab 核验八流备份时也必须使用支持该拓扑的版本。
 
