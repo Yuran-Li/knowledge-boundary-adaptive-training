@@ -12,12 +12,26 @@ from .state import parameters
 
 class Update:
     def __init__(
-        self, recipe, plan, net, opt, state, route, tags, lp, sources, buffer=None
+        self,
+        recipe,
+        plan,
+        net,
+        opt,
+        state,
+        route,
+        tags,
+        lp,
+        sources,
+        buffer=None,
+        *,
+        width=None
     ):
         self.recipe, self.cfg = recipe, plan["recipe"]
         self.net, self.opt, self.state = net, opt, state
         self.route, self.tags, self.lp, self.sources = route, tags, lp, sources
-        self.parts = route.partitions(self.cfg["train_devices"])
+        self.parts = route.partitions(
+            self.cfg["train_devices"] if width is None else width
+        )
         self.ps = parameters(net)
         self.stops = plan["model_config"]["eval"]["engine"]["eos"]
         self.policy = strategy(recipe)
@@ -106,5 +120,5 @@ class Update:
             if self.policy.ema
             else dict(N=len({r["j"] // 8 for r in rows}), **report)
         )
-        self.rows=rows
+        self.rows = rows
         return report, reduced

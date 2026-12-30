@@ -47,7 +47,7 @@ class Routing:
 
     def partitions(self, width):
         # Preserve question-local slots, including empty ranks.
-        check(width in (1, 2, 4), "logical rank count")
+        check(width in (1, 2, 4, 8), "logical rank count")
         return [
             [job for job in self.jobs if job[0] // 8 % width == i] for i in range(width)
         ]

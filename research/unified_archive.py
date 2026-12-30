@@ -53,6 +53,7 @@ def summary(c, d, key):
 def checkpoint(path, rec):
     import zipfile, torch
     from src.kbat.orchestration.state import checksum
+    from src.kbat.unified.state import logical_width
 
     with zipfile.ZipFile(j.file(path)) as z:
         entries = z.infolist()
@@ -69,7 +70,7 @@ def checkpoint(path, rec):
         and pkt["version"] == rec["version"]
         and checksum(pkt) == rec["state"]
         and digest(pkt["transaction"]) == rec["transaction"]
-        and len(pkt["rng"]["logical"]) == 4
+        and len(pkt["rng"]["logical"]) == logical_width(rec["identity"]["runtime"])
         and pkt["optimizer_updates"] == sum(bool(row["N"]) for row in pkt["history"])
         and (pkt["ema"] is not None) == rec["identity"]["method"].startswith("isdpo"),
         "unverified checkpoint contents",

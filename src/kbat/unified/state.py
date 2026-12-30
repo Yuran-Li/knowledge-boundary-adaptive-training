@@ -46,8 +46,21 @@ def parameters(net):
     return [p for p in net.parameters() if p.requires_grad]
 
 
-def cpu_streams():
-    return [torch.Generator().manual_seed(42 + i).get_state() for i in range(4)]
+def logical_width(runtime):
+    if "hybrid" in runtime:
+        check(
+            runtime["hybrid"] == "resident-kv-v1"
+            and runtime["train"] == runtime["rollout"] == runtime["logical"] == 8
+            and runtime["placement"] == "weighted",
+            "invalid hybrid topology",
+        )
+        return 8
+    check(runtime.get("logical", 4) == 4, "legacy topology")
+    return 4
+
+
+def cpu_streams(width=4):
+    return [torch.Generator().manual_seed(42 + i).get_state() for i in range(width)]
 
 
 @dataclass
@@ -72,6 +85,7 @@ class State:
         )
 
     def capture(self, net, opt, cfg, identity, transaction):
+        check(len(self.streams) == logical_width(identity["runtime"]), "rank RNG count")
         npstate = np.random.get_state()
         check(self.version == fingerprint(flat(parameters(net))), "student changed")
         return dict(
@@ -143,7 +157,10 @@ class State:
             "EMA",
         )
         rng = pkt["rng"]
-        check(len(rng["logical"]) == 4, "logical RNG")
+        check(
+            len(rng["logical"]) == logical_width(pkt["identity"]["runtime"]),
+            "logical RNG",
+        )
         check(
             all(
                 isinstance(t, torch.Tensor)

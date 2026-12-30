@@ -82,8 +82,9 @@ def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
     tags = receipt["rewards"]
     route = tm.call("router", Routing.bind, recipe, pairs, delivery.answers, tags)
     route.verify(receipt)
+    width = svc.profile.get("logical", cfg["train_devices"])
     lp, sources = inputs.old_probabilities(
-        route.jobs, items, delivery, step, svc.prefill
+        route.jobs, items, delivery, step, svc.prefill, width=width
     )
     lp_files = svc.record_probabilities(items, delivery, lp, sources)
     op = Update(
@@ -97,6 +98,7 @@ def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
         lp,
         sources,
         svc.buffer,
+        width=width,
     )
     policy = svc.profile.get("placement", "original")
     if policy != "original":

@@ -22,7 +22,7 @@ class Offline(Simulation):
     def build(self, plan, recipe):
         super().__init__(recipe, plan)
         self.events = []
-        self.streams = cpu_streams()
+        self.streams = cpu_streams(self.profile["logical"])
         return ToyStudent()
 
     def sync(self, step, version, net):
