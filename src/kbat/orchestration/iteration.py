@@ -26,6 +26,8 @@ def consume(
     """Use a prevalidated order/roster supplied by the data adapter. No training loop."""
     recipe = Recipe.resolve(plan)
     check(recipe.method in I_METHODS, "candidate method")
+    expected = identity(recipe, source)
+    cursor.bind(expected, net)
     cfg = plan["recipe"]
     step, version = cursor.consumed + 1, cursor.version
     check(batch["step"] == step and len(batch["index"]) == 16, "batch order")
@@ -80,5 +82,5 @@ def consume(
         execute=execute,
         acknowledge=runtime.acknowledge,
     )
-    runtime.commit(cursor.snapshot(identity(recipe, source), net, opt, cfg), gate)
+    runtime.commit(cursor.snapshot(expected, net, opt, cfg), gate)
     return gate

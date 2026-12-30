@@ -48,15 +48,47 @@ class Cursor:
     updates: int = 0
     history: list = field(default_factory=list)
 
+    binding: dict | None = None
+    initial: torch.Tensor | None = None
+
+    def bind(self, expected, student):
+        check(
+            expected["backend"] == STATIC and self.binding in (None, expected),
+            "live backend/method/source",
+        )
+        params = [p for p in student.parameters() if p.requires_grad]
+        check(params and all(p.device.type == "cpu" for p in params), "CPU adapter")
+        vector = torch.cat([p.detach().flatten() for p in params])
+        check(self.version == digest(vector.numpy().tobytes()), "student version")
+        check(
+            self.ema.shape == vector.shape
+            and not self.ema.requires_grad
+            and all(
+                self.ema.untyped_storage().data_ptr() != p.untyped_storage().data_ptr()
+                for p in params
+            ),
+            "independent EMA",
+        )
+        if self.binding is None:
+            check(
+                self.consumed == self.updates == 0 and torch.equal(vector, self.ema),
+                "initial EMA",
+            )
+            self.initial = vector
+            self.binding = expected.copy()
+
     @property
     def consumed(self):
         return len(self.history)
 
     def snapshot(self, identity, student, opt, cfg):
-        check(identity["backend"] == STATIC, "backend")
+        self.bind(identity, student)
+        check(identity["method_id"] == cfg["method_id"], "method config")
         state = copy.deepcopy(
             dict(
                 identity=identity,
+                initial=self.initial,
+                recipe_sha=digest(cfg),
                 student=student.state_dict(),
                 ema=self.ema,
                 optimizer=opt.state_dict(),
@@ -78,7 +110,10 @@ class Cursor:
         )
         state = packet["state"]
         check(
-            expected["backend"] == STATIC and state["identity"] == expected,
+            expected["backend"] == STATIC
+            and state["identity"] == expected
+            and expected["method_id"] == cfg["method_id"]
+            and state["recipe_sha"] == digest(cfg),
             "backend/method/source identity",
         )
         check(checksum(state) == packet["checksum"], "checkpoint drift")
@@ -100,12 +135,25 @@ class Cursor:
             == sum(p.numel() for p in student.parameters() if p.requires_grad),
             "EMA shape",
         )
+        moments = s["optimizer"]["state"]
+        names = [k for k, p in student.named_parameters() if p.requires_grad]
+        check(
+            len(moments) == (len(names) if u else 0)
+            and all(v["step"].item() == u for v in moments.values()),
+            "optimizer steps",
+        )
+        vector = torch.cat([s["student"][k].flatten() for k in names])
+        check(
+            digest(vector.numpy().tobytes()) == s["version"]
+            and s["initial"].shape == s["ema"].shape == vector.shape,
+            "student version",
+        )
         student.load_state_dict(s["student"], strict=True)
         opt.load_state_dict(s["optimizer"])
         torch.set_rng_state(s["rng"][0])
         np.random.set_state(s["rng"][1])
         random.setstate(s["rng"][2])
-        return cls(s["version"], s["ema"], u, s["history"])
+        return cls(s["version"], s["ema"], u, s["history"], s["identity"], s["initial"])
 
 
 def adamw(params, cfg):

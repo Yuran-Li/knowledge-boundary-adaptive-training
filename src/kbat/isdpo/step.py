@@ -85,15 +85,42 @@ def update(
     )
     if acknowledge is not None:
         check(acknowledge(step, cursor.version, gate) is True, "rank acknowledgement")
-    before = fingerprint(flat(params))
+    before = flat(params)
     if route.jobs:
         opt.step()
         ema_update(ema, flat(params), alpha=cfg["ema_new"])
         cursor.updates += 1
         opt.param_groups[0]["lr"] = schedule(cfg, cursor.updates)["lr"]
-    after = fingerprint(flat(params))
-    check((before != after) == bool(route.jobs), "update failed")
+    current = flat(params)
+    delta = torch.linalg.vector_norm(current - before).item()
+    check(
+        0 <= delta < float("inf") and (delta > 0) == bool(route.jobs), "update failed"
+    )
     if route.jobs:
-        cursor.version = after
+        check(
+            all(
+                opt.state[p]["step"].item() == cursor.updates
+                and opt.state[p]["exp_avg"].dtype
+                == opt.state[p]["exp_avg_sq"].dtype
+                == p.grad.dtype
+                == torch.float32
+                for p in params
+            ),
+            "optimizer state",
+        )
+    check(
+        all(p.grad is None for p in net.parameters() if not p.requires_grad),
+        "frozen parameters",
+    )
+    if cursor.initial is not None:
+        gate.update(
+            ema_after=fingerprint(ema),
+            ema_distance_student=(ema - current).double().norm().item(),
+            ema_distance_initial=(ema - cursor.initial).double().norm().item(),
+            initial_power=0.95 ** gate["updates"],
+        )
+
+    if route.jobs:
+        cursor.version = fingerprint(current)
     cursor.history.append(gate)
     return gate, reduced
