@@ -65,9 +65,37 @@ def cli(w):
 def admission(w):
     import importlib.metadata
 
-    layer = w / "private"
-    write(layer / "stress.py", "mock")
-    write(layer / "protocol.json", dict(commit="private", code={}, pins={}))
+    def layer_at(dest):
+        layer = dest / "runs/research/private"
+        pin = dict(
+            files={"/original/data/a": digest(b"a"), "/original/runs/b": digest(b"b")}
+        )
+        for name in pin["files"]:
+            target = dest / Path(name).relative_to("/original")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(target.name.encode())
+        paths = {n: str(dest / Path(n).relative_to("/original")) for n in pin["files"]}
+        write(layer / "reward_pin.json", pin)
+        write(layer / "reward-paths.json", paths)
+        write(layer / "stress.py", "mock")
+        write(
+            layer / "protocol.json",
+            dict(
+                commit="private",
+                code={},
+                pins={"reward-paths.json": sha(layer / "reward-paths.json")},
+            ),
+        )
+        return layer
+
+    layer = layer_at(w / "private")
+    original = ct.read
+
+    def fixture(path):
+        if path.name == "native-b-v1.json":
+            return dict(pin=sha(layer / "reward_pin.json"))
+        return original(path)
+
     write(w / "runtime/.ready", {})
     a = NS(
         store=w / "one",
@@ -111,7 +139,7 @@ def admission(w):
         effective_cores=16,
         cgroup=[dict(path="/", limit=256 * ct.GIB)],
     )
-    with patch.dict(os.environ), patch(
+    with patch.dict(os.environ), patch.object(ct, "read", side_effect=fixture), patch(
         "src.kbat.baseline.protocol_guard.verify"
     ) as guard, patch.object(
         ct, "hardware", return_value=["card"] * 8
@@ -155,6 +183,10 @@ def admission(w):
         a.store = w / "two"
         a.store.mkdir()
         a.scope["generation"] = "g2"
+        a.isd_layer = layer_at(w / "moved")
+        assert sha(layer / "reward-paths.json") != sha(
+            a.isd_layer / "reward-paths.json"
+        )
         assert (
             run("b")
             and gp.call_count == sd.call_count == 1
@@ -164,10 +196,20 @@ def admission(w):
         print(
             "admit cold/resume/new full gate and private stress 1/0/0, live checks 1/1/1"
         )
+        moved = w / "moved/data/a"
+        moved.write_bytes(b"changed")
+        reject(run, "changed")
+        moved.unlink()
+        moved.symlink_to(w / "private/data/a")
+        reject(run, "linked")
+        moved.unlink()
+        moved.write_bytes(b"a")
+        remap = a.isd_layer / "reward-paths.json"
+        write(remap, read(layer / remap.name))
+        reject(run, "stale")
+        reject(ct.reward_binding, a.isd_layer, {remap.name: sha(remap)})
         files.return_value = {"binaries": "changed"}
-        a.isd_layer = w / "fresh"
-        write(a.isd_layer / "stress.py", "mock")
-        write(a.isd_layer / "protocol.json", read(layer / "protocol.json"))
+        a.isd_layer = layer_at(w / "fresh")
         assert not run("b") and gp.call_count == sd.call_count == 2
         proof = next(p for p in w.glob("model-*.json") if p != proof)
         proof.write_bytes(b"{")
@@ -196,6 +238,68 @@ def admission(w):
         assert gp.call_count == before + len(allocator) and sd.call_count == 2
         print(
             "allocator and workspace changes rechecked once each, unrelated label and resume reused"
+        )
+
+        cfg = core.cfg(core.Q)
+        a.execute = True
+        adapter = w / "adapter"
+        write(adapter / L.WEIGHT, "v1")
+        write(adapter / L.CONFIG, "LoRA")
+        doc = dict(
+            model=core.Q,
+            identity=dict(source="unit", runtime=dict(platform="vast")),
+            engine=cfg["eval"],
+            base=cfg["base"],
+            tokenizer="tok",
+            template="template",
+            adapter_path=str(adapter),
+        )
+
+        def bind():
+            doc["files"] = {k: sha(adapter / k) for k in (L.WEIGHT, L.CONFIG)}
+            doc["weight_id"] = digest(dict(base=doc["base"], adapter=doc["files"]))
+
+        bind()
+
+        def admit():
+            return L.admit_evaluation(a, ledger, doc)
+
+        with patch.object(L, "reserve") as idle:
+            count = gp.call_count
+            for a.eval_gpus in (1, 2):
+                # Neither a training proof nor another width covers this.
+                prior = set(a.ledger.glob("model-*.json"))
+                assert not admit()
+                active_tickets = set(a.ledger.glob("model-*.json")) - prior
+                assert admit()
+            assert gp.call_count == count + 2 and idle.call_count == 2
+            idle.assert_called_with(8)
+            a.store = w / "eval-moved"
+            a.store.mkdir()
+            assert admit()
+            # Identify the ticket by its exact CPU-observed creation, not mtime.
+            (current,) = active_tickets
+            record = read(current)
+            record["body"]["proofs"][0]["signature"] = "unrelated"
+            record["sha"] = digest(record["body"])
+            write(current, record)
+            assert not admit() and admit()
+            idle.side_effect = ValueError("busy")
+            reject(admit)
+            idle.side_effect = None
+            write(adapter / L.WEIGHT, "v2")
+            reject(admit)
+            bind()
+            assert not admit() and admit()
+            with patch.dict(doc, engine={}):
+                reject(admit)
+            a.fresh_compile_cache = True
+            assert not admit()
+            a.fresh_compile_cache = False
+            with patch.object(ct, "hardware", return_value=["foreign"] * 8):
+                reject(admit)
+        print(
+            "evaluation tickets separated by width and Student; busy, adapter, engine, hardware drift rejected"
         )
 
 
@@ -272,6 +376,35 @@ def transfer(w):
     print(
         "N2 verified 2 vs pending 1, old writer rejected, explicit loss recovery 2 -> 3"
     )
+
+
+def schedulers(w):
+    from src.kbat.evaluation import runner
+
+    cache = NS(path=w / "cache.db")
+    doc = dict(engine={"key": "e"})
+    jobs = [("k", dict(cap=8192))]
+    for width in (1, 2):
+        seen = []
+
+        def gate():
+            seen.append("gate")
+
+        def stop(*args):
+            seen.append("single" if width == 1 else "multi")
+            raise OSError("before CUDA")
+
+        with patch.dict(
+            os.environ, CUDA_VISIBLE_DEVICES="0,1,2,3,4,5,6,7"
+        ), patch.object(runner, "generate", side_effect=stop) as single, patch.object(
+            dynamic, "reserve", side_effect=stop
+        ) as multi:
+            reject(dynamic.dispatch, cache, doc, jobs, width, gate)
+            assert seen == ["gate", "single" if width == 1 else "multi"]
+            assert single.called == (width == 1) and multi.called == (width == 2)
+            assert os.environ["CUDA_VISIBLE_DEVICES"] == ("0" if width == 1 else "0,1")
+            if width == 1:
+                assert single.call_args.args[2] == [("k", doc["engine"], jobs[0][1])]
 
 
 def requests(w):
@@ -404,7 +537,7 @@ def archive(w):
 
 if __name__ == "__main__":
     assert __debug__ and os.environ["CUDA_VISIBLE_DEVICES"] == ""
-    for fn in (admission, requests, capacity, transfer, archive, cli):
+    for fn in (admission, schedulers, requests, capacity, transfer, archive, cli):
         with tempfile.TemporaryDirectory() as folder:
             fn(Path(folder))
     assert not torch.cuda.is_initialized()
