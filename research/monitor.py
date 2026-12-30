@@ -20,7 +20,8 @@ def capacity(path, remaining, observed, reserve):
     )
 
 
-def server(job, store, reserve):
+def server(job, store, reserve, publication=None):
+    export = None
     if job:
         job = j.direct(job)
         o = j.get(job / "launch.json")
@@ -68,11 +69,34 @@ def server(job, store, reserve):
             and digest(j.get(data / f"step-{exported:03}/commit.json")) == m["head"],
             "invalid recovery head",
         )
+        if publication:
+            export = j.direct(publication)
+            doc = j.get(export / "index.json")
+            index = doc["manifest"]
+            check(
+                index["identity"] == m["identity"]
+                and index["generation"] <= exported
+                and doc["seal"] == digest([index, doc["files"]]),
+                "unrelated publication",
+            )
         live = dict(
+            published=index["generation"] if publication else None,
             state="HANDOFF" if (data / "model.json").exists() else "CHECKPOINT",
             pause_requested=(data / "PAUSE").exists(),
         )
-    sizes = [j.file(p).stat().st_size for p in files]
+    sizes = []
+    for path in files:
+        step = int(path.stem[-3:] if job else path.parent.name[-3:])
+        adapter = data / "online" / f"step-{step+1:03}" / "adapter_model.safetensors"
+        sizes.append(
+            j.file(path).stat().st_size
+            + (j.file(adapter).stat().st_size if adapter.exists() else 0)
+        )
+    same = export is not None and export.stat().st_dev == data.stat().st_dev
+    estimate = capacity(data, max(0, 64 - n) * (2 if same else 1), sizes, reserve)
+    estimate.update(same_device_export=same, observed_bytes=max(sizes, default=None))
+    if export and not same:
+        live["export_capacity"] = capacity(export, max(0, 64 - n), sizes, reserve)
     return dict(
         at=time.time(),
         run=run,
@@ -80,19 +104,27 @@ def server(job, store, reserve):
         native=bool(job),
         committed=n,
         exported=exported,
-        capacity=capacity(data, 64 - n, sizes, reserve),
+        capacity=estimate,
         **live,
     )
 
 
 def sample(a):
-    host = server(a.job, a.store, a.reserve_gib << 30) if a.job or a.store else None
+    host = (
+        server(a.job, a.store, a.reserve_gib << 30, a.publication)
+        if a.job or a.store
+        else None
+    )
     alerts = []
     report = dict(at=time.time(), alerts=alerts)
     if host:
         report["server"] = host
         if host["capacity"]["low"]:
             alerts.append("LOCAL_SPACE_RISK")
+        if host.get("export_capacity", {}).get("low"):
+            alerts.append("EXPORT_SPACE_RISK")
+        if host.get("published") is not None and host["published"] < host["committed"]:
+            alerts.append("PUBLICATION_BEHIND")
         if host.get("export_error"):
             alerts.append("EXPORT_ERROR")
         if host.get("heartbeat") and time.time() - host["heartbeat"] > 180:
@@ -156,12 +188,16 @@ def main():
     which.add_argument("--job", type=Path)
     which.add_argument("--store", type=Path)
     p.add_argument("--config", type=Path)
+    p.add_argument("--publication", type=Path)
     p.add_argument("--follow", action="store_true")
     p.add_argument("--interval", type=int, default=60)
     p.add_argument("--reserve-gib", type=int, default=64)
     a = p.parse_args()
     check(
-        a.interval >= 1 and a.reserve_gib >= 0 and (a.job or a.store or a.config),
+        a.interval >= 1
+        and a.reserve_gib >= 0
+        and (not a.publication or a.store)
+        and (a.job or a.store or a.config),
         "observation source and bounds required",
     )
     while True:

@@ -126,15 +126,25 @@ def pause(root, run, source):
 def resume_prefix(args, ident):
     """Reconcile an already reached training prefix before starting any device."""
     root = args.store
-    if not any(root.glob("step-*")):
+    steps = sorted(root.glob("step-*"))
+    if not steps:
         check(not (root / "recovery.json").exists(), "missing checkpoint")
+        return None
+    if len(steps) < args.through:
+        # Check the tip before admission. The controller authenticates the entire
+        # prefix once under its writer lock before restoring or consuming data.
+        tip = read(steps[-1] / "commit.json")
+        check(
+            tip["identity"] == ident
+            and tip["cursor"] == len(steps)
+            and sha(steps[-1] / "state.pt") == tip["sha"],
+            "damaged resume tip",
+        )
         return None
     device = Device(args, [], args.isd_layer, profile(args))
     with Journal(root, ident) as log:
         pkt = log.load(True, device.verify_evidence)
         check(log.n <= args.through, "cursor past requested end")
-        if log.n < args.through:
-            return None
         # No training to schedule. A missing 4K diagnostic or handoff needs
         # the normal finish path; never label an incomplete prefix complete.
         if any(

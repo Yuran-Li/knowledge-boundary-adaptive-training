@@ -169,7 +169,7 @@ def status(d, c=None):
     if m and m["phase"] == "archived":
         try:
             if unified:
-                archive.verify(c, d, key)
+                archive.verify(c, d, key, deep=False)
             else:
                 j.verify(d, key, s["identity"], deep=False)
         except Exception:

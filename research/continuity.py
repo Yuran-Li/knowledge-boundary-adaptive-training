@@ -247,6 +247,16 @@ def same_instance(a):
         and not tip["inflight"],
         "unresolved or newer native work",
     )
+    data, _ = bridge.locations(opts)
+    n = state["batches"]
+    commit = j.get(data / f"commit-{n:03}.json")
+    check(
+        commit["step"] == n
+        and commit["file"] == f"state-{n:03}.pt"
+        and j.sha(data / commit["file"]) == commit["sha"]
+        and commit["version"] == tip["version"],
+        "damaged or divergent native head",
+    )
     if a.write:
         check(
             a.dest and not j.direct(a.dest).is_relative_to(a.job),

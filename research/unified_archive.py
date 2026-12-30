@@ -50,7 +50,33 @@ def summary(c, d, key):
     return dict(batch=doc["manifest"]["generation"], phase=doc["phase"])
 
 
-def verify(c, d, key, known=()):
+def checkpoint(path, rec):
+    import zipfile, torch
+    from src.kbat.orchestration.state import checksum
+
+    with zipfile.ZipFile(j.file(path)) as z:
+        entries = z.infolist()
+        check(
+            len(entries) < 10000
+            and sum(v.file_size for v in entries) <= j.MAX
+            and all(v.compress_type == zipfile.ZIP_STORED for v in entries),
+            "unexpected checkpoint container",
+        )
+    pkt = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    check(
+        pkt["identity"] == rec["identity"]
+        and pkt["cursor"] == rec["cursor"]
+        and pkt["version"] == rec["version"]
+        and checksum(pkt) == rec["state"]
+        and digest(pkt["transaction"]) == rec["transaction"]
+        and len(pkt["rng"]["logical"]) == 4
+        and pkt["optimizer_updates"] == sum(bool(row["N"]) for row in pkt["history"])
+        and (pkt["ema"] is not None) == rec["identity"]["method"].startswith("isdpo"),
+        "unverified checkpoint contents",
+    )
+
+
+def verify(c, d, key, known=(), *, deep=True):
     doc = index(c, d, key)
     m, files = doc["manifest"], doc["files"]
     for h, size in doc["sizes"].items():
@@ -82,6 +108,8 @@ def verify(c, d, key, known=()):
             and tx["after"] == rec["version"],
             "transaction chain",
         )
+        if deep and rec["sha"] not in known:
+            checkpoint(j.obj(d, rec["sha"]), rec)
         parent = digest(rec)
         if live:
             for k, field in (
@@ -95,8 +123,23 @@ def verify(c, d, key, known=()):
                 check(digest(read(f"{k}-{i:03}.json")) == tx[field], "online receipt")
             folder = f"online/step-{i:03}/"
             bound = read(f"bound-{i:03}.json")
+            graded = read(f"graded-{i:03}.json")
             check(
-                len(set(bound["keys"])) == 128
+                graded["request"] == tx["request"]
+                and graded["auto"] == files[f"auto-{i:03}.json"],
+                "score evidence",
+            )
+            if doc["phase"] == "archived":
+                diagnostic = read(f"graded-4k-{i:03}.json")
+                check(
+                    diagnostic["request"] == tx["request"]
+                    and diagnostic["auto"] == files[f"auto-4k-{i:03}.json"],
+                    "4K evidence",
+                )
+            check(
+                len(bound["keys"]) == len(set(bound["keys"])) == 128
+                and folder + "adapter_config.json" in files
+                and f"online/step-{i+1:03}/adapter_config.json" in files
                 and files[folder + "adapter_model.safetensors"] == bound["adapter"]
                 and all(folder + k + ".json" in files for k in bound["keys"])
                 and all(
@@ -106,6 +149,19 @@ def verify(c, d, key, known=()):
                 == tx["adapter"],
                 "online recovery coverage",
             )
+            if deep and rec["sha"] not in known:
+                answers = []
+                for k in bound["keys"]:
+                    sample = read(folder + k + ".json")
+                    r = sample["record"]
+                    check(
+                        digest(r) == sample["sha"]
+                        and r["key"] == k
+                        and r["adapter_sha"] == bound["adapter"],
+                        "sample identity",
+                    )
+                    answers.append(r["token_ids"])
+                check(digest(answers) == tx["answers"], "answer coverage")
     check(parent == m["head"], "wrong checkpoint head")
     if doc["phase"] in ("trained", "archived"):
         model = read("model.json")
