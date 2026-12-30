@@ -190,6 +190,74 @@ def stress(x, method, platform):
     return x / "worktree/src/kbat/rawprob.py"
 
 
+def wait_for_stress_release(report):
+    """Drain only the just-finished probe. reserve() still owns admission and locks."""
+    import time
+    from ..devices import candidates
+
+    ids = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
+    owners = {i: {str(report["table"][i]["pid"])} for i in ids}
+    ext = report["external_engine"]
+    owners[str(ext["device"])].add(str(ext["pid"]))
+
+    def query(fields):
+        output = subprocess.check_output(
+            ["nvidia-smi", "--query-" + fields, "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=3,
+        )
+        return [
+            [s.strip() for s in row.split(",")]
+            for row in output.splitlines()
+            if row.strip()
+        ]
+
+    # A process may already be gone while NVML still reports its allocation
+    # or a nonzero utilization sample. A foreign PID is never a retry reason.
+    deadline = time.monotonic() + 15
+    for attempt in range(31):
+        info = query(
+            "gpu=index,uuid,memory.used,memory.total,memory.free,utilization.gpu"
+        )
+        apps = query("compute-apps=gpu_uuid,pid")
+        ok = candidates(info, apps, os.environ)
+        cards = {row[0]: row for row in info}
+        pending = []
+        for i in ids:
+            check(i in cards, f"GPU {i}: missing after stress")
+            _, uid, used, total, free, util = cards[i]
+            check(uid == report["driver"][i]["uuid"], f"GPU {i}: identity changed")
+            if i in ok:
+                continue
+            pids = {pid for gpu, pid in apps if gpu == uid}
+            detail = (
+                f"GPU {i}: used={used}/{total} MiB free={free} MiB "
+                f"util={util}% PIDs={sorted(pids) or 'none'}"
+            )
+            check(not pids - owners[i], detail + " external or unknown process")
+            check(
+                all(x.isdigit() for x in (used, total, free, util)),
+                detail + " invalid sample",
+            )
+            reasons = []
+            if pids:
+                reasons.append("stress process still visible")
+            if util != "0":
+                reasons.append("nonzero utilization")
+            if int(free) < 0.82 * int(total) + 4096:
+                reasons.append("insufficient free memory")
+            check(reasons, detail + " assignment rejected")
+            pending.append(detail + " " + ", ".join(reasons))
+        if not pending:
+            return
+        remaining = deadline - time.monotonic()
+        check(
+            remaining > 0 and attempt < 30,
+            "GPU release timeout after stress: " + " | ".join(pending),
+        )
+        time.sleep(min(0.5, remaining))
+
+
 def pause(root, run, source):
     """An explicit request is observed only between durable batches."""
     local_volume(root)
@@ -545,6 +613,12 @@ def train(args, source):
                         reused=reused,
                         run=False,
                         cursor=log.n,
+                    )
+                if spec["stress"] and not reused:
+                    tm.call(
+                        "stress_release",
+                        wait_for_stress_release,
+                        read(args.isd_layer / "PREFLIGHT.json"),
                     )
                 with reserve(8) as cards, tm.monitor(cards), ThreadPoolExecutor(
                     1

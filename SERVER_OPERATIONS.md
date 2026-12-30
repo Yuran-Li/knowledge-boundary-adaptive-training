@@ -164,6 +164,8 @@ Hybrid wave16 的 I 系列可复用同一提交、同一环境和引擎配置已
 
 #### 启动检查
 
+I 系列在本次启动刚完成压力测试时，进入训练前最多等待 15 秒让测试进程释放 GPU，每隔 0.5 秒复查，最多重试 30 次。仅等待刚结束的测试回执所列进程或无进程时的显存和利用率残留。外部或未知 PID、设备身份变化立即拒绝。超时按卡报告占用、PID 与原因。原有设备锁和两次空闲检查仍须通过。命中完整准入凭据时不额外等待，等待阶段不会重跑预检。
+
 1. 首次部署核验包、资产、内存、设备、NCCL 和运行环境。部署硬件验收命令独立于候选训练。以 --offline-preflight 代替 --execute 可以在无设备时预留新 run、验证本地身份和空间。随后必须沿用原参数并加 --resume。设备授权允许时用 --execute --preflight-only 在实际模型准入后停止。
 2. [launch.admit](src/kbat/unified/launch.py) 仅在缺少可信兼容回执、环境或相关配置变化、显式重建编译缓存时执行完整模型检查。默认 wave16 执行一次基线 gate，I 系列额外执行一次冻结 stress。I 需要 --history 指向冷恢复目录 stage0c/isdpo/reference，--isd-layer 指向按当前源码构建的私有协议目录。重做检查时需提供无旧 PREFLIGHT 的合格层。命中时仍校验层源码，跳过两项压力测试及其外评引擎。保留旧损坏缓存，核清未决请求后显式传 --fresh-compile-cache 生成独立命名空间，禁止自动重发生成。
 3. 每次实际启动仍核对设备 UUID、驱动、型号、可见卡、内存、共享内存、资源配额、包和模型内容、科研输入及锁。当前启动环境和二进制摘要影响兼容性。冻结版 PyTorch 的 `PYTORCH_CUDA_ALLOC_CONF`、`PYTORCH_NO_CUDA_MEMORY_CACHING`、`PYTORCH_NO_HIP_MEMORY_CACHING`、`CUBLAS_WORKSPACE_CONFIG` 和 `CUDNN_FRONTEND_ATTN_DP_WORKSPACE_LIMIT` 均纳入模型回执身份。相关值变化后须有匹配证据，不能沿用旧环境回执。旧硬件入口的 24 小时窗口不用于模型压力测试复用。正常设备变化不能在原轨迹上静默接续。
