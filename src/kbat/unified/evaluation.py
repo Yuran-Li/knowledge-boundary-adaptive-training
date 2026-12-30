@@ -83,3 +83,76 @@ def requests(model, compiled=None):
         "suite coverage",
     )
     return tasks
+
+
+def finalize(root, model, head):
+    """Verify both participants before adding either. handoff.json commits the pair."""
+    from .state import publish
+    from ..common import read, local, js
+    import json
+
+    pair = [
+        (local(root, "model.json"), json.loads(js(model))),
+        (local(root, "handoff.json"), dict(model=digest(model), head=head)),
+    ]
+    for path, expected in pair:
+        check(
+            not path.exists() or read(path) == expected, "conflicting terminal evidence"
+        )
+    for path, expected in pair:
+        if not path.exists():
+            publish(path, expected)
+
+
+def cached(root, key):
+    """Read a complete two-budget slot without mutating the checkout's shared SQLite."""
+    from ..common import local, read
+    import orjson
+
+    f = local(root, "evaluation/cache/" + key + ".json")
+    if not f.exists():
+        return None
+    doc = read(f)
+    body = doc["body"]
+    check(doc["sha"] == digest(body) and body["key"] == key, "cache capsule")
+    raw = body["content"].encode()
+    answer = orjson.loads(raw)
+    from ..evaluation.protocol import validate
+
+    validate(answer, 8192)
+    pair = {}
+    check(len(body["scores"]) == 2, "duplicate cached view")
+    for item in body["scores"]:
+        row = item["row"]
+        cap = row["budget"]
+        check(
+            row["key"] == key
+            and row["output"] == digest(raw)
+            and row["ids_sha"] == digest(answer["token_ids"][:cap])
+            and row["score_key"] == item["identity"]
+            and item["checksum"] == digest(row),
+            "cached view identity",
+        )
+        pair[cap] = item
+    check(set(pair) == {4096, 8192}, "incomplete cached views")
+    return pair
+
+
+def save_slot(root, key, content, pair):
+    from ..common import local
+    from .device import immutable
+
+    body = dict(
+        key=key, content=content.decode(), scores=[pair[c] for c in (4096, 8192)]
+    )
+    dest = local(root, "evaluation/cache/" + key + ".json")
+    immutable(dest, dict(body=body, sha=digest(body)))
+    return digest(body)
+
+
+def cache_root(root, keys):
+    from ..common import read, local
+
+    return digest(
+        [read(local(root, "evaluation/cache/" + k + ".json"))["sha"] for k in keys]
+    )

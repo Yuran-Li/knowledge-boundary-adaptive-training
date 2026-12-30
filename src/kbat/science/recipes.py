@@ -90,6 +90,27 @@ class Recipe:
             ),
         )
 
+    def validate_strategy(self):
+        expected = {
+            "grpo": "GRPO-only",
+            "m1": "M1",
+            "m1-f": "M1-F",
+            ORIGINAL_I: "I-SDPO",
+            MATCHED_I: "I-SDPO",
+        }.get(self.method)
+        check(
+            expected
+            and self.policy == expected
+            and self.zero in ("SKIP_ZERO", "OPSD", "SDPO")
+            and (self.zero, self.direction) == POLICIES[expected][:2]
+            and self.mixed == (ORIGINAL if self.method == ORIGINAL_I else STANDARD)
+            and self.teacher
+            == {"SKIP_ZERO": "none", "OPSD": "B0+solution", "SDPO": "EMA+solution"}[
+                self.zero
+            ],
+            "unregistered training strategy",
+        )
+
     def route(self, rewards):
         tags = tuple(map(str, rewards))
         # Matched Mixed uses standard GRPO. Only eight explicit failures can distil.

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-import json, os, random, tempfile, fcntl
+import json, os, random, tempfile, fcntl, shutil
 import numpy as np
 import torch
 from ..common import check, sha, read, digest, js
@@ -100,16 +100,8 @@ class State:
             transaction=transaction,
         )
 
-    @classmethod
-    def restore(cls, pkt, expected, net, opt, cfg, sd):
-        check(
-            pkt["identity"] == expected
-            and expected["source_backend"]
-            == expected["target_backend"]
-            == expected["backend_identity"]
-            == ("unified_cuda/1" if parameters(net)[0].is_cuda else BACKEND),
-            "backend or identity",
-        )
+    @staticmethod
+    def validate(pkt, cfg, sd):
         n, u = pkt["cursor"], pkt["optimizer_updates"]
         check(
             0 < n <= 64
@@ -131,17 +123,11 @@ class State:
         )
         moments = pkt["optimizer"]["state"]
         check(
-            len(moments) == (len(parameters(net)) if u else 0)
+            len(moments) == (len(pkt["student"]) if u else 0)
             and all(x["step"].item() == u for x in moments.values()),
             "moments",
         )
-        vec = torch.cat(
-            [
-                pkt["student"][k].flatten()
-                for k, p in net.named_parameters()
-                if p.requires_grad
-            ]
-        )
+        vec = torch.cat([pkt["student"][k].flatten() for k in pkt["student"]])
         check(
             fingerprint(vec) == pkt["version"] and torch.isfinite(vec).all(), "student"
         )
@@ -158,8 +144,41 @@ class State:
         )
         rng = pkt["rng"]
         check(len(rng["logical"]) == 4, "logical RNG")
+        check(
+            all(
+                isinstance(t, torch.Tensor)
+                and t.dtype == torch.uint8
+                and t.ndim == 1
+                and t.numel() > 0
+                for t in [rng["cpu"], *rng["logical"]]
+            ),
+            "RNG format",
+        )
+        if u:
+            for i, student in enumerate(pkt["student"].values()):
+                for field in ("exp_avg", "exp_avg_sq"):
+                    val = moments[i][field]
+                    check(
+                        val.shape == student.shape
+                        and val.dtype == student.dtype
+                        and torch.isfinite(val).all(),
+                        "optimizer slot",
+                    )
+        return n, u, e, rng
+
+    @classmethod
+    def restore(cls, pkt, expected, net, opt, cfg, sd):
+        check(
+            pkt["identity"] == expected
+            and expected["source_backend"]
+            == expected["target_backend"]
+            == expected["backend_identity"]
+            == ("unified_cuda/1" if parameters(net)[0].is_cuda else BACKEND),
+            "backend or identity",
+        )
+        n, u, e, rng = cls.validate(pkt, cfg, sd)
         names = {k: p for k, p in net.named_parameters() if p.requires_grad}
-        check(names.keys() == pkt["student"].keys(), "LoRA keys")
+        check(list(names) == list(pkt["student"]), "LoRA keys")
         with torch.no_grad():
             for k, p in names.items():
                 v = pkt["student"][k]
@@ -183,12 +202,18 @@ def sync(path):
 
 
 def publish(path, data):
+    if path.exists() and read(path) == data:
+        return
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        f.write(js(data).encode())
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(f.name, path)
-    sync(path.parent)
+        temp = Path(f.name)
+        try:
+            f.write(js(data).encode())
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(temp, path)
+            sync(path.parent)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 class Journal:
@@ -222,23 +247,27 @@ class Journal:
             "noncontiguous transaction",
         )
         d = Path(tempfile.mkdtemp(prefix=".pending-", dir=self.root))
-        path = d / "state.pt"
-        torch.save(pkt, path)
-        sync(path)
-        rec = dict(
-            identity=self.ident,
-            cursor=n,
-            parent=self.parent,
-            sha=sha(path),
-            version=pkt["version"],
-            transaction=digest(pkt["transaction"]),
-            evidence=pkt["transaction"],
-            state=checksum(pkt),
-        )
-        if self.replay:
-            self.verify_replay(rec)
-        publish(d / "commit.json", rec)
-        os.rename(d, self.root / f"step-{n:03}")
+        try:
+            path = d / "state.pt"
+            torch.save(pkt, path)
+            sync(path)
+            rec = dict(
+                identity=self.ident,
+                cursor=n,
+                parent=self.parent,
+                sha=sha(path),
+                version=pkt["version"],
+                transaction=digest(pkt["transaction"]),
+                evidence=pkt["transaction"],
+                state=checksum(pkt),
+            )
+            if self.replay:
+                self.verify_replay(rec)
+            publish(d / "commit.json", rec)
+            os.rename(d, self.root / f"step-{n:03}")
+        finally:
+            if d.exists():
+                shutil.rmtree(d)
         sync(self.root)
         self.n, self.parent = n, digest(rec)
         self.replay = None
@@ -319,9 +348,10 @@ class Journal:
                 check(last["head"] == self.parent, "recovery mismatch")
         if self.replay and verify:
             verify(n + 1, self.replay["record"]["evidence"])
-        pkt = torch.load(path, map_location="cpu", weights_only=True)
+        pkt = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
         check(
-            pkt["cursor"] == n
+            pkt["identity"] == self.ident
+            and pkt["cursor"] == n
             and pkt["version"] == rec["version"]
             and digest(pkt["transaction"]) == rec["transaction"]
             and checksum(pkt) == rec["state"],

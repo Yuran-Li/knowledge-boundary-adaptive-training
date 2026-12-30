@@ -111,4 +111,5 @@ class Adaptive:
 
 
 def strategy(recipe):
+    recipe.validate_strategy()
     return Adaptive() if recipe.zero == "SDPO" else Frozen()

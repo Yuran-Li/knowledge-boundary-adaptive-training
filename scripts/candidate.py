@@ -18,6 +18,7 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
+    subs.add_parser("points").add_argument("--backup", type=Path, required=True)
     pause = subs.add_parser("pause", allow_abbrev=False)
     pause.add_argument("--store", type=Path, required=True)
     pause.add_argument("--run", required=True)
@@ -34,10 +35,22 @@ def main():
         if action in ("train", "restore"):
             p.add_argument("--backup", required=True, type=Path)
         if action in ("train", "eval"):
+            p.add_argument(
+                "--fresh-compile-cache",
+                action="store_true",
+                help="isolate failed vLLM/Triton cache on an explicit new attempt",
+            )
+            p.add_argument("--timeout-seconds", type=int, required=True)
+            p.add_argument("--ledger", type=Path, required=True)
+            p.add_argument(
+                "--retired-point",
+                help="explicitly attest old writer fenced at this point",
+            )
             p.add_argument("--execute", action="store_true", required=True)
         if action in ("plan", "train"):
             from src.kbat.unified.balance import POLICIES
 
+            p.add_argument("--platform", choices=("lab", "vast"), default="lab")
             p.add_argument("--placement", choices=POLICIES, default="original")
             p.add_argument("--wave", type=int, choices=(16, 17, 18), default=16)
             p.add_argument("--host", action="store_true")
@@ -50,6 +63,10 @@ def main():
             p.add_argument("--through", type=int, choices=range(1, 65), default=64)
         if action == "restore":
             p.add_argument(
+                "--point",
+                help="exact retained index for isolated recovery, no replay authorization",
+            )
+            p.add_argument(
                 "--previous-if-corrupt",
                 action="store_true",
                 help="require an intact latest receipt and exactly one corrupt final state",
@@ -58,7 +75,7 @@ def main():
             p.add_argument("--instance")
             p.add_argument("--generation")
         if action == "eval":
-            p.add_argument("--backup", type=Path)
+            p.add_argument("--backup", type=Path, required=True)
             p.add_argument("--through-slots", type=int)
             p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
         if action == "train":
@@ -75,14 +92,20 @@ def main():
         a.scope = replica.publication(a.instance, a.generation)
         if a.action == "eval":
             check(
-                bool(a.scope) == bool(a.backup),
+                bool(a.scope) and bool(a.backup),
                 "provide backup with both publication labels",
             )
     if a.action == "plan":
         result = [
             launch.plan(a, source, m)
-            for m in ([a.method] if a.method else launch.METHODS)
+            for m in (
+                [a.method]
+                if a.method
+                else launch.METHODS if a.suite == "level1" else launch.METHODS[:3]
+            )
         ]
+    elif a.action == "points":
+        result = replica.retained(a.backup)
     elif a.action == "pause":
         result = launch.pause(a.store, a.run, source)
     elif a.action == "compare":
@@ -91,7 +114,7 @@ def main():
         result = reports(a.stores)
     elif a.action == "restore":
         result = replica.restore(
-            a.backup, a.store, previous_if_corrupt=a.previous_if_corrupt
+            a.backup, a.store, previous_if_corrupt=a.previous_if_corrupt, point=a.point
         )
     else:
         ids = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")
@@ -110,4 +133,12 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] in (["train"], ["eval"]) and not set(sys.argv[1:]).intersection(
+        {"--help", "-h"}
+    ):
+        from src.kbat.unified.supervision import start
+
+        limits = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+        limits.add_argument("--timeout-seconds", type=int, required=True)
+        start(limits.parse_known_args()[0].timeout_seconds)
     main()

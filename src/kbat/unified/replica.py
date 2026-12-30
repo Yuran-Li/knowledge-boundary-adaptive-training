@@ -10,17 +10,59 @@ def copy(src, dst, expected):
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     if not dst.exists():
-        with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as out, src.open(
-            "rb"
-        ) as inp:
-            shutil.copyfileobj(inp, out)
-            out.flush()
-            os.fsync(out.fileno())
-        check(sha(out.name) == expected, "replica copy")
-        os.link(out.name, dst)
-        Path(out.name).unlink()
-        sync(dst.parent)
+        with tempfile.NamedTemporaryFile(
+            dir=dst.parent, delete=False, prefix=".copy-"
+        ) as out:
+            tmp = Path(out.name)
+            try:
+                with src.open("rb") as inp:
+                    try:
+                        fcntl.ioctl(out.fileno(), 0x40049409, inp.fileno())
+                    except OSError as err:
+                        import errno
+
+                        if err.errno not in (
+                            errno.EOPNOTSUPP,
+                            errno.ENOTTY,
+                            errno.EXDEV,
+                            errno.EINVAL,
+                        ):
+                            raise
+                        shutil.copyfileobj(inp, out, 4 << 20)
+                out.flush()
+                os.fsync(out.fileno())
+                check(sha(tmp) == expected, "replica copy")
+                os.link(tmp, dst)
+            finally:
+                tmp.unlink(missing_ok=True)
+            sync(dst.parent)
     check(sha(dst) == expected, "replica conflict")
+
+
+def intact(folder, files):
+    for name, expected in files.items():
+        path = local(folder, name)
+        check(path.is_file() and sha(path) == expected, "damaged object " + name)
+
+
+def retained(target):
+    """Read-only fallback discovery. A prefix never authorizes replay of lost work."""
+    valid = []
+    failures = []
+    for f in sorted((target / "indexes").glob("*.json"), reverse=True):
+        try:
+            doc = read(local(target, "indexes/" + f.name))
+            m = doc["manifest"]
+            check(
+                f.name == f"{m['generation']:03}-{digest(doc)}.json"
+                and doc["seal"] == digest([m, doc["files"]]),
+                "historical index",
+            )
+            intact(target, doc["files"])
+            valid.append((m["generation"], len(doc["files"]), digest(doc)))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            failures.append([f.name, type(e).__name__])
+    return dict(latest=max(valid, default=None), rejected=failures, run=False)
 
 
 def publication(instance, generation):
@@ -61,14 +103,14 @@ def transferable(name):
         re.fullmatch(
             r"step-\d{3}/(?:commit\.json|state\.pt)|(?:binding|model|handoff|(?:bound|score|graded(?:-4k)?|auto(?:-4k)?|effective)-\d{3})\.json"
             r"|online/step-\d{3}/(?:adapter_config\.json|adapter_model\.safetensors|[0-9a-f]{64}\.(?:json|claim|lp))"
-            r"|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
+            r"|diagnostics-\d{3}\.(?:json|npy)|(?:prefix|evaluation/cache)/[0-9a-f]{64}\.json|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
             name,
         )
     )
 
 
 def replicate(root, target, manifest, *, scope=None, final=False):
-    from .state import publish
+    from .state import publish, sync
 
     local_volume(target)
     local_volume(root)
@@ -99,7 +141,8 @@ def replicate(root, target, manifest, *, scope=None, final=False):
                 )
                 sizes.update(old["sizes"])
                 if old["phase"] == "archived":
-                    check(final and a == manifest, "archive already sealed")
+                    check(a == manifest, "archive already sealed")
+                    final = True
             check(
                 old["seal"] == digest([a, old["files"]])
                 and a["identity"] == manifest["identity"]
@@ -109,6 +152,8 @@ def replicate(root, target, manifest, *, scope=None, final=False):
                 "replica lineage",
             )
             files.update(old["files"])
+            intact(root, files)
+            intact(target, files)
         paths = set(manifest["objects"])
         for pattern in [
             "online/step-*/*.claim",
@@ -116,6 +161,9 @@ def replicate(root, target, manifest, *, scope=None, final=False):
             "online/step-*/*.json",
             "online/step-*/adapter_model.safetensors",
             "reward_cache/**/*.json",
+            "prefix/*.json",
+            "diagnostics-*.npy",
+            "evaluation/cache/*.json",
             "*.json",
         ]:
             paths.update(
@@ -143,12 +191,32 @@ def replicate(root, target, manifest, *, scope=None, final=False):
             all(local(target, name).is_file() for name in files),
             "missing backup object",
         )
+        # Never bless a changed source under a newly computed object digest.
+        parent = None
+        for i in range(1, n + 1):
+            name = f"step-{i:03}"
+            rec = read(local(root, name + "/commit.json"))
+            check(
+                rec["identity"] == manifest["identity"]
+                and rec["cursor"] == i
+                and rec["sha"] == files[name + "/state.pt"]
+                and rec["parent"] == parent
+                and rec["transaction"] == digest(rec["evidence"]),
+                "source transaction drift",
+            )
+            parent = digest(rec)
+        check(parent == manifest["head"], "source head drift")
         doc = dict(manifest=manifest, files=files, seal=digest([manifest, files]))
         if scope:
             phase = (
                 "archived"
                 if final
-                else "trained" if "handoff.json" in files else "batch"
+                else (
+                    "trained"
+                    if "handoff.json" in files
+                    and manifest["identity"]["backend_identity"] == "unified_cuda/1"
+                    else "batch"
+                )
             )
             doc.update(
                 scope=scope,
@@ -164,7 +232,21 @@ def replicate(root, target, manifest, *, scope=None, final=False):
                     ),
                     "final local archive drift",
                 )
-        publish(head, doc)
+        if old != doc:
+            indexes = target / "indexes"
+            indexes.mkdir(exist_ok=True)
+            if old:
+                publish(
+                    indexes / f"{old['manifest']['generation']:03}-{digest(old)}.json",
+                    old,
+                )
+            for directory in {local(target, name).parent for name in paths}:
+                sync(directory)
+            for directory in ("online", "evaluation"):
+                if (target / directory).exists():
+                    sync(target / directory)
+            publish(head, doc)
+        return doc
 
 
 def previous(target, m, files):
@@ -203,8 +285,21 @@ def previous(target, m, files):
     return prefix, {k: v for k, v in files.items() if k not in skip}
 
 
-def restore(target, root, *, previous_if_corrupt=False):
-    index = read(local(target, "index.json"))
+def restore(target, root, *, previous_if_corrupt=False, point=None):
+    if point is not None:
+        check(
+            not previous_if_corrupt and re.fullmatch("[a-f0-9]{64}", point),
+            "exact retained index required",
+        )
+        (path,) = local(target, "indexes").glob("???-" + point + ".json")
+        index = read(local(target, "indexes/" + path.name))
+        check(
+            digest(index) == point
+            and path.name == f"{index['manifest']['generation']:03}-{point}.json",
+            "wrong retained point",
+        )
+    else:
+        index = read(local(target, "index.json"))
     return install(target, root, index, previous_if_corrupt=previous_if_corrupt)
 
 
@@ -219,6 +314,14 @@ def install(target, root, index, *, objects=False, previous_if_corrupt=False):
         "fresh restore destination",
     )
     m, files = index["manifest"], index["files"]
+    if m["identity"]["backend_identity"] == "unified_cuda/1":
+        check(
+            index.get("scope")
+            and all(transferable(k) for k in files)
+            and index["point"]
+            == digest([index["scope"], index["seal"], index["sizes"], index["phase"]]),
+            "device restore scope",
+        )
     check(
         index["seal"] == digest([m, files]) and set(m["objects"]) <= files.keys(),
         "backup index",
@@ -236,15 +339,38 @@ def install(target, root, index, *, objects=False, previous_if_corrupt=False):
     if previous_if_corrupt:
         m, files = previous(target, m, files)
     root.parent.mkdir(exist_ok=True, parents=True)
-    temp = Path(tempfile.mkdtemp(dir=root.parent))
-    for name, value in files.items():
-        src = local(target, "objects/" + value if objects else name)
-        copy(src, local(temp, name), value)
-    publish(temp / "recovery.json", m)
-    with Journal(temp, m["identity"]) as j:
-        j.load(True)
-        check(j.parent == m["head"] and j.n == m["generation"], "restore head")
-    check(not root.exists(), "destination appeared during restore")
-    os.rename(temp, root)
+    check(
+        not target.is_relative_to(root)
+        and shutil.disk_usage(root.parent).free
+        > sum(
+            local(target, "objects/" + h if objects else k).stat().st_size
+            for k, h in files.items()
+        )
+        + (128 << 20),
+        "restore capacity or overlap",
+    )
+    temp = Path(tempfile.mkdtemp(dir=root.parent, prefix=".restore-"))
+    try:
+        for name, value in files.items():
+            src = local(target, "objects/" + value if objects else name)
+            copy(src, local(temp, name), value)
+        publish(temp / "recovery.json", m)
+        with Journal(temp, m["identity"]) as j:
+            j.load(True)
+            check(j.parent == m["head"] and j.n == m["generation"], "restore head")
+        check(not root.exists(), "destination appeared during restore")
+        if m["identity"]["backend_identity"] == "unified_cuda/1":
+            publish(
+                temp / ".restored",
+                dict(
+                    point=index.get("point"), scope=index.get("scope"), head=m["head"]
+                ),
+            )
+        for path, _, _ in os.walk(temp, topdown=False):
+            sync(Path(path))
+        os.rename(temp, root)
+    finally:
+        if temp.exists():
+            shutil.rmtree(temp)
     sync(root.parent)
     return m

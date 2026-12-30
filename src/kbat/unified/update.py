@@ -106,4 +106,5 @@ class Update:
             if self.policy.ema
             else dict(N=len({r["j"] // 8 for r in rows}), **report)
         )
+        self.rows=rows
         return report, reduced

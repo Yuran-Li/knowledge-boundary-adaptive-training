@@ -109,10 +109,16 @@ def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
             policy=policy,
             groups=[[v[0] for v in part] for part in op.parts],
         )
-    report, _ = op.apply(
+    report, reduced = op.apply(
         lambda parts, calc: svc.execute(op, parts, calc), svc.acknowledge
     )
+    extra = (
+        dict(diagnostics=svc.diagnostics(op, reduced))
+        if hasattr(svc, "diagnostics")
+        else {}
+    )
     return report, dict(
+        **extra,
         request=digest(request),
         binding=digest(bound),
         reused=sorted(shared),

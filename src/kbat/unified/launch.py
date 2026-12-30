@@ -12,9 +12,10 @@ from ..devices import reserve
 from ..handoff import WEIGHT
 from .replica import replicate, local_volume
 from .device import Device, immutable, seal
-from .state import Journal, identity, publish
+from .state import Journal, State, identity
 from .trainer import Trainer
-from .evaluation import handoff, requests
+from .evaluation import handoff, requests, finalize, cached, save_slot, cache_root
+from .continuity import ownership, space, prepare_attempt
 from .workers import shutdown
 
 METHODS = ("grpo", "m1", "m1-f", "isdpo", "isdpo-kbat")
@@ -22,6 +23,7 @@ METHODS = ("grpo", "m1", "m1-f", "isdpo", "isdpo-kbat")
 
 def profile(args):
     return dict(
+        platform=getattr(args, "platform", "lab"),
         train=4,
         rollout=4,
         wave=args.wave,
@@ -35,7 +37,9 @@ def profile(args):
 
 
 def plan(args, source, method):
-    recipe, p = resolve(method)
+    recipe, p = resolve(
+        method, suite=args.suite, platform=getattr(args, "platform", "lab")
+    )
     rt = profile(args)
     ident = identity(args.run, p, source, dict(**rt, suite=args.suite))
     return dict(
@@ -54,7 +58,7 @@ def plan(args, source, method):
     )
 
 
-def verify_layer(x, method):
+def verify_layer(x, method, platform=None):
     check(
         x and x.resolve() == x and not (x / "PREFLIGHT.json").exists(),
         "fresh private stress checkout",
@@ -65,6 +69,50 @@ def verify_layer(x, method):
         not (x / "worktree/src/kbat/stage0d_limited.py").exists(),
         "formal stress tree only",
     )
+    protocol = read(local(x, "protocol.json"))
+    if platform is not None:
+        # Only the embedded checkout string varies. Pin its exact line AND
+        # every other byte against the independently sealed historical worker.
+        worker = local(x, "nm_worker_target.py")
+        source = worker.read_bytes().split(b"\n")
+        check(
+            source.pop(22)
+            == ("shared.__path__=[str(Path(%r)/'src/kbat')]" % str(ROOT)).encode()
+            and digest(b"\n".join(source))
+            == "c90e76b864005921c440cd6c67c708c37f03277730e9078cc9632b16fcc1decc",
+            "unapproved worker relocation",
+        )
+        pins["nm_worker_target.py"] = sha(worker)
+        pins["monitor.py"] = (
+            "8a71d3b66c7b2338b8ab3f040a32513c081784d2672a1ad1d31712df18e187f6"
+        )
+        if platform == "lab":
+            pins["common4.py"] = {
+                "isdpo": "ce210224350ea8ac2892d2ba971fd68dbc091f10538e3f3c84d58bf87f782039",
+                "isdpo-kbat": "2440a53dec851a45243161a62dfe2dda8e380d48676fe85e00ab17ed9863d240",
+            }[method]
+        check(
+            platform in ("lab", "vast")
+            and protocol["commit"]
+            == {
+                "isdpo": "a5259cd2418c3db4370d6c7c629156a396341b24",
+                "isdpo-kbat": "215413a97649e593554deb3f3b2376f3df61ea15",
+            }[method]
+            and all(
+                protocol["pins"][k] == pins[k]
+                for k in ("monitor.py", "common4.py", "nm_worker_target.py")
+            ),
+            "stress protocol",
+        )
+        _, plan = resolve(method, platform=platform)
+        check(
+            protocol["training"]["I-SDPO-1024"] == plan["recipe"]
+            and protocol["mixed"] == plan["components"]["mixed"],
+            "stress recipe drift",
+        )
+        for base, table in ((x, "pins"), (x / "worktree", "code")):
+            for name, h in protocol[table].items():
+                check(sha(local(base, name)) == h, "stress member " + name)
     for name, h in pins.items():
         if name == "worktree/src/kbat/stage0d_limited.py":
             continue
@@ -74,13 +122,12 @@ def verify_layer(x, method):
         == "d11486b46608b3c329a0cb75c241468826670c3fde987d32b1b626c3ea5e4a83",
         "stress source",
     )
-    protocol = read(x / "protocol.json")
     check(protocol.get("research_method", "isdpo") == method, "stress method")
     return protocol
 
 
-def stress(x, method):
-    protocol = verify_layer(x, method)
+def stress(x, method, platform):
+    protocol = verify_layer(x, method, platform)
     subprocess.run(
         [sys.executable, "-IBu", x / "stress.py"],
         cwd=x / "worktree",
@@ -123,46 +170,55 @@ def pause(root, run, source):
     return dict(request="pause", observed=last["generation"], status="REQUESTED")
 
 
-def resume_prefix(args, ident):
-    """Reconcile an already reached training prefix before starting any device."""
+def resume_prefix(args, spec, log, pkt, ledger):
     root = args.store
-    steps = sorted(root.glob("step-*"))
-    if not steps:
-        check(not (root / "recovery.json").exists(), "missing checkpoint")
-        return None
-    if len(steps) < args.through:
-        # Check the tip before admission. The controller authenticates the entire
-        # prefix once under its writer lock before restoring or consuming data.
-        tip = read(steps[-1] / "commit.json")
-        check(
-            tip["identity"] == ident
-            and tip["cursor"] == len(steps)
-            and sha(steps[-1] / "state.pt") == tip["sha"],
-            "damaged resume tip",
-        )
-        return None
-    device = Device(args, [], args.isd_layer, profile(args))
-    with Journal(root, ident) as log:
-        pkt = log.load(True, device.verify_evidence)
-        check(log.n <= args.through, "cursor past requested end")
-        # No training to schedule. A missing 4K diagnostic or handoff needs
-        # the normal finish path; never label an incomplete prefix complete.
-        if any(
-            not (root / f"graded-4k-{n:03}.json").is_file() for n in range(1, log.n + 1)
-        ):
-            return None
-        if log.n == 64 and not (root / "handoff.json").exists():
-            return None
+    ident = spec["identity"]
+    check(log.n <= args.through, "cursor past requested end")
+    if pkt:
         check(
             pkt["identity"] == ident
             and sha(root / "online" / f"step-{log.n+1:03}" / WEIGHT)
             == pkt["transaction"]["adapter"],
             "resume adapter",
         )
-        manifest = log.export()
-    if log.n == 64:
-        verify(root, ident["source"])
-    replicate(root, args.backup, manifest, scope=args.scope)
+    if log.n < 64:
+        check(
+            not any(
+                (root / k).exists()
+                for k in ("model.json", "handoff.json", "evaluation", "prefix")
+            ),
+            "premature terminal artifacts",
+        )
+    if log.n < args.through:
+        return None
+    if ledger and ledger.state["pending"] == "train":
+        check(log.n > ledger.state["batch"], "uncommitted batch beyond prefix")
+    if log.n == 64 and pkt["optimizer_updates"]:
+        _, plan = resolve(
+            ident["method"],
+            suite=args.suite,
+            platform=ident["runtime"].get("platform", "lab"),
+        )
+        state = SimpleNamespace(
+            cursor=64, updates=pkt["optimizer_updates"], version=pkt["version"]
+        )
+        model = seal(
+            handoff(plan, ident, state, log.parent, args.suite),
+            root / "online/step-065",
+        )
+        finalize(root, model, log.parent)
+    if ledger:
+        from ..baseline import scoring_client
+
+        os.environ["KBAT_1024_MODEL"] = core.Q
+        arm = (
+            core.cfg(core.Q)["arms"]["m1"] if spec["stress"] else spec["config"]["arm"]
+        )
+        scoring_client.diagnostics(root, dict(arm=arm), log.n)
+    manifest = log.export()
+    doc = replicate(root, args.backup, manifest, scope=args.scope)
+    if ledger and ledger.state["pending"] != "eval":
+        ledger.signed(doc, "train")
     return dict(
         status="PREFIX_ALREADY_COMMITTED",
         cursor=log.n,
@@ -191,6 +247,8 @@ def train(args, source):
         and not args.backup.is_relative_to(root),
         "dedicated absolute stores",
     )
+    if spec["identity"]["backend_identity"] == "unified_cuda/1":
+        check(args.scope and args.ledger, "ledger and publication required")
     if args.isd_layer:
         check(
             spec["stress"] and args.isd_layer.resolve() == args.isd_layer,
@@ -211,10 +269,16 @@ def train(args, source):
         1 <= args.through <= 64 and args.resume == root.exists(),
         "explicit resume or unused store",
     )
+    from .history import History
+
+    args.archive = History(args.history) if args.history else None
     root.mkdir(parents=True, exist_ok=args.resume)
     with (root / ".launch").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        binding = dict(identity=spec["identity"], history=str(args.history))
+        binding = dict(
+            identity=spec["identity"],
+            history=args.archive.identity if args.archive else "None",
+        )
         if args.resume:
             check(read(root / "binding.json") == binding, "resume binding")
         immutable(root / "binding.json", binding)
@@ -223,49 +287,99 @@ def train(args, source):
         )
         for claim in root.glob("online/*/*.claim"):
             check(claim.with_suffix(".json").is_file(), "unknown inflight generation")
-        if args.resume:
-            done = resume_prefix(args, spec["identity"])
-            if done:
-                return done
         tm.enable(root / "telemetry" if args.telemetry else None)
-        tm.call(
-            "admission", execution.prepare, core.Q, root / "preflight", digest(binding)
-        )
-        if args.wave != 16:
-            # Preserve the frozen 16-probe. Re-run admission at the experimental width.
-            import multiprocessing as mp
-            from ..baseline.preflight import gate
-
-            os.environ["KBAT_WAVE"] = str(args.wave)
-            with tm.span("wave_admission"):
-                proc = mp.get_context("spawn").Process(
-                    target=gate, args=(root / "wave-preflight", digest(binding))
+        with Journal(root, spec["identity"]) as log:
+            verifier = Device(args, [], args.isd_layer, profile(args))
+            if spec["identity"]["backend_identity"] == "unified_cuda/1" and args.resume:
+                recipe, p = resolve(
+                    args.method, suite=args.suite, platform=args.platform
                 )
-                proc.start()
-                proc.join()
-                check(proc.exitcode == 0, "experimental wave rejected")
-        raw = (
-            tm.call("stress", stress, args.isd_layer, args.method)
-            if spec["stress"]
-            else None
-        )
-        with reserve(8) as cards, tm.monitor(cards), ThreadPoolExecutor(1) as host:
-            service = Device(args, cards, raw, profile(args))
-            service.executor = host
-            try:
-                job = Trainer(args.method, args.run, source, root, service, args.suite)
-                check(job.ident == spec["identity"], "execution identity")
-                result = job.run(args.through, args.resume and any(root.glob("step-*")))
-                service.finish()
-                return result
-            finally:
-                shutdown(service.train + service.roll)
+                verifier.inputs(p, recipe)
+            pkt = tm.call(
+                "restore_check",
+                log.load,
+                args.resume and any(root.glob("step-*")),
+                verifier.verify_evidence,
+            )
+            if pkt and spec["identity"]["backend_identity"] == "unified_cuda/1":
+                State.validate(pkt, spec["config"], spec["stress"])
+            if (args.backup / "index.json").exists():
+                prior = read(local(args.backup, "index.json"))
+                check(
+                    prior.get("scope") == args.scope
+                    and prior["manifest"]["identity"] == spec["identity"]
+                    and 0 < prior["manifest"]["generation"] <= log.n
+                    and prior["seal"] == digest([prior["manifest"], prior["files"]]),
+                    "conflicting mirror",
+                )
+                from .replica import intact
+
+                intact(args.backup, prior["files"])
+                intact(root, prior["files"])
+            with ownership(args, spec["identity"], log.parent) as ledger:
+                if args.resume:
+                    done = resume_prefix(args, spec, log, pkt, ledger)
+                    if done:
+                        return done
+                if spec["stress"]:
+                    verify_layer(args.isd_layer, args.method, args.platform)
+                space(
+                    root, args.backup, args.method, log.n, args.through, admission=True
+                )
+                prepare_attempt(args, ledger, args.platform)
+                tm.call(
+                    "admission",
+                    execution.prepare,
+                    core.Q,
+                    root / "preflight",
+                    digest(binding),
+                )
+                if args.wave != 16:
+                    # Preserve the frozen 16-probe. Re-run admission at the experimental width.
+                    import multiprocessing as mp
+                    from ..baseline.preflight import gate
+
+                    os.environ["KBAT_WAVE"] = str(args.wave)
+                    with tm.span("wave_admission"):
+                        proc = mp.get_context("spawn").Process(
+                            target=gate, args=(root / "wave-preflight", digest(binding))
+                        )
+                        proc.start()
+                        proc.join()
+                        check(proc.exitcode == 0, "experimental wave rejected")
+                raw = (
+                    tm.call(
+                        "stress", stress, args.isd_layer, args.method, args.platform
+                    )
+                    if spec["stress"]
+                    else None
+                )
+                with reserve(8) as cards, tm.monitor(cards), ThreadPoolExecutor(
+                    1
+                ) as host:
+                    service = Device(args, cards, raw, profile(args))
+                    service.executor = host
+                    service.ledger = ledger
+                    try:
+                        job = Trainer(
+                            args.method, args.run, source, root, service, args.suite
+                        )
+                        check(job.ident == spec["identity"], "execution identity")
+                        result = job.run(args.through, args.resume, loaded=(log, pkt))
+                        tm.call("finish", service.finish)
+                        return result
+                    finally:
+                        shutdown(service.train + service.roll)
 
 
 def verify(root, source):
     doc = read(root / "model.json")
     ident = doc["identity"]
-    _, p = resolve(ident["method"])
+    _, p = resolve(
+        ident["method"],
+        suite=ident["runtime"]["suite"],
+        platform=ident["runtime"]["platform"],
+    )
     check(
         ident == identity(ident["run_id"], p, source, ident["runtime"])
         and ident["backend_identity"] == "unified_cuda/1",
@@ -286,7 +400,10 @@ def verify(root, source):
             and read(root / "handoff.json") == dict(model=digest(doc), head=j.parent),
             "model seal",
         )
-    return doc | dict(adapter_path=str(root / doc["adapter_path"]))
+    return doc | dict(
+        base_path=str(core.snapshot(core.Q)),
+        adapter_path=str(root / doc["adapter_path"]),
+    )
 
 
 def evaluate(args, source):
@@ -299,23 +416,70 @@ def evaluate(args, source):
                 publication == dict(target=str(args.backup), scope=args.scope),
                 "evaluation must use the training publication",
             )
-    if args.backup:
-        local_volume(args.backup)
+    local_volume(args.store)
+    local_volume(args.backup)
+    check(
+        not args.backup.is_relative_to(args.store)
+        and not args.store.is_relative_to(args.backup),
+        "publication overlap",
+    )
     tm.enable(args.store / "telemetry" if args.telemetry else None)
-    with tm.monitor(os.environ["CUDA_VISIBLE_DEVICES"].split(",")), tm.span(
-        "evaluation"
-    ):
-        return run_evaluation(args, source)
+    with tm.span("evaluation"):
+        with (args.store / ".launch").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return run_evaluation(args, source)
 
 
 def run_evaluation(args, source):
-    from ..baseline import live, stats, protocol_guard
-    from ..baseline.evaluation import lookup
+    from ..baseline import protocol_guard
 
     protocol_guard.verify(core.Q)
-    from . import dynamic
 
     doc = verify(args.store, source)
+    root = args.store
+    with ownership(args, doc["identity"], doc["checkpoint"]) as ledger:
+        check(
+            ledger and ledger.state["pending"] in (None, "eval"), "unresolved training"
+        )
+        manifest = read(root / "recovery.json")
+        check(
+            manifest["identity"] == doc["identity"]
+            and manifest["head"] == doc["checkpoint"],
+            "evaluation publication binding",
+        )
+        complete = (root / "evaluation/manifest.json").exists()
+        if complete:
+            receipt = read(root / "evaluation/manifest.json")
+            keys = [t["key"] for t in requests(doc)]
+            check(
+                receipt["keys"] == digest(keys)
+                and receipt["views"] == 2 * len(keys)
+                and receipt["suite"] == doc["suite"]
+                and receipt["cache"] == cache_root(root, keys)
+                and all(cached(root, k) for k in keys),
+                "sealed evaluation cache drift",
+            )
+            check(
+                receipt["model"] == digest(read(root / "model.json"))
+                and receipt["result_manifest"] == sha(root / "evaluation/rows.json")
+                and receipt["report_manifest"] == sha(root / "evaluation/report.json"),
+                "sealed evaluation drift",
+            )
+        else:
+            receipt = dispatch_evaluation(args, doc, ledger)
+        final = receipt.get("status") != "INCOMPLETE"
+        published = replicate(
+            root, args.backup, manifest, scope=args.scope, final=final
+        )
+        ledger.signed(published, "eval")
+        return receipt
+
+
+def dispatch_evaluation(args, doc, ledger):
+    from ..baseline import live, stats
+    from ..baseline.evaluation import lookup
+    from . import dynamic
+
     todo = []
     tasks = requests(doc)
     full = len(tasks)
@@ -324,11 +488,38 @@ def run_evaluation(args, source):
         tasks = tasks[: args.through_slots]
     targets = read(core.asset("level2/targets.json"))
     current = live.Live(core.Q)
+    keys = [t["key"] for t in tasks]
+    for prefix in (args.store / "prefix").glob("*.json"):
+        p = read(prefix)
+        check(
+            digest(p) == prefix.stem
+            and p["model"] == digest(read(args.store / "model.json"))
+            and p["through"] <= len(keys)
+            and digest(keys[: p["through"]]) == p["keys"]
+            and cache_root(args.store, keys[: p["through"]]) == p["cache"],
+            "missing verified prefix",
+        )
+    outstanding = (
+        ledger.state.get("evaluation_keys", []) if ledger.state["pending"] else []
+    )
+    check(
+        set(outstanding) <= set(keys)
+        and all(k in current.cache.live or cached(args.store, k) for k in outstanding),
+        "lost evaluation claims; reconcile before dispatch",
+    )
     if dynamic.recover(current.cache, [(t["key"], t["request"]) for t in tasks]):
         current = live.Live(core.Q)
     for t in tasks:
         k, u, rule = t["key"], t["id"], t["scorer"]
-        pair = current.existing(k, u, targets[u], rule)
+        pair = cached(args.store, k)
+        if pair:
+            if k in current.cache.live:
+                check(
+                    current.existing(k, u, targets[u], rule) == pair,
+                    "live evaluation conflict",
+                )
+        else:
+            pair = current.existing(k, u, targets[u], rule)
         if not pair or set(pair) != {4096, 8192}:
             todo.append(
                 (
@@ -344,6 +535,10 @@ def run_evaluation(args, source):
                 )
             )
     jobs = [(v[5], v[6]) for v in todo if v[5] not in current.cache.live]
+    if jobs:
+        prepare_attempt(args, ledger, doc["identity"]["runtime"]["platform"])
+    if todo:
+        ledger.save(pending="eval", evaluation_keys=[v[5] for v in todo])
     if jobs and args.eval_gpus > 1:
         dynamic.dispatch(
             current.cache, doc, jobs, args.eval_gpus, args.store / "eval-preflight"
@@ -359,9 +554,11 @@ def run_evaluation(args, source):
     rows = []
     for t in tasks:
         k, u, rule = t["key"], t["id"], t["scorer"]
-        missing, gaps, items = lookup(
-            [k], {k: current.existing(k, u, targets[u], rule)}, rule
-        )
+        pair = cached(args.store, k)
+        if not pair:
+            pair = current.existing(k, u, targets[u], rule)
+            save_slot(args.store, k, current.cache.live[k][2], pair)
+        missing, gaps, items = lookup([k], {k: pair}, rule)
         check(
             not missing
             and not gaps
@@ -381,6 +578,7 @@ def run_evaluation(args, source):
             through=len(tasks),
             keys=digest([t["key"] for t in tasks]),
             rows=digest(rows),
+            cache=cache_root(args.store, keys),
             views=len(rows),
             model=digest(read(args.store / "model.json")),
             width=args.eval_gpus,
@@ -398,6 +596,7 @@ def run_evaluation(args, source):
         keys=digest([t["key"] for t in tasks]),
         views=len(rows),
         result_manifest=sha(out / "rows.json"),
+        cache=cache_root(args.store, keys),
         report_manifest=sha(out / "report.json"),
     )
     immutable(out / "manifest.json", receipt)
@@ -411,12 +610,4 @@ def run_evaluation(args, source):
         ),
         True,
     )
-    if args.backup:
-        manifest = read(args.store / "recovery.json")
-        check(
-            manifest["identity"] == doc["identity"]
-            and manifest["head"] == doc["checkpoint"],
-            "evaluation publication binding",
-        )
-        replicate(args.store, args.backup, manifest, scope=args.scope, final=True)
     return receipt

@@ -13,6 +13,7 @@ from ..science.batch import Routing
 from ..isdpo.objective import flat
 from . import workers, pipeline
 from .replica import replicate, copy
+from .history import ARMS
 from .state import sync as fsync
 
 
@@ -38,32 +39,14 @@ def publish_adapter(path, save, validate):
     return saved
 
 
-def history(src, n):
-    rec = read(src / f"commit-{n:03}.json")
-    row = src / f"step-{n:03}.json"
-    bound = read(src / f"bound-{n:03}.json")
-    d = src / "online" / f"step-{n:03}"
-    claims = {
-        k: read(local(d, k + ".claim"))
-        for k in bound["keys"]
-        if local(d, k + ".claim").exists()
-    }
-    return dict(
-        commit=rec,
-        bound=bound,
-        row=read(row),
-        row_sha=sha(row),
-        claims=claims,
-        records={k: read(local(d, k + ".json")) for k in claims},
-    )
-
-
 class Device:
     def __init__(self, args, ids, raw, profile):
         self.args, self.ids, self.raw, self.profile = args, ids, raw, profile
         self.root = args.store
         self.train, self.roll = [], []
         self.prepared = None
+        self.ledger = None
+        self.archive = getattr(args, "archive", None)
         recovery = self.root / "recovery.json"
         self.replay_step = (
             read(recovery).get("replay", {}).get("record", {}).get("cursor")
@@ -71,15 +54,18 @@ class Device:
             else None
         )
 
-    def build(self, plan, recipe):
-        from ..baseline import runtime
-
+    def inputs(self, plan, recipe):
         self.cfg, self.recipe = plan["recipe"], recipe
         self.rows, self.order, _ = loader.dataset(self.cfg)
         check(digest(self.order) == plan["order"], "training order")
         self.tok = core.tokenizer(core.Q)
         self.roster = list(lines(core.asset(core.Q + "/train_slots.jsonl")))
         check(len(self.roster) == 8192, "roster")
+
+    def build(self, plan, recipe):
+        from ..baseline import runtime
+
+        self.inputs(plan, recipe)
         shape = (129 + int(bool(self.raw)), 132120576)
         check(shutil.disk_usage("/dev/shm").free >= 72 * 1024**3, "shared memory")
         self.buffer = torch.empty(shape, dtype=torch.float32).share_memory_()
@@ -108,6 +94,8 @@ class Device:
             runtime.fingerprint(runtime.adapter(net)) == self.cfg["initial"],
             "initial LoRA",
         )
+        if self.raw:
+            self.initial = flat(ps).cpu()
         self.frozen = [(p, p._version) for p in net.parameters() if not p.requires_grad]
         self.streams = [torch.cuda.get_rng_state()] + [
             torch.tensor(list(c.ready()[0]), dtype=torch.uint8) for c in self.train
@@ -157,12 +145,9 @@ class Device:
             check_adapter(folder, base=core.cfg(core.Q)["base"], fixed=True)
 
         initial = None
-        if step == 1 and self.args.history:
-            for arm in ("M1-1024", "M1-F-1024", "GRPO-only-1024"):
-                src = self.args.history / arm / "online" / path.name
-                if (src / WEIGHT).exists():
-                    initial = src
-                    break
+        if step == 1 and self.archive:
+            initial = self.archive.path(ARMS[0], "online/step-001/" + WEIGHT).parent
+            self.archive.path(ARMS[0], "online/step-001/" + CONFIG)
 
         def save(folder):
             if initial is None:
@@ -207,13 +192,12 @@ class Device:
         immutable(self.root / f"bound-{self.step:03}.json", bound)
 
     def reuse(self, n, arm):
-        return history(self.args.history / arm, n)
+        return self.archive.lookup(n, arm, self.behavior_version)
 
     def siblings(self, n):
-        if self.args.history:
-            for d in sorted(self.args.history.iterdir()):
-                if (d / f"commit-{n:03}.json").is_file():
-                    yield history(d, n)
+        if self.archive:
+            for arm in ARMS:
+                yield self.reuse(n, arm)
 
     def generate(self, step, adapter, missing):
         check((step, adapter) == (self.step, self.fp), "actor version")
@@ -248,6 +232,14 @@ class Device:
                 continue
             for _, _, path, expect in group:
                 write(path, expect, True)
+            fsync(self.path)
+            self.ledger.begin(
+                "train",
+                {
+                    str(path.relative_to(self.root)): sha(path)
+                    for _, _, path, _ in group
+                },
+            )
             c.pipe.send(
                 ("generate", step, adapter, self.path, [(j, x) for j, x, _, _ in group])
             )
@@ -307,6 +299,8 @@ class Device:
         immutable(self.root / f"score-{step:03}.json", request)
         # The locked worker accepts baseline arm names. Its raw tags are common.
         arm = core.cfg(core.Q)["arms"]["m1"] if self.raw else self.cfg["arm"]
+        if self.raw:
+            self.archive.seed(self, delivery.answers)
         scoring_client.score_batch(self.root, dict(arm=arm), step)
         doc = read(self.root / f"graded-{step:03}.json")
         if self.raw:
@@ -377,25 +371,160 @@ class Device:
             "restored LP drift",
         )
         samples = [read(local(folder, k + ".json")) for k in bound["keys"]]
+        from ..isdpo.inputs import slots, validate_rollout, shared_answers
+        from ..orchestration.interfaces import Rollout
+
+        batch, pairs, roster = self.prepare_batch(n)
+        self.behavior_version = v = tx["before"]
+        items = slots(self.cfg, pairs, n, v)
+        keys = [a.key for a in items]
+        fp = sha(folder / WEIGHT)
         check(
-            all(
-                r["sha"] == digest(r["record"])
-                and r["record"]["key"] == k
-                and r["record"]["adapter_sha"] == bound["adapter"]
-                for r, k in zip(samples, bound["keys"], strict=True)
+            bound
+            == dict(
+                step=n,
+                version=v,
+                adapter=fp,
+                behavior=self.cfg["behavior"],
+                roster=digest(roster),
+                keys=keys,
             )
-            and digest([r["record"]["token_ids"] for r in samples]) == tx["answers"],
-            "restored trajectory drift",
+            and request == dict(step=n, version=v, batch=batch, keys=keys, fp=fp)
+            and sha(self.root / "online" / f"step-{n+1:03}" / WEIGHT) == tx["adapter"],
+            "behavior or adapter binding",
         )
+        shared = shared_answers(
+            self.recipe, n, v, bound, items, self.reuse, siblings=self.siblings
+        )
+        answers = [r["record"]["token_ids"] for r in samples]
+        check(
+            sorted(shared) == tx["reused"] and digest(answers) == tx["answers"],
+            "reuse or answer drift",
+        )
+        validate_rollout(
+            items,
+            Rollout(fp, answers, {j: dict(sample=s) for j, s in enumerate(samples)}),
+            n,
+            fp,
+            shared,
+        )
+        auto = read(self.root / f"auto-{n:03}.json")
+        check(
+            auto["request"] == tx["request"]
+            and len(auto["slots"]) == len(reward["rewards"]) == 128,
+            "score coverage",
+        )
+        for j, item in enumerate(items):
+            k = item.key
+            claim = local(folder, k + ".claim")
+            check(
+                (
+                    (not claim.exists())
+                    if k in shared
+                    else read(claim)
+                    == dict(
+                        step=n, version=v, prompt=digest(item.prompt), seed=item.seed
+                    )
+                ),
+                "generation claim",
+            )
+            z = auto["slots"][j]
+            check(
+                (
+                    z["key"],
+                    z["output"],
+                    z["ids_sha"],
+                    z["budget"],
+                    z["id"],
+                    z["draw"],
+                    z["reward"],
+                    z["rule"],
+                )
+                == (
+                    k,
+                    samples[j]["sha"],
+                    digest(answers[j]),
+                    8192,
+                    roster[j]["id"],
+                    j % 8,
+                    reward["rewards"][j],
+                    core.cfg(core.Q)["reward"],
+                ),
+                "score slot",
+            )
+        Routing.bind(self.recipe, pairs, answers, reward["rewards"]).verify(effective)
+        check(
+            f"diagnostics-{n:03}.json" in tx["diagnostics"]
+            and all(
+                sha(local(self.root, name)) == h
+                for name, h in tx["diagnostics"].items()
+            ),
+            "missing training diagnostics",
+        )
+
+    def diagnostics(self, op, reduced):
+        import numpy as np
+
+        _, trace, mean = reduced
+        files = {}
+        name = f"diagnostics-{self.step:03}"
+        if trace is not None:
+            import io
+
+            buf = io.Bytes()
+            np.save(buf, trace, allow_pickle=False)
+            payload = buf.getvalue()
+            path = self.root / (name + ".npy")
+            if not path.exists():
+                with tempfile.NamedTemporaryFile(dir=self.root) as f:
+                    f.write(payload)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    os.link(f.name, path)
+            check(sha(path) == digest(payload), "conflicting position trace")
+            files[path.name] = sha(path)
+        data = dict(
+            rows=op.rows, entropy_mean=mean, positions=files.copy(), sources=op.sources
+        )
+        if op.policy.ema:
+            data.update(
+                ema_distance_student=(op.state.ema - flat(op.ps))
+                .double()
+                .norm()
+                .item(),
+                ema_distance_initial=(op.state.ema.cpu() - self.initial)
+                .double()
+                .norm()
+                .item(),
+                initial_power=(1 - op.cfg["ema_new"]) ** op.state.updates,
+            )
+        dest = self.root / (name + ".json")
+        immutable(dest, data)
+        fsync(self.root)
+        files[dest.name] = sha(dest)
+        return files
 
     def backup(self, manifest):
         self.last = manifest
-        replicate(self.root, self.args.backup, manifest, scope=self.args.scope)
+        doc = tm.call(
+            "mirror",
+            replicate,
+            self.root,
+            self.args.backup,
+            manifest,
+            scope=self.args.scope,
+        )
+        if self.ledger and (
+            self.ledger.state["pending"] is None
+            or manifest["generation"] > self.ledger.state["batch"]
+        ):
+            self.ledger.signed(doc, "train")
 
     def seal(self, model):
         return seal(model, self.path)
 
     def evaluate(self, model):
+        """Check the committed handoff only. Evaluation is a separate command."""
         immutable(
             self.root / "handoff.json",
             dict(model=digest(model), head=self.last["head"]),
@@ -423,7 +552,6 @@ def seal(model, path):
         source="unified_cuda",
         files=files,
         weight_id=wid,
-        base_path=str(core.snapshot(core.Q)),
         adapter_path="online/step-065",
         generation_namespace=digest(
             [wid, model["engine"], model["tokenizer"], model["template"]]

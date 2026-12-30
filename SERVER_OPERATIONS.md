@@ -121,14 +121,19 @@ permit 单独记录原因和新代次，未启动训练。使用新 `--store`、
 
 ```bash
 LABELS=(--instance "$INSTANCE" --generation "$GEN")
-./kbatctl candidate plan --method "$METHOD" --run "$RUN" "${LABELS[@]}"
-./kbatctl candidate train --method "$METHOD" --run "$RUN" --store "$LIVE" --backup "$PUB" "${LABELS[@]}" --execute
+GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
+./kbatctl candidate plan --platform "$PLATFORM" --method "$METHOD" --run "$RUN" "${LABELS[@]}"
+./kbatctl candidate train --platform "$PLATFORM" --method "$METHOD" --run "$RUN" --store "$LIVE" --backup "$PUB" "${LABELS[@]}" "${GUARD[@]}" --execute
 ./kbatctl candidate pause --store "$LIVE" --run "$RUN" --request
 ./kbatctl monitor --store "$LIVE" --publication "$PUB"
-./kbatctl candidate eval --store "$LIVE" --backup "$PUB" "${LABELS[@]}" --execute
+./kbatctl candidate eval --store "$LIVE" --backup "$PUB" "${LABELS[@]}" "${GUARD[@]}" --execute
 ```
 
-上面 train 和 eval 是真实设备命令模板，分别要求授权和八张明确分配的设备。I 系列训练另加 `--history` 和 `--isd-layer`，参见[操作指南](docs/OPERATIONS_GUIDE.md)。正式候选应成对传实例和代次。省略两者仅保留旧本地镜像，不接入 Lab 协议。暂停请求绑定 run 与源码，在下个批边界生效。已确认退出后以相同训练参数追加 `--resume`。已达到所请求批次且交接齐全时，验证后返回 PREFIX_ALREADY_COMMITTED。尚需计算时仍执行对应模型准入。若主目录损坏，可用 `candidate restore --backup "$PUB" --store "$NEW"` 恢复到新目录并另配新发布区。完整外评必须沿用训练的发布绑定。不同运行、源码、后端或配置不可混用。
+上面 train 和 eval 是真实设备命令模板，分别要求授权和八张明确分配的设备。I 系列训练另加 `--history` 和 `--isd-layer`，参见[操作指南](docs/OPERATIONS_GUIDE.md)。真实候选必须成对传实例和代次，明确总时限，并预置权限 0700 的独立持久卷账本目录。训练与接管必须指向同一权威账本。CPU 演练仍可省略发布标签。暂停请求绑定 run 与源码，在下个批边界生效。已确认退出后以相同训练参数追加 `--resume`。已达到所请求批次且交接齐全时，验证后返回 PREFIX_ALREADY_COMMITTED。尚需计算时仍执行对应模型准入。若主目录损坏，可用 `candidate restore --backup "$PUB" --store "$NEW"` 恢复到新目录并另配新发布区。完整外评必须沿用训练的发布绑定。不同运行、源码、后端或配置不可混用。
+
+当前设备入口要求平台与实际机器匹配，默认 lab。I 系列的历史根为冷恢复目录下的 `stage0c/isdpo/reference`，私有层取同一源码构建时产生的 `integrated/runs/research/` 下 I 方法协议目录。每次需要执行压力检查时使用无旧回执的新层。中途恢复保持完整压力准入。编译缓存损坏时保留旧目录，人工排除未决请求后用 `--fresh-compile-cache` 新开隔离缓存。不会自动重试生成。
+
+只读 `candidate points --backup "$PUB"` 显示保留的历史索引，`candidate restore --point` 可以把完整前缀还原到空目录。旧点仅供审查，不能据此重发丢失的请求。接管前先停用旧写者并核对独立账本、最新签收点与新发布区，使用新代次和 `--retired-point` 指定经确认的原发布点。缺权威账本、存在未决意图或无法隔离旧写者时停止接管。不同故障域需要部署方证明，单独分区号无法证明这一点。
 
 ### 最终归档和费用
 

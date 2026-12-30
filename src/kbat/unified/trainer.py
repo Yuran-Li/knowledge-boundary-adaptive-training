@@ -1,21 +1,24 @@
 """One synchronous five-recipe lifecycle. All external effects are explicit."""
 
 from . import telemetry as tm
+from contextlib import nullcontext
 
 from research.scientific_config import resolve
 from ..common import check, digest, read
 from ..orchestration.interfaces import TrainingRuntime
 from ..orchestration.iteration import consume
 from ..science.operators import strategy
-from .state import State, Journal, identity, parameters, publish
-from .evaluation import handoff
+from .state import State, Journal, identity, parameters
+from .evaluation import handoff, finalize
 
 
 class Trainer:
     def __init__(
         self, method, run, source, root, service: TrainingRuntime, suite="level1"
     ):
-        self.recipe, self.plan = resolve(method)
+        self.recipe, self.plan = resolve(
+            method, suite=suite, platform=service.profile.get("platform", "lab")
+        )
         self.cfg = self.plan["recipe"]
         self.service = service
         self.root, self.suite = root, suite
@@ -60,10 +63,15 @@ class Trainer:
         tx["adapter"] = self.sync()
         return tx["adapter"], tx
 
-    def run(self, through=64, resume=False):
+    def run(self, through=64, resume=False, *, loaded=None):
         check(1 <= through <= 64, "bounded prefix")
-        with Journal(self.root, self.ident) as log:
-            packet = log.load(resume, self.service.verify_evidence)
+        with (
+            nullcontext(loaded[0]) if loaded else Journal(self.root, self.ident)
+        ) as log:
+            packet = (
+                loaded[1] if loaded else log.load(resume, self.service.verify_evidence)
+            )
+            check(log.ident == self.ident, "launch identity")
             if packet:
                 self.state = State.restore(
                     packet, self.ident, self.net, self.opt, self.cfg, self.policy.ema
@@ -100,6 +108,18 @@ class Trainer:
                         identity=self.ident,
                     )
                 tm.step(self.state.cursor + 1)
+                if getattr(self.service, "ledger", None):
+                    from .continuity import space
+
+                    space(
+                        self.root,
+                        self.service.args.backup,
+                        self.ident["method"],
+                        log.n,
+                        through,
+                        admission=False,
+                    )
+                    self.service.ledger.begin("train")
                 fp, tx = tm.call("batch", self.batch, fp)
                 tm.call(
                     "commit",
@@ -113,7 +133,7 @@ class Trainer:
                     self.plan, self.ident, self.state, log.parent, self.suite
                 )
                 model = self.service.seal(model)
-                publish(log.root / "model.json", model)
+                finalize(log.root, model, log.parent)
                 self.service.evaluate(model)
             return dict(
                 cursor=self.state.cursor,

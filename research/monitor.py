@@ -72,7 +72,7 @@ def server(job, store, reserve, publication=None):
         )
         if publication:
             export = j.direct(publication)
-            doc = j.get(export / "index.json")
+            doc = j.parse(j.raw(export / "index.json", 64 << 20))
             index = doc["manifest"]
             check(
                 index["identity"] == m["identity"]

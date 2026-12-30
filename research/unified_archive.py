@@ -42,7 +42,7 @@ def validate(c, doc, point=None):
 
 
 def index(c, d, key):
-    return validate(c, j.get(d / "indexes" / j.h(key)), key)
+    return validate(c, j.parse(j.raw(d / "indexes" / j.h(key), 64 << 20)), key)
 
 
 def summary(c, d, key):
@@ -129,6 +129,20 @@ def verify(c, d, key, known=(), *, deep=True):
                 and graded["auto"] == files[f"auto-{i:03}.json"],
                 "score evidence",
             )
+            evidence = tx["diagnostics"]
+            check(
+                f"diagnostics-{i:03}.json" in evidence
+                and all(files[k] == h for k, h in evidence.items()),
+                "missing diagnostic sidecars",
+            )
+            check(
+                set(tx["reused"]) <= set(bound["keys"])
+                and all(
+                    (folder + k + ".claim" in files) == (k not in tx["reused"])
+                    for k in bound["keys"]
+                ),
+                "training claim coverage",
+            )
             if doc["phase"] == "archived":
                 diagnostic = read(f"graded-4k-{i:03}.json")
                 check(
@@ -151,7 +165,7 @@ def verify(c, d, key, known=(), *, deep=True):
             )
             if deep and rec["sha"] not in known:
                 answers = []
-                for k in bound["keys"]:
+                for slot, k in enumerate(bound["keys"]):
                     sample = read(folder + k + ".json")
                     r = sample["record"]
                     check(
@@ -160,6 +174,23 @@ def verify(c, d, key, known=(), *, deep=True):
                         and r["adapter_sha"] == bound["adapter"],
                         "sample identity",
                     )
+                    check(
+                        r["seed"] == 100000 + 128 * (i - 1) + slot
+                        and r["cap"] == 8192
+                        and r["lora_id"] == i,
+                        "sample slot",
+                    )
+                    if k not in tx["reused"]:
+                        check(
+                            read(folder + k + ".claim")
+                            == dict(
+                                step=i,
+                                seed=r["seed"],
+                                prompt=r["prompt_sha"],
+                                version=tx["before"],
+                            ),
+                            "claim mismatch",
+                        )
                     answers.append(r["token_ids"])
                 check(digest(answers) == tx["answers"], "answer coverage")
     check(parent == m["head"], "wrong checkpoint head")
@@ -185,6 +216,37 @@ def verify(c, d, key, known=(), *, deep=True):
         suite = ident["runtime"]["suite"]
         rows = j.parse(j.raw(j.obj(d, files["evaluation/rows.json"]), 256 << 20))
         stats = read("evaluation/report.json")
+        keys = []
+        cache = []
+        for pos in range(0, len(rows), 2):
+            pair = rows[pos : pos + 2]
+            k = j.h(pair[0]["key"])
+            capsule = read("evaluation/cache/" + k + ".json")
+            body = capsule["body"]
+            check(
+                capsule["sha"] == digest(body)
+                and body["key"] == k
+                and len(pair) == 2
+                and [r["budget"] for r in pair] == [4096, 8192]
+                and all(
+                    x["checksum"] == digest(x["row"])
+                    and x["identity"] == x["row"]["score_key"]
+                    and x["row"]["key"] == k
+                    for x in body["scores"]
+                )
+                and [x["row"] | dict(arm=ident["method_id"]) for x in body["scores"]]
+                == pair
+                and all(r["output"] == digest(body["content"].encode()) for r in pair),
+                "evaluation slot evidence",
+            )
+            keys.append(k)
+            cache.append(capsule["sha"])
+        check(
+            report["cache"] == digest(cache)
+            and report["keys"] == digest(keys)
+            and len(keys) == len(set(keys)),
+            "evaluation order",
+        )
         check(
             isinstance(rows, list)
             and len(rows) == report["views"]

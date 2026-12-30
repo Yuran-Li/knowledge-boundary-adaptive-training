@@ -13,6 +13,7 @@ class Routing:
 
     @classmethod
     def bind(cls, recipe, pairs, answers, tags):
+        recipe.validate_strategy()
         check(len(pairs) == 16 and len(answers) == len(tags) == 128, "G8 slots")
         plans = tuple(recipe.route(tags[i : i + 8]) for i in range(0, 128, 8))
         jobs = []

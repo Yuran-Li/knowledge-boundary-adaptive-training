@@ -8,6 +8,20 @@ if [[ "$#" -lt 3 || "$1" != --root || "$2" != /* ]]; then
   exit 2
 fi
 tool="$2/tools/portable"
-cmp "$here/PACKAGE.sha256" "$tool/PACKAGE.sha256"
+/usr/bin/python3 -IB - "$here/.." "$2" <<'PYTHON'
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1]).resolve()))
+from research.source import LAYER_PAIRS
+import hashlib
+tools=Path(sys.argv[2])/"tools/portable"
+manifest=tools/"PACKAGE.sha256"
+if manifest.resolve()!=manifest or hashlib.sha256(manifest.read_bytes()).hexdigest() not in LAYER_PAIRS:
+    raise SystemExit("unapproved deployment manifest")
+for line in manifest.read_text().splitlines():
+    path=tools/line.split("  ",1)[1]
+    if path.resolve()!=path or not path.is_file():
+        raise SystemExit("indirect deployment tool")
+PYTHON
 (cd "$tool" && sha256sum -c --quiet PACKAGE.sha256)
 exec bash "$tool/kbatctl" "$@"

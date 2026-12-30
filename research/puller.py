@@ -131,8 +131,13 @@ def receive(c, pairs, limit):
 def meta(c, d, key):
     with tempfile.TemporaryDirectory(dir=d) as tmp:
         p = Path(tmp) / "value"
-        receive(c, [(key, p)], j.META)
-        return j.raw(p)
+        limit = (
+            64 << 20
+            if key == "index.json" and c.get("format") == "unified-v1"
+            else j.META
+        )
+        receive(c, [(key, p)], limit)
+        return j.raw(p, limit)
 
 
 def observe(c, d):

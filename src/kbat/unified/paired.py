@@ -86,11 +86,32 @@ def compare(rows, spec):
 
 
 def reports(roots):
+    group = None
     suite = None
     rows = []
     arms = set()
     for root in roots:
         meta = read(root / "model.json")
+        ident = meta["identity"]
+        runtime = ident["runtime"]
+        key = [
+            ident[k]
+            for k in (
+                "source",
+                "backend_identity",
+                "model_identity",
+                "dataset_identity",
+                "runtime_identity",
+            )
+        ]
+        check(
+            ident["runtime_identity"] == digest(runtime)
+            and runtime["suite"] == meta["suite"]
+            and meta["method_id"] == ident["method_id"]
+            and group in (None, key),
+            "unmatched execution cohort",
+        )
+        group = key
         folder = root / "evaluation"
         m = read(folder / "manifest.json")
         check(
