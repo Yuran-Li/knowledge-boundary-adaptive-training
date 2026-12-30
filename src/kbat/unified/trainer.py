@@ -3,7 +3,7 @@
 from . import telemetry as tm
 
 from research.scientific_config import resolve
-from ..common import check
+from ..common import check, digest, read
 from ..orchestration.interfaces import TrainingRuntime
 from ..orchestration.iteration import consume
 from ..science.operators import strategy
@@ -69,12 +69,36 @@ class Trainer:
                     packet, self.ident, self.net, self.opt, self.cfg, self.policy.ema
                 )
                 check(self.state.cursor <= through, "cursor past requested end")
+            request = log.root / "PAUSE"
+            if packet and request.exists():
+                token = read(request)
+                check(
+                    token["identity"] == digest(self.ident)
+                    and 0 < token["after"] <= log.n,
+                    "foreign pause request",
+                )
+                request.rename(
+                    log.root / f".resumed-{log.n:03}-{request.stat().st_ino}"
+                )
             fp = self.sync()
             if packet:
                 check(fp == packet["transaction"]["adapter"], "restored adapter")
                 with tm.span("export"):
                     self.service.backup(log.export())
             while self.state.cursor < through:
+                if request.exists():
+                    check(
+                        log.n > 0 and read(request)["identity"] == digest(self.ident),
+                        "unbound pause",
+                    )
+                    return dict(
+                        status="PAUSED",
+                        cursor=log.n,
+                        updates=self.state.updates,
+                        version=self.state.version,
+                        head=log.parent,
+                        identity=self.ident,
+                    )
                 tm.step(self.state.cursor + 1)
                 fp, tx = tm.call("batch", self.batch, fp)
                 tm.call(

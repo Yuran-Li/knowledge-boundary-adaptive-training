@@ -2,6 +2,13 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    echo "Operations: ./kbatctl monitor --help | candidate --help | candidate cpu --help"
+fi
+if [[ ${1:-} == monitor ]]; then
+    shift
+    exec "${KBAT_PYTHON:-python3}" -IB "$here/research/monitor.py" "$@"
+fi
 if [[ ${1:-} == candidate ]]; then
     shift
     if [[ ${1:-} == cpu ]]; then

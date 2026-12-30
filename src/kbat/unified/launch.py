@@ -108,6 +108,62 @@ def stress(x, method):
     return x / "worktree/src/kbat/rawprob.py"
 
 
+def pause(root, run, source):
+    """An explicit request is observed only between durable batches."""
+    local_volume(root)
+    last = read(root / "recovery.json")
+    ident = last["identity"]
+    check(
+        ident["run_id"] == run
+        and ident["source"] == source
+        and 0 < last["generation"] < 64,
+        "no matching resumable checkpoint",
+    )
+    write(root / "PAUSE", dict(identity=digest(ident), after=last["generation"]), True)
+    return dict(request="pause", observed=last["generation"], status="REQUESTED")
+
+
+def resume_prefix(args, ident):
+    """Reconcile an already reached training prefix before starting any device."""
+    root = args.store
+    if not any(root.glob("step-*")):
+        check(not (root / "recovery.json").exists(), "missing checkpoint")
+        return None
+    device = Device(args, [], args.isd_layer, profile(args))
+    with Journal(root, ident) as log:
+        pkt = log.load(True, device.verify_evidence)
+        check(log.n <= args.through, "cursor past requested end")
+        if log.n < args.through:
+            return None
+        # No training to schedule. A missing 4K diagnostic or handoff needs
+        # the normal finish path; never label an incomplete prefix complete.
+        if any(
+            not (root / f"graded-4k-{n:03}.json").is_file() for n in range(1, log.n + 1)
+        ):
+            return None
+        if log.n == 64 and not (root / "handoff.json").exists():
+            return None
+        check(
+            pkt["identity"] == ident
+            and sha(root / "online" / f"step-{log.n+1:03}" / WEIGHT)
+            == pkt["transaction"]["adapter"],
+            "resume adapter",
+        )
+        manifest = log.export()
+    if log.n == 64:
+        verify(root, ident["source"])
+    replicate(root, args.backup, manifest, scope=args.scope)
+    return dict(
+        status="PREFIX_ALREADY_COMMITTED",
+        cursor=log.n,
+        head=log.parent,
+        updates=pkt["optimizer_updates"],
+        version=pkt["version"],
+        identity=ident,
+        run=False,
+    )
+
+
 def train(args, source):
     spec = plan(args, source, args.method)
     root = args.store
@@ -152,8 +208,15 @@ def train(args, source):
         if args.resume:
             check(read(root / "binding.json") == binding, "resume binding")
         immutable(root / "binding.json", binding)
+        immutable(
+            root / ".publication", dict(target=str(args.backup), scope=args.scope)
+        )
         for claim in root.glob("online/*/*.claim"):
             check(claim.with_suffix(".json").is_file(), "unknown inflight generation")
+        if args.resume:
+            done = resume_prefix(args, spec["identity"])
+            if done:
+                return done
         tm.enable(root / "telemetry" if args.telemetry else None)
         tm.call(
             "admission", execution.prepare, core.Q, root / "preflight", digest(binding)
@@ -218,6 +281,16 @@ def verify(root, source):
 
 def evaluate(args, source):
     check(args.store.is_dir() and args.store.resolve() == args.store, "evaluation root")
+    bound = args.store / ".publication"
+    if bound.exists():
+        publication = read(bound)
+        if publication["scope"] or args.scope:
+            check(
+                publication == dict(target=str(args.backup), scope=args.scope),
+                "evaluation must use the training publication",
+            )
+    if args.backup:
+        local_volume(args.backup)
     tm.enable(args.store / "telemetry" if args.telemetry else None)
     with tm.monitor(os.environ["CUDA_VISIBLE_DEVICES"].split(",")), tm.span(
         "evaluation"

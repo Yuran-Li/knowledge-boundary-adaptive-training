@@ -18,6 +18,10 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
+    pause = subs.add_parser("pause", allow_abbrev=False)
+    pause.add_argument("--store", type=Path, required=True)
+    pause.add_argument("--run", required=True)
+    pause.add_argument("--request", required=True, action="store_true")
     subs.add_parser("compare").add_argument(
         "--stores", type=Path, nargs="+", required=True
     )
@@ -79,6 +83,8 @@ def main():
             launch.plan(a, source, m)
             for m in ([a.method] if a.method else launch.METHODS)
         ]
+    elif a.action == "pause":
+        result = launch.pause(a.store, a.run, source)
     elif a.action == "compare":
         from src.kbat.unified.paired import reports
 

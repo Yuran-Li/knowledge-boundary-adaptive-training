@@ -127,8 +127,20 @@ def verify(c, d, key, known=()):
     if doc["phase"] == "archived":
         report = read("evaluation/manifest.json")
         suite = ident["runtime"]["suite"]
+        rows = j.parse(j.raw(j.obj(d, files["evaluation/rows.json"]), 256 << 20))
+        stats = read("evaluation/report.json")
         check(
-            report["suite"] == suite == model["suite"]
+            isinstance(rows, list)
+            and len(rows) == report["views"]
+            and all(row["arm"] == ident["method_id"] for row in rows)
+            and len(
+                {(row["bench"], row["id"], row["draw"], row["budget"]) for row in rows}
+            )
+            == len(rows)
+            and {row["budget"] for row in rows} == {4096, 8192}
+            and stats["summary"]
+            and "pairs" in stats
+            and report["suite"] == suite == model["suite"]
             and report["views"] == {"level1": 2960, "level2": 48096}[suite]
             and report["model"] == digest(model)
             and report["report_manifest"] == files["evaluation/report.json"]
@@ -187,6 +199,7 @@ def pull(c, d, s, t, force, probe):
     )
     j.put(d / "VERIFIED", dict(point=key, batch=m["generation"], at=time.time()))
     s.update(
+        observed_at=time.time(),
         last_success=time.time(),
         batch=m["generation"],
         verified_head=key,

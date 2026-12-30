@@ -1,0 +1,15 @@
+{
+  "base": "ff9433546043470d8b26a3a7cc4ece721f361ffc",
+  "files": {
+    "kbatctl": "f9466f18ea0a8beba8312926a59427a581515e6e9d9767023c7e67b53cf1ea1a",
+    "research/continuity.py": "b1cf6359ecadae9e4f6361c643851a29763b92078463103556facac348661fbd",
+    "research/monitor.py": "d687657f8dfb27ad2ee24518bb267e485d96cc9c50f45dba3cf076707f77445d",
+    "research/puller.py": "133de11799dd86451b96fd0781145db6b5d0d7321297bc60d890b33bcb624c9f",
+    "research/unified_archive.py": "9e12c75925b6607af9e7aefa891d7e94aaed9d68356eda80c2186dce51b7a9be"
+  },
+  "previous": {
+    "kbatctl": "109cd068741f974baf09a5689484039e296b3e0178ee75fecd983671ee93b6dd",
+    "research/continuity.py": "ea1a22d53a0ad793f65dd8830dba595a6d5200eaac4ccf81154ada34ea6e9d64",
+    "research/puller.py": "2af18732874b79c58c286b78fd3ca4034dcaf473938b3316a0e51c38f581c7e1"
+  }
+}

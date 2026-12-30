@@ -3,10 +3,11 @@
 import os, shutil, tempfile, fcntl, re
 from pathlib import Path
 from ..common import local, check, read, sha, digest
-from .state import Journal, publish, sync
 
 
 def copy(src, dst, expected):
+    from .state import sync
+
     dst.parent.mkdir(parents=True, exist_ok=True)
     if not dst.exists():
         with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as out, src.open(
@@ -67,6 +68,8 @@ def transferable(name):
 
 
 def replicate(root, target, manifest, *, scope=None, final=False):
+    from .state import publish
+
     local_volume(target)
     local_volume(root)
     target.mkdir(parents=True, exist_ok=True)
@@ -201,18 +204,13 @@ def previous(target, m, files):
 
 
 def restore(target, root, *, previous_if_corrupt=False):
-    check(
-        not root.exists()
-        and root.resolve() == root
-        and target.resolve() == target
-        and not root.is_relative_to(target),
-        "fresh restore destination",
-    )
     index = read(local(target, "index.json"))
     return install(target, root, index, previous_if_corrupt=previous_if_corrupt)
 
 
 def install(target, root, index, *, objects=False, previous_if_corrupt=False):
+    from .state import Journal, publish, sync
+
     check(
         not root.exists()
         and root.resolve() == root

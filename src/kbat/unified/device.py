@@ -125,7 +125,6 @@ class Device:
         )
 
     def read_batch(self, step):
-        check(not (self.root / "PAUSE").exists(), "paused")
         if self.prepared:
             value = self.prepared.result()
             self.prepared = None

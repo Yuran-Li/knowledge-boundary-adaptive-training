@@ -352,6 +352,9 @@ def pull(c, d, force=False, probe=False):
             if prior == key:
                 if force:
                     j.verify(d, key, c["identity"])
+                    if m["phase"] == "archived":
+                        check(observe(c, d)[0] == key, "terminal head changed")
+                        s["observed_at"] = time.time()
                 s.update(
                     last_success=time.time(),
                     batch=m["batch"],
@@ -438,6 +441,8 @@ def pull(c, d, force=False, probe=False):
             if m["phase"] == "archived":
                 # A closing acknowledgement always includes a fresh full read.
                 j.verify(d, key, c["identity"], deep=False)
+                check(observe(c, d)[0] == key, "terminal head changed")
+                s["observed_at"] = time.time()
             check(
                 meta(c, d, "points/" + key + "/manifest.json") == j.encode(m),
                 "remote revision changed",

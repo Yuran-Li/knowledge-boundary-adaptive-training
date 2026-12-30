@@ -3,6 +3,7 @@
 import hashlib, json
 from pathlib import Path
 
+OPERATIONS = "b1b44f4d8188c6d6c0317acf6ab1a3c85e049d3af0d32cd638d5f75ad4fa0f8f"
 RUNTIME = "312e9b21ad3e333d9354f8ab9e61510ea8ac3adab266d44fa847ba98fe4c7281"
 CONTINUITY = "c689120bbebc0d60ebcb510dd70bdcee96f39b592a793f19d4bad9ff6f848adb"
 PIN_LOCK = "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834"
@@ -57,7 +58,18 @@ def check_files(root):
         },
         "unexpected runtime review scope",
     )
-    for name, h in (v | overlay | runtime).items():
+    ops = load("configs/research/operations.lock.json", OPERATIONS)
+    changed = {"kbatctl", "research/continuity.py", "research/puller.py"}
+    added = {"research/monitor.py", "research/unified_archive.py"}
+    require(
+        ops["base"] == "ff9433546043470d8b26a3a7cc4ece721f361ffc"
+        and ops["previous"] == {k: overlay[k] for k in changed}
+        and set(ops["files"]) == changed | added
+        and (changed | added).isdisjoint(v.keys() | runtime.keys())
+        and added.isdisjoint(overlay),
+        "operations overlay scope",
+    )
+    for name, h in (v | overlay | runtime | ops["files"]).items():
         f = root / name
         require(
             f.is_file()
