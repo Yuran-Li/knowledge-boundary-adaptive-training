@@ -199,11 +199,15 @@ def run_evaluation(args, source):
     from ..baseline.evaluation import lookup
 
     protocol_guard.verify(core.Q)
+    from . import dynamic
+
     doc = verify(args.store, source)
     todo = []
     tasks = requests(doc)
     targets = read(core.asset("level2/targets.json"))
     current = live.Live(core.Q)
+    if dynamic.recover(current.cache, [(t["key"], t["request"]) for t in tasks]):
+        current = live.Live(core.Q)
     for t in tasks:
         k, u, rule = t["key"], t["id"], t["scorer"]
         pair = current.existing(k, u, targets[u], rule)
@@ -221,6 +225,16 @@ def run_evaluation(args, source):
                     rule,
                 )
             )
+    jobs = [(v[5], v[6]) for v in todo if v[5] not in current.cache.live]
+    if jobs and args.eval_gpus > 1:
+        dynamic.dispatch(
+            current.cache, doc, jobs, args.eval_gpus, args.store / "eval-preflight"
+        )
+        current = live.Live(core.Q)
+        check(
+            all(current.cache.live[k][0] == "done" for k, x in jobs),
+            "dynamic completion",
+        )
     if todo:
         live.dispatch(current, todo, "unified", args.execute)
     current = live.Live(core.Q)
@@ -255,4 +269,14 @@ def run_evaluation(args, source):
         report_manifest=sha(out / "report.json"),
     )
     immutable(out / "manifest.json", receipt)
+    write(
+        out / ("runtime-" + str(__import__("time").time_ns()) + ".json"),
+        dict(
+            width=args.eval_gpus,
+            telemetry=args.telemetry,
+            model=digest(doc),
+            misses=len(jobs),
+        ),
+        True,
+    )
     return receipt

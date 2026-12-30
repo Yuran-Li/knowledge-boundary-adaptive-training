@@ -37,6 +37,8 @@ def main():
             p.add_argument("--run", required=action == "train", default="preview")
             p.add_argument("--suite", choices=["level1", "level2"], default="level1")
             p.add_argument("--through", type=int, choices=range(1, 65), default=64)
+        if action == "eval":
+            p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
         if action == "train":
             p.add_argument("--resume", action="store_true")
             p.add_argument("--history", type=Path)
