@@ -1,0 +1,68 @@
+"""Unified Qwen candidate. Plan is CPU-only. Devices require an explicit subcommand and opt-in."""
+
+from pathlib import Path
+import argparse, sys, os, json
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+if __name__ == "__mp_main__" and os.getenv("KBAT_ENGINE_CHILD") == "1":
+    from src.kbat.engine import compatibility
+
+    compatibility()
+
+
+def main():
+    from research.source import inspect
+    from src.kbat.unified import launch, replica
+    from src.kbat.common import check
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="action", required=True)
+    for action in ("plan", "train", "restore", "eval"):
+        p = subs.add_parser(action)
+        if action != "plan":
+            p.add_argument("--store", required=True, type=Path)
+        if action in ("train", "restore"):
+            p.add_argument("--backup", required=True, type=Path)
+        if action in ("train", "eval"):
+            p.add_argument("--execute", action="store_true", required=True)
+        if action in ("plan", "train"):
+            p.add_argument(
+                "--method", choices=launch.METHODS, required=action == "train"
+            )
+            p.add_argument("--run", required=action == "train", default="preview")
+            p.add_argument("--suite", choices=["level1", "level2"], default="level1")
+            p.add_argument("--through", type=int, choices=range(1, 65), default=64)
+        if action == "train":
+            p.add_argument("--resume", action="store_true")
+            p.add_argument("--history", type=Path)
+            p.add_argument("--isd-layer", type=Path)
+    a = parser.parse_args()
+    os.umask(0o077)
+    check(__debug__, "assertions required")
+    source = inspect(ROOT)["commit"]
+    if a.action == "plan":
+        result = [
+            launch.plan(a, source, m)
+            for m in ([a.method] if a.method else launch.METHODS)
+        ]
+    elif a.action == "restore":
+        result = replica.restore(a.backup, a.store)
+    else:
+        ids = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")
+        check(
+            a.execute
+            and len(ids) == len(set(ids)) == 8
+            and all(s.isdigit() for s in ids),
+            "eight explicitly assigned GPUs",
+        )
+        result = (
+            launch.train(a, source)
+            if a.action == "train"
+            else launch.evaluate(a, source)
+        )
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

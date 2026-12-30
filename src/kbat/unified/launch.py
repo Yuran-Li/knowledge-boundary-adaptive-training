@@ -1,0 +1,218 @@
+"""Independent candidate entry. Never invoked by kbatctl."""
+
+import os, sys, subprocess, fcntl
+from types import SimpleNamespace
+from research.scientific_config import resolve
+from ..common import ROOT, check, read, sha, digest, local, write
+from ..baseline import core, execution
+from ..devices import reserve
+from ..handoff import WEIGHT
+from .device import Device, immutable, seal
+from .state import Journal, identity, publish
+from .trainer import Trainer
+from .evaluation import handoff, requests
+from .workers import shutdown
+
+METHODS = ("grpo", "m1", "m1-f", "isdpo", "isdpo-kbat")
+
+
+def profile(args):
+    return dict(train=4, rollout=4, wave=16, adapter="peft-vllm", logical=4)
+
+
+def plan(args, source, method):
+    recipe, p = resolve(method)
+    rt = profile(args)
+    return dict(
+        identity=identity(args.run, p, source, dict(**rt, suite=args.suite)),
+        recipe=vars(recipe),
+        config=p["recipe"],
+        order=p["order"],
+        evaluation=core.cfg(args.suite),
+        shared=p["budget"]["shared_first"],
+        stress=recipe.zero == "SDPO",
+        through=args.through,
+        gpu="GPU_RUNTIME_PENDING",
+    )
+
+
+def stress(x, method):
+    check(
+        x and x.resolve() == x and not (x / "PREFLIGHT.json").exists(),
+        "fresh private stress checkout",
+    )
+    pins = read(ROOT / "tests/regression/source_pins.json")[method]
+    for name, h in pins.items():
+        check(sha(local(x, name)) == h, "private layer " + name)
+    check(
+        sha(x / "stress.py")
+        == "d11486b46608b3c329a0cb75c241468826670c3fde987d32b1b626c3ea5e4a83",
+        "stress source",
+    )
+    protocol = read(x / "protocol.json")
+    check(protocol.get("research_method", "isdpo") == method, "stress method")
+    subprocess.run(
+        [sys.executable, "-IBu", x / "stress.py"],
+        cwd=x / "worktree",
+        env=dict(os.environ, KBAT_ASSIGNED=os.environ["CUDA_VISIBLE_DEVICES"]),
+        check=True,
+        timeout=7200,
+    )
+    pre = read(x / "PREFLIGHT.json")
+    direct = pre["direct"]
+    check(
+        pre["protocol_sha"] == sha(x / "protocol.json")
+        and pre["status"] == "PASS"
+        and pre["restored"]
+        and pre["optimizer_steps"] == pre["scheduler_steps"] == pre["generated"] == 0
+        and pre["commit"] == protocol["commit"]
+        and len(pre["driver"]) == 8
+        and all(v["min_free"] >= 4096 * 1024**2 for v in pre["driver"].values())
+        and direct["cosine"] > 0.9995
+        and direct["error"] <= 3e-7 + 0.03 * direct["reference_norm"]
+        and pre["probability_max_error"] < 0.8
+        and pre["probability_mean_error"] < 0.16
+        and pre["wave"] == int(os.environ["KBAT_WAVE"]),
+        "stress admission",
+    )
+    return x / "worktree/src/kbat/rawprob.py"
+
+
+def train(args, source):
+    spec = plan(args, source, args.method)
+    root = args.store
+    check(
+        args.backup
+        and root.resolve() == root
+        and args.backup.resolve() == args.backup
+        and not root.is_relative_to(args.backup)
+        and not args.backup.is_relative_to(root),
+        "dedicated absolute stores",
+    )
+    if args.history:
+        check(
+            args.history.is_dir()
+            and args.history.resolve() == args.history
+            and all(not p.is_relative_to(args.history) for p in (args.backup, root)),
+            "sealed history",
+        )
+    check(
+        not spec["stress"] or (args.isd_layer and args.history),
+        "stress and shared history required",
+    )
+    check(
+        1 <= args.through <= 64 and args.resume == root.exists(),
+        "explicit resume or unused store",
+    )
+    root.mkdir(parents=True, exist_ok=args.resume)
+    with (root / ".launch").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        binding = dict(identity=spec["identity"], history=str(args.history))
+        if args.resume:
+            check(read(root / "binding.json") == binding, "resume binding")
+        immutable(root / "binding.json", binding)
+        for claim in root.glob("online/*/*.claim"):
+            check(claim.with_suffix(".json").is_file(), "unknown inflight generation")
+        execution.prepare(core.Q, root / "preflight", digest(binding))
+        raw = stress(args.isd_layer, args.method) if spec["stress"] else None
+        with reserve(8) as cards:
+            service = Device(args, cards, raw, profile(args))
+            try:
+                job = Trainer(args.method, args.run, source, root, service, args.suite)
+                check(job.ident == spec["identity"], "execution identity")
+                result = job.run(args.through, args.resume and any(root.glob("step-*")))
+                service.finish()
+                return result
+            finally:
+                shutdown(service.train + service.roll)
+
+
+def verify(root, source):
+    doc = read(root / "model.json")
+    ident = doc["identity"]
+    _, p = resolve(ident["method"])
+    check(
+        ident == identity(ident["run_id"], p, source, ident["runtime"])
+        and ident["backend_identity"] == "unified_cuda/1",
+        "evaluation origin",
+    )
+    with Journal(root, ident) as j:
+        pkt = j.load(True)
+        state = SimpleNamespace(
+            version=pkt["version"], cursor=j.n, updates=pkt["optimizer_updates"]
+        )
+        expect = seal(
+            handoff(p, ident, state, j.parent, ident["runtime"]["suite"]),
+            root / "online/step-065",
+        )
+        check(
+            doc == expect
+            and doc["files"][WEIGHT] == pkt["transaction"]["adapter"]
+            and read(root / "handoff.json") == dict(model=digest(doc), head=j.parent),
+            "model seal",
+        )
+    return doc
+
+
+def evaluate(args, source):
+    from ..baseline import live, stats, protocol_guard
+    from ..baseline.evaluation import lookup
+
+    protocol_guard.verify(core.Q)
+    doc = verify(args.store, source)
+    todo = []
+    tasks = requests(doc)
+    targets = read(core.asset("level2/targets.json"))
+    current = live.Live(core.Q)
+    for t in tasks:
+        k, u, rule = t["key"], t["id"], t["scorer"]
+        pair = current.existing(k, u, targets[u], rule)
+        if not pair or set(pair) != {4096, 8192}:
+            todo.append(
+                (
+                    doc,
+                    doc["method_id"],
+                    t["bench"],
+                    u,
+                    t["draw"],
+                    k,
+                    t["request"],
+                    targets[u],
+                    rule,
+                )
+            )
+    if todo:
+        live.dispatch(current, todo, "unified", args.execute)
+    current = live.Live(core.Q)
+    rows = []
+    for t in tasks:
+        k, u, rule = t["key"], t["id"], t["scorer"]
+        missing, gaps, items = lookup(
+            [k], {k: current.existing(k, u, targets[u], rule)}, rule
+        )
+        check(
+            not missing
+            and not gaps
+            and all(
+                (r["id"], r["draw"], r["seed"], r["bench"])
+                == (u, t["draw"], t["request"]["seed"], t["bench"])
+                for r in items
+            ),
+            "evaluation coverage",
+        )
+        rows.extend(r | dict(arm=doc["method_id"]) for r in items)
+    summary, pairs = stats.aggregate(rows, doc["spec"])
+    out = args.store / "evaluation"
+    out.mkdir(exist_ok=True)
+    immutable(out / "rows.json", rows)
+    immutable(out / "report.json", dict(summary=summary, pairs=pairs))
+    receipt = dict(
+        model=digest(doc),
+        suite=doc["suite"],
+        keys=digest([t["key"] for t in tasks]),
+        views=len(rows),
+        result_manifest=sha(out / "rows.json"),
+        report_manifest=sha(out / "report.json"),
+    )
+    immutable(out / "manifest.json", receipt)
+    return receipt

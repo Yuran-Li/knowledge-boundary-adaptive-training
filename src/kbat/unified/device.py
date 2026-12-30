@@ -1,0 +1,310 @@
+"""Live ports of the unified lifecycle. Model imports follow device admission."""
+
+from pathlib import Path
+import os, shutil, json
+import torch
+from ..common import sha, check, digest, read, lines, write, js, local
+from ..handoff import CONFIG, WEIGHT, check_adapter
+from ..devices import envgpu
+from ..baseline import core, loader, scoring_client
+from ..science.batch import Routing
+from ..isdpo.objective import flat
+from . import workers
+from .replica import replicate, copy
+
+
+def immutable(path, value):
+    if path.exists():
+        check(read(path) == json.loads(js(value)), "immutable evidence " + path.name)
+    else:
+        write(path, value, True)
+
+
+def history(src, n):
+    rec = read(src / f"commit-{n:03}.json")
+    row = src / f"step-{n:03}.json"
+    bound = read(src / f"bound-{n:03}.json")
+    d = src / "online" / f"step-{n:03}"
+    claims = {
+        k: read(local(d, k + ".claim"))
+        for k in bound["keys"]
+        if local(d, k + ".claim").exists()
+    }
+    return dict(
+        commit=rec,
+        bound=bound,
+        row=read(row),
+        row_sha=sha(row),
+        claims=claims,
+        records={k: read(local(d, k + ".json")) for k in claims},
+    )
+
+
+class Device:
+    def __init__(self, args, ids, raw, profile):
+        self.args, self.ids, self.raw, self.profile = args, ids, raw, profile
+        self.root = args.store
+        self.train, self.roll = [], []
+
+    def build(self, plan, recipe):
+        from ..baseline import runtime
+
+        self.cfg, self.recipe = plan["recipe"], recipe
+        self.rows, self.order, _ = loader.dataset(self.cfg)
+        check(digest(self.order) == plan["order"], "training order")
+        self.tok = core.tokenizer(core.Q)
+        self.roster = list(lines(core.asset(core.Q + "/train_slots.jsonl")))
+        check(len(self.roster) == 8192, "roster")
+        shape = (129 + int(bool(self.raw)), 132120576)
+        check(shutil.disk_usage("/dev/shm").free >= 72 * 1024**3, "shared memory")
+        self.buffer = torch.empty(shape, dtype=torch.float32).share_memory_()
+        for d in self.ids[4:]:
+            self.roll.append(
+                workers.Child(d, workers.rollout_rank, core.snapshot(core.Q), self.raw)
+            )
+        for rank, d in enumerate(self.ids[1:4], 1):
+            self.train.append(
+                workers.Child(
+                    d,
+                    workers.train_rank,
+                    rank,
+                    recipe,
+                    self.cfg,
+                    self.buffer,
+                    runtime.STOPS,
+                )
+            )
+        os.environ.update(envgpu(self.ids[0]))
+        for child in self.roll:
+            child.ready()
+        net, ps, _, _ = runtime.setup()
+        torch.cuda.manual_seed(42)
+        check(
+            runtime.fingerprint(runtime.adapter(net)) == self.cfg["initial"],
+            "initial LoRA",
+        )
+        self.frozen = [(p, p._version) for p in net.parameters() if not p.requires_grad]
+        self.streams = [torch.cuda.get_rng_state()] + [
+            torch.tensor(list(c.ready()[0]), dtype=torch.uint8) for c in self.train
+        ]
+        return net
+
+    def optimizer(self, ps, c):
+        return torch.optim.AdamW(
+            ps,
+            lr=c["lr"],
+            betas=tuple(c["adamw_betas"]),
+            weight_decay=c["weight_decay"],
+            eps=c["eps"],
+            fused=True,
+        )
+
+    def read_batch(self, step):
+        check(not (self.root / "PAUSE").exists(), "paused")
+        b = self.order[step - 1]
+        pairs = [
+            core.prompt_pair(self.tok, core.Q, self.cfg, self.rows[i])
+            for i in b["index"]
+        ]
+        roster = self.roster[(step - 1) * 128 : step * 128]
+        check(
+            all(r["id"] == b["ids"][j // 8] for j, r in enumerate(roster)), "roster ids"
+        )
+        return b, pairs, roster
+
+    def sync(self, step, version, net):
+        from ..baseline import runtime
+        from safetensors.torch import load_file
+
+        check(all(p._version == old for p, old in self.frozen), "backbone changed")
+        self.behavior_version = runtime.fingerprint(runtime.adapter(net))
+        path = self.root / "online" / f"step-{step:03}"
+        path.mkdir(parents=True, exist_ok=True)
+        if step == 1 and self.args.history:
+            for arm in ("M1-1024", "M1-F-1024", "GRPO-only-1024"):
+                src = self.args.history / arm / "online" / path.name
+                if (src / WEIGHT).exists():
+                    for f in (CONFIG, WEIGHT):
+                        copy(src / f, path / f, sha(src / f))
+                    break
+        if not (path / WEIGHT).exists():
+            runtime.save(net, path, self.behavior_version)
+        check_adapter(path, base=core.cfg(core.Q)["base"])
+        check(
+            runtime.fingerprint(load_file(str(path / WEIGHT))) == self.behavior_version,
+            "LoRA archive",
+        )
+        self.path, self.fp, self.step = path, sha(path / WEIGHT), step
+        for c in self.roll:
+            c.pipe.send(("sync", step, self.fp, path, None))
+        acks = []
+        for i, c in enumerate(self.roll):
+            c.result("sync", step, self.fp)
+            acks.append((i, step, version, self.fp))
+        return self.fp, acks
+
+    def bind(self, batch, pairs, items, bound):
+        self.batch, self.pairs, self.bound = batch, pairs, bound
+        immutable(self.root / f"bound-{self.step:03}.json", bound)
+
+    def reuse(self, n, arm):
+        return history(self.args.history / arm, n)
+
+    def siblings(self, n):
+        if self.args.history:
+            for d in sorted(self.args.history.iterdir()):
+                if (d / f"commit-{n:03}.json").is_file():
+                    yield history(d, n)
+
+    def generate(self, step, adapter, missing):
+        check((step, adapter) == (self.step, self.fp), "actor version")
+        groups = [[] for c in self.roll]
+        for j, x in missing.items():
+            claim = self.path / (x.key + ".claim")
+            expect = dict(
+                step=step,
+                version=self.behavior_version,
+                prompt=digest(x.prompt),
+                seed=x.seed,
+            )
+            if claim.exists():
+                check(
+                    read(claim) == expect and claim.with_suffix(".json").exists(),
+                    "unresolved generation",
+                )
+            else:
+                check(
+                    not claim.with_suffix(".json").exists(),
+                    "unexpected existing answer",
+                )
+                groups[j % len(groups)].append((j, x, claim, expect))
+        active = []
+        for c, group in zip(self.roll, groups, strict=True):
+            if not group:
+                continue
+            for _, _, path, expect in group:
+                write(path, expect, True)
+            c.pipe.send(
+                ("generate", step, adapter, self.path, [(j, x) for j, x, _, _ in group])
+            )
+            active.append(c)
+        for c in active:
+            c.result("generate", step, adapter)
+        return {
+            j: dict(
+                sample=read(self.path / (x.key + ".json")),
+                raw=read(self.path / (x.key + ".lp")) if self.raw else None,
+                claimed=True,
+            )
+            for j, x in missing.items()
+        }
+
+    def prefill(self, rank, fp, requests):
+        c = self.roll[rank]
+        c.pipe.send(("prefill", self.step, fp, self.path, requests))
+        return c.result("prefill", self.step, fp)
+
+    def auto_sha(self, step):
+        return sha(self.root / f"auto-{step:03}.json")
+
+    def score(self, step, items, delivery):
+        for j, x in enumerate(items):
+            immutable(self.path / (x.key + ".json"), delivery.evidence[j]["sample"])
+        request = dict(
+            step=step,
+            version=self.behavior_version,
+            batch=self.batch,
+            keys=self.bound["keys"],
+            fp=self.fp,
+        )
+        immutable(self.root / f"score-{step:03}.json", request)
+        # The locked worker accepts baseline arm names. Its raw tags are common.
+        arm = core.cfg(core.Q)["arms"]["m1"] if self.raw else self.cfg["arm"]
+        scoring_client.score_batch(self.root, dict(arm=arm), step)
+        doc = read(self.root / f"graded-{step:03}.json")
+        if self.raw:
+            route = Routing.bind(
+                self.recipe, self.pairs, delivery.answers, doc["rewards"]
+            )
+            doc.update(route.receipt())
+            immutable(self.root / f"effective-{step:03}.json", doc)
+        return doc
+
+    def execute(self, op, parts, calc):
+        s = op.state
+        self.buffer[128].copy_(flat(op.ps))
+        if self.raw:
+            self.buffer[129].copy_(s.ema)
+        prior = any(r["D"] for r in s.history) if self.raw else False
+        for i, c in enumerate(self.train, 1):
+            c.pipe.send(
+                (
+                    self.step,
+                    s.version,
+                    parts[i],
+                    op.route.denominators,
+                    {j: op.lp[j] for j, *_ in parts[i] if j in op.lp},
+                    prior,
+                    bytes(s.streams[i]),
+                )
+            )
+        rows, current = workers.calculate(op, parts[0], s.streams[0])
+        s.streams[0] = torch.tensor(list(current), dtype=torch.uint8)
+        for i, c in enumerate(self.train, 1):
+            n, v, answers, new = c.receive()
+            check(
+                (n, v) == (self.step, s.version)
+                and [r["j"] for r in answers] == [j for j, *_ in parts[i]],
+                "worker binding",
+            )
+            rows.extend(answers)
+            s.streams[i] = torch.tensor(list(new), dtype=torch.uint8)
+        return rows
+
+    def acknowledge(self, step, version, report):
+        msg = (step, version, digest(report))
+        for c in self.train:
+            c.pipe.send(msg)
+        return all(c.receive() == msg for c in self.train)
+
+    def backup(self, manifest):
+        self.last = manifest
+        replicate(self.root, self.args.backup, manifest)
+
+    def seal(self, model):
+        return seal(model, self.path)
+
+    def evaluate(self, model):
+        immutable(
+            self.root / "handoff.json",
+            dict(model=digest(model), head=self.last["head"]),
+        )
+
+    def finish(self):
+        for task in scoring_client.pending:
+            task.result()
+        for n in range(1, self.last["generation"] + 1):
+            if not (self.root / f"graded-4k-{n:03}.json").exists():
+                scoring_client.score(
+                    self.root,
+                    core.cfg(core.Q)["arms"]["m1"] if self.raw else self.cfg["arm"],
+                    n,
+                    4096,
+                )
+        self.backup(self.last)
+
+
+def seal(model, path):
+    check_adapter(path, base=model["base"])
+    files = {k: sha(path / k) for k in (WEIGHT, CONFIG)}
+    wid = digest(dict(base=model["base"], adapter=files))
+    return model | dict(
+        source="unified_cuda",
+        files=files,
+        weight_id=wid,
+        base_path=str(core.snapshot(core.Q)),
+        adapter_path=str(path),
+        generation_namespace=digest(
+            [wid, model["engine"], model["tokenizer"], model["template"]]
+        ),
+    )
