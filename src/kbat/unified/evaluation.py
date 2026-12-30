@@ -220,3 +220,52 @@ def exported_student(path, doc, method, plan):
         "Student LoRA changed",
     )
     return commit["updates"], digest(commit), path.parent
+
+
+def issued(state, keys):
+    """Old ledgers only recorded intent, so their ambiguous keys stay blocked."""
+    if state.get("pending") != "eval":
+        return set()
+    if "issued_mask" not in state:
+        return set(state.get("evaluation_keys", ()))
+    n = state["planned"]
+    mask = int(state["issued_mask"], 16)
+    check(
+        0 <= mask < 1 << n and n <= len(keys) and digest(keys[:n]) == state["order"],
+        "changed evaluation plan",
+    )
+    return {key for i, key in enumerate(keys[:n]) if mask & (1 << i)}
+
+
+class EvaluationClaims:
+    """Persist only registered slots before either scheduler can submit them."""
+
+    def __init__(self, cache, ledger, keys, known):
+        self.cache, self.ledger = cache, ledger
+        self.positions = {k: i for i, k in enumerate(keys)}
+        self.mask = sum(1 << self.positions[k] for k in known)
+        ledger.save(
+            pending="eval",
+            planned=len(keys),
+            order=digest(keys),
+            issued_mask=hex(self.mask),
+            evaluation_keys=[],
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.cache, name)
+
+    def mark(self, keys):
+        for key in keys:
+            self.mask |= 1 << self.positions[key]
+        self.ledger.save(issued_mask=hex(self.mask))
+
+    def claim(self, key, owner):
+        ok = self.cache.claim(key, owner)
+        if ok:
+            self.mark([key])
+        return ok
+
+    def register(self, keys, owner):
+        self.cache.register(keys, owner)
+        self.mark(keys)

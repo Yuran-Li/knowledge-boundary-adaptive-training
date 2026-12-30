@@ -291,6 +291,10 @@ def pull(c, d, s, t, force, probe):
     j.put(d / "status", s)
     if probe or (prior == key and not force and s.get("verified_head") == key):
         return puller.status(d, c)
+    # The background poll always reports lag. Only due points move VERIFIED.
+    event = dict(batch=m["generation"], phase=doc["phase"])
+    if prior and not force and not puller.due(s, event, key, t):
+        return puller.status(d, c)
     sources = {v: k for k, v in doc["files"].items()}
     kinds = {
         h: "tensor_bytes" if k.endswith((".pt", ".safetensors")) else "science_bytes"

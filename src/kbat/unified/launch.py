@@ -14,9 +14,16 @@ from .replica import replicate, local_volume
 from .device import Device, immutable, seal
 from .state import Journal, State, identity
 from .trainer import Trainer
-from .evaluation import exported_student, ISD_REVISIONS
+from .evaluation import exported_student, ISD_REVISIONS, issued, EvaluationClaims
 from .evaluation import handoff, requests, finalize, cached, save_slot, cache_root
-from .continuity import ownership, space, prepare_attempt
+from .continuity import (
+    ownership,
+    space,
+    prepare_attempt,
+    admission_context,
+    reusable,
+    StorageLimit,
+)
 from .workers import shutdown
 
 METHODS = ("grpo", "m1", "m1-f", "isdpo", "isdpo-kbat")
@@ -75,9 +82,9 @@ def preview(args, source, method):
     )
 
 
-def verify_layer(x, method, platform=None):
+def verify_layer(x, method, platform=None, *, existing=False):
     check(
-        x and x.resolve() == x and not (x / "PREFLIGHT.json").exists(),
+        x and x.resolve() == x and (existing or not (x / "PREFLIGHT.json").exists()),
         "fresh private stress checkout",
     )
     pins = read(ROOT / "tests/regression/source_pins.json")[method]
@@ -229,9 +236,16 @@ def resume_prefix(args, spec, log, pkt, ledger):
         )
         scoring_client.diagnostics(root, dict(arm=arm), log.n)
     manifest = log.export()
-    doc = replicate(root, args.backup, manifest, scope=args.scope)
-    if ledger and ledger.state["pending"] != "eval":
-        ledger.signed(doc, "train")
+    final = bool(
+        ledger and log.n == 64 and (root / "evaluation/manifest.json").exists()
+    )
+    if final:
+        verified_evaluation(root, read(root / "model.json"))
+    if ledger:
+        space(root, args.backup, ident["method"], log.n, log.n, admission=True)
+    doc = replicate(root, args.backup, manifest, scope=args.scope, final=final)
+    if ledger and (ledger.state["pending"] != "eval" or final):
+        ledger.signed(doc, "eval" if ledger.state["pending"] == "eval" else "train")
     return dict(
         status="PREFIX_ALREADY_COMMITTED",
         cursor=log.n,
@@ -241,6 +255,81 @@ def resume_prefix(args, spec, log, pkt, ledger):
         identity=ident,
         run=False,
     )
+
+
+def admit(args, ledger, binding, spec):
+    from research.runtime_policy import publish
+    from ..baseline.protocol_guard import verify as verify_protocol
+
+    root = args.store
+    prepare_attempt(args, ledger, args.platform)
+    context = admission_context(args, ledger)
+    ticket = local(args.ledger, "model-" + context + ".json")
+    layer = args.isd_layer
+    if not args.fresh_compile_cache and reusable(
+        ticket, context, bool(layer), args.wave
+    ):
+        verify_protocol(core.Q)
+        tm.event("admission_reused", context=context)
+        return (local(layer, "worktree/src/kbat/rawprob.py") if layer else None), True
+    publish(ticket, dict(status="RECHECK_REQUIRED"))
+    if layer:
+        check(
+            not (layer / "PREFLIGHT.json").exists(),
+            "expired I-SDPO admission: supply a fresh verified private layer",
+        )
+    paths = [root / "preflight"] + (
+        [root / "wave-preflight"] if args.wave != 16 else []
+    )
+    before = {p for d in paths for p in d.glob("preflight-*.json")}
+    tm.call(
+        "admission",
+        execution.prepare,
+        core.Q,
+        root / "preflight",
+        digest(binding),
+    )
+    if args.wave != 16:
+        # Preserve the frozen 16-probe. Re-run admission at the experimental width.
+        import multiprocessing as mp
+        from ..baseline.preflight import gate
+
+        os.environ["KBAT_WAVE"] = str(args.wave)
+        with tm.span("wave_admission"):
+            proc = mp.get_context("spawn").Process(
+                target=gate, args=(root / "wave-preflight", digest(binding))
+            )
+            proc.start()
+            proc.join()
+            check(proc.exitcode == 0, "experimental wave rejected")
+    raw = (
+        tm.call("stress", stress, args.isd_layer, args.method, args.platform)
+        if spec["stress"]
+        else None
+    )
+    proofs = []
+    for directory in paths:
+        (path,) = set(directory.glob("preflight-*.json")) - before
+        proof = read(local(root, path.relative_to(root)))
+        check(
+            proof["status"] == "PASS"
+            and proof["restored"]
+            and proof["signature"] == digest(binding)
+            and proof["commit"] == binding["identity"]["source"]
+            and proof["model"] == core.Q
+            and proof["external_engine"]["finite"]
+            and len(proof["driver"]) == 8,
+            "invalid model admission receipt",
+        )
+        proofs.append(proof)
+    body = dict(
+        context=context,
+        proofs=proofs,
+        stress=read(layer / "PREFLIGHT.json") if layer else None,
+    )
+    publish(ticket, dict(body=body, sha=digest(body)))
+    tm.event("admission_full", context=context)
+    return raw, False
 
 
 def train(args, source):
@@ -335,38 +424,31 @@ def train(args, source):
                     if done:
                         return done
                 if spec["stress"]:
-                    verify_layer(args.isd_layer, args.method, args.platform)
-                space(
+                    verify_layer(
+                        args.isd_layer, args.method, args.platform, existing=True
+                    )
+                growth = space(
                     root, args.backup, args.method, log.n, args.through, admission=True
                 )
-                prepare_attempt(args, ledger, args.platform)
-                tm.call(
-                    "admission",
-                    execution.prepare,
-                    core.Q,
-                    root / "preflight",
-                    digest(binding),
-                )
-                if args.wave != 16:
-                    # Preserve the frozen 16-probe. Re-run admission at the experimental width.
-                    import multiprocessing as mp
-                    from ..baseline.preflight import gate
-
-                    os.environ["KBAT_WAVE"] = str(args.wave)
-                    with tm.span("wave_admission"):
-                        proc = mp.get_context("spawn").Process(
-                            target=gate, args=(root / "wave-preflight", digest(binding))
-                        )
-                        proc.start()
-                        proc.join()
-                        check(proc.exitcode == 0, "experimental wave rejected")
-                raw = (
-                    tm.call(
-                        "stress", stress, args.isd_layer, args.method, args.platform
+                if getattr(args, "offline_preflight", False):
+                    core.snapshot(core.Q, True)
+                    return dict(
+                        status="OFFLINE_ADMISSION_PASS",
+                        identity=spec["identity"],
+                        scope=args.scope,
+                        growth_bytes=growth,
+                        gpu="GPU_RUNTIME_PENDING",
+                        reserved=True,
+                        run=False,
                     )
-                    if spec["stress"]
-                    else None
-                )
+                raw, reused = admit(args, ledger, binding, spec)
+                if getattr(args, "preflight_only", False):
+                    return dict(
+                        status="DEVICE_ADMISSION_PASS",
+                        reused=reused,
+                        run=False,
+                        cursor=log.n,
+                    )
                 with reserve(8) as cards, tm.monitor(cards), ThreadPoolExecutor(
                     1
                 ) as host:
@@ -381,6 +463,13 @@ def train(args, source):
                         result = job.run(args.through, args.resume, loaded=(log, pkt))
                         tm.call("finish", service.finish)
                         return result
+                    except StorageLimit as error:
+                        return dict(
+                            status="PAUSED_STORAGE",
+                            cursor=log.n,
+                            head=log.parent,
+                            reason=str(error),
+                        )
                     finally:
                         shutdown(service.train + service.roll)
 
@@ -436,7 +525,12 @@ def external_student(args, source):
     if raw.get("source") == "unified_cuda":
         producer = raw["identity"]["source"]
         check(
-            producer in (source, "d623cdacaaf01001658aca0a5c046c4821901080"),
+            producer
+            in (
+                source,
+                "d623cdacaaf01001658aca0a5c046c4821901080",
+                "da16f2ffb4b74779cc8c8aaa808c1040c083fc19",
+            ),
             "unreviewed unified producer",
         )
         model = verify(path.parent, producer, read_only=True)
@@ -519,6 +613,26 @@ def evaluate(args, source):
             return run_evaluation(args, source)
 
 
+def verified_evaluation(root, doc):
+    receipt = read(root / "evaluation/manifest.json")
+    keys = [t["key"] for t in requests(doc)]
+    check(
+        receipt["keys"] == digest(keys)
+        and receipt["views"] == 2 * len(keys)
+        and receipt["suite"] == doc["suite"]
+        and receipt["cache"] == cache_root(root, keys)
+        and all(cached(root, k) for k in keys),
+        "sealed evaluation cache drift",
+    )
+    check(
+        receipt["model"] == digest(read(root / "model.json"))
+        and receipt["result_manifest"] == sha(root / "evaluation/rows.json")
+        and receipt["report_manifest"] == sha(root / "evaluation/report.json"),
+        "sealed evaluation drift",
+    )
+    return receipt
+
+
 def run_evaluation(args, source):
     from ..baseline import protocol_guard
 
@@ -553,22 +667,7 @@ def run_evaluation(args, source):
             )
         complete = (root / "evaluation/manifest.json").exists()
         if complete:
-            receipt = read(root / "evaluation/manifest.json")
-            keys = [t["key"] for t in requests(doc)]
-            check(
-                receipt["keys"] == digest(keys)
-                and receipt["views"] == 2 * len(keys)
-                and receipt["suite"] == doc["suite"]
-                and receipt["cache"] == cache_root(root, keys)
-                and all(cached(root, k) for k in keys),
-                "sealed evaluation cache drift",
-            )
-            check(
-                receipt["model"] == digest(read(root / "model.json"))
-                and receipt["result_manifest"] == sha(root / "evaluation/rows.json")
-                and receipt["report_manifest"] == sha(root / "evaluation/report.json"),
-                "sealed evaluation drift",
-            )
+            receipt = verified_evaluation(root, doc)
         else:
             receipt = dispatch_evaluation(args, doc, ledger)
         final = receipt.get("status") != "INCOMPLETE"
@@ -619,9 +718,7 @@ def dispatch_evaluation(args, doc, ledger):
             and cache_root(args.store, keys[: p["through"]]) == p["cache"],
             "missing verified prefix",
         )
-    outstanding = (
-        ledger.state.get("evaluation_keys", []) if ledger.state["pending"] else []
-    )
+    outstanding = issued(ledger.state, keys)
     check(
         set(outstanding) <= set(keys)
         and all(k in current.cache.live or cached(args.store, k) for k in outstanding),
@@ -658,7 +755,8 @@ def dispatch_evaluation(args, doc, ledger):
     if jobs:
         prepare_attempt(args, ledger, doc["identity"]["runtime"]["platform"])
     if todo:
-        ledger.save(pending="eval", evaluation_keys=[v[5] for v in todo])
+        known = set(keys) - {k for k, _ in jobs}
+        current.cache = EvaluationClaims(current.cache, ledger, keys, known)
     if jobs and args.eval_gpus > 1:
         dynamic.dispatch(
             current.cache, doc, jobs, args.eval_gpus, args.store / "eval-preflight"

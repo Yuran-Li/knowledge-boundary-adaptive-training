@@ -58,7 +58,7 @@ flowchart TD
 - **科研层**　[iteration.consume](src/kbat/orchestration/iteration.py)、[科研算子](src/kbat/science/operators.py)、[Update](src/kbat/unified/update.py) 负责采样后的科研计算与更新。它们不读取服务器连接配置、备份进度或 Lab 心跳。
 - **统一候选训练机**　[Trainer.run](src/kbat/unified/trainer.py) → [Journal.commit 与 export](src/kbat/unified/state.py) → [Device.backup](src/kbat/unified/device.py) → [replica.replicate](src/kbat/unified/replica.py)。先持久化状态与回执、原子更名，再发布 recovery.json。镜像在本机逐个校验并最后更新 index.json。此段仍有同步本地 I/O，磁盘故障会阻断。单独 [eval](src/kbat/unified/launch.py) 完成后才发布外评结果。CPU 模拟不会产生正式终态。
 - **现有正式训练机**　[kbatctl](kbatctl) → [control.dispatch](research/control.py) → [监督进程](portable/supervise.py) 和 [job](research/job.py)。原生提交由独立 [bridge.watch/seal](research/bridge.py) 收齐配对评分后交给 [journal.spool](research/journal.py)。对象先落盘，再发布 COMPLETE 和 HEAD。导出滞后会记录 export-status，终态封存失败须处理。
-- **Lab**　[continuity.py](research/continuity.py) 管理备份与恢复，[puller.py](research/puller.py) 负责身份固定、增量、断点分片、容量检查和重试。原生按首点、相隔 4 批、30 分钟或阶段切换提升恢复点，统一候选按新索引追赶。[unified_archive.py](research/unified_archive.py) 独立验证受限文件集合、字节摘要、事务及张量、在线证据和终态外评。`VERIFIED` 是原子更新的恢复指针。`LAB_VERIFIED` 是终态核验结果，没有这一名称的普通进度文件可替代核验。
+- **Lab**　[continuity.py](research/continuity.py) 管理备份与恢复，[puller.py](research/puller.py) 负责身份固定、增量、断点分片、容量检查和重试。原生按首点、相隔 4 批、30 分钟或阶段切换提升恢复点，统一候选首点立即拉取，随后每增加 4 批或满 30 分钟追赶，trained 和 archived 强制同步。[unified_archive.py](research/unified_archive.py) 独立验证受限文件集合、字节摘要、事务及张量、在线证据和终态外评。`VERIFIED` 是原子更新的恢复指针。`LAB_VERIFIED` 是终态核验结果，没有这一名称的普通进度文件可替代核验。
 - **管理边界**　[monitor.py](research/monitor.py) 只读，无 SSH 命令执行器、暂停、重启或接管接口。通过系统只读账号和文件权限隔离监控用户。能以训练用户执行任意 shell 的人仍有账户本身的权限，子命令不提供操作系统沙箱。服务器适配使用 [deploy.py](research/deploy.py)、[runtime_gate.py](research/runtime_gate.py) 和 [runtime_policy.py](research/runtime_policy.py)。
 
 ## 统一入口操作顺序
@@ -129,11 +129,24 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 ./kbatctl candidate eval --store "$LIVE" --backup "$PUB" "${LABELS[@]}" "${GUARD[@]}" --execute
 ```
 
-上面 train 和 eval 是真实设备命令模板，分别要求授权和八张明确分配的设备。I 系列训练另加 `--history` 和 `--isd-layer`，参见[操作指南](docs/OPERATIONS_GUIDE.md)。真实候选必须成对传实例和代次，明确总时限，并预置权限 0700 的独立持久卷账本目录。训练与接管必须指向同一权威账本。CPU 演练仍可省略发布标签。暂停请求绑定 run 与源码，在下个批边界生效。已确认退出后以相同训练参数追加 `--resume`。已达到所请求批次且交接齐全时，验证后返回 PREFIX_ALREADY_COMMITTED。尚需计算时仍执行对应模型准入。若主目录损坏，可用 `candidate restore --backup "$PUB" --store "$NEW"` 恢复到新目录并另配新发布区。完整外评必须沿用训练的发布绑定。不同运行、源码、后端或配置不可混用。
+以上为设备操作模板，仅在获准后执行。实例、代次和监督总时限必须明确。可省略 --ledger，默认使用仓库 runs/candidate-local。它保存单写锁、本地事务和模型兼容凭据，需要本机持久目录、0700、当前用户所有、与训练及发布目录互不包含。三者可在同一盘。所有操作者须固定使用同一状态目录，禁止另开目录绕过互斥。该锁不跨机。训练与外评分开执行。训练完成、模型导出、外评完成、本地发布、Lab VERIFIED 和终态 LAB_VERIFIED 各有独立证据。
 
-当前设备入口要求平台与实际机器匹配，默认 lab。I 系列的历史根为冷恢复目录下的 `stage0c/isdpo/reference`，私有层取同一源码构建时产生的 `integrated/runs/research/` 下 I 方法协议目录。每次需要执行压力检查时使用无旧回执的新层。中途恢复保持完整压力准入。编译缓存损坏时保留旧目录，人工排除未决请求后用 `--fresh-compile-cache` 新开隔离缓存。不会自动重试生成。
+**禁止 Codex 临时引入未经负责人确认的自动暂停规则。** 监控默认只读，不能因低吞吐、时间经过、规划余量、备份落后、断网或心跳过期控制训练。必须通过已有授权接口请求实验控制。远端失联期间报告最后已验证批次和未备份量，最新状态不可见时标为未知。关闭编辑器前确认进程由持久会话或作业调度器托管，前台 SSH 退出可能导致挂断。
 
-只读 `candidate points --backup "$PUB"` 显示保留的历史索引，`candidate restore --point` 可以把完整前缀还原到空目录。旧点仅供审查，不能据此重发丢失的请求。接管前先停用旧写者并核对独立账本、最新签收点与新发布区，使用新代次和 `--retired-point` 指定经确认的原发布点。缺权威账本、存在未决意图或无法隔离旧写者时停止接管。不同故障域需要部署方证明，单独分区号无法证明这一点。
+#### 启动检查
+
+1. 首次部署核验包、资产、内存、设备、NCCL 和运行环境。部署硬件验收命令独立于候选训练。以 --offline-preflight 代替 --execute 可以在无设备时预留新 run、验证本地身份和空间。随后必须沿用原参数并加 --resume。设备授权允许时用 --execute --preflight-only 在实际模型准入后停止。
+2. [launch.admit](src/kbat/unified/launch.py) 仅在缺少可信兼容回执、环境或相关配置变化、显式重建编译缓存时执行完整模型检查。默认 wave16 执行一次基线 gate，I 系列额外执行一次冻结 stress。I 需要 --history 指向冷恢复目录 stage0c/isdpo/reference，--isd-layer 指向按当前源码构建的私有协议目录。重做检查时需提供无旧 PREFLIGHT 的合格层。命中时仍校验层源码，跳过两项压力测试及其外评引擎。保留旧损坏缓存，核清未决请求后显式传 --fresh-compile-cache 生成独立命名空间，禁止自动重发生成。
+3. 每次实际启动仍核对设备 UUID、驱动、型号、可见卡、内存、共享内存、资源配额、包和模型内容、科研输入及锁。当前启动环境和二进制摘要影响兼容性。旧硬件入口的 24 小时窗口不用于模型压力测试复用。正常设备变化不能在原轨迹上静默接续。
+4. 同机先确认旧进程退出，带原参数 --resume。先验证提交链、模型、优化器、RNG、身份和发布点，拒绝未决生成、冲突写者及损坏文件。正常续训原地读取，无整链搬迁。已达目标时复验交接与归档后快返，不派发外评。需要新批时才初始化训练模型、恢复状态与同步 LoRA。暂停请求到下一批边界生效。
+5. [continuity.space](src/kbat/unified/continuity.py) 按文件系统分别计算下一批状态、适配器、诊断、并发写入、缺失镜像和 inode。临时文件改名不再计第二份完整状态。全程空间预测偏低只告警。下一批写入不安全才在批次边界返回 PAUSED_STORAGE，初始空间不足拒绝启动。运行中实际写盘失败停止提交，先核验最后完整点，禁止自动删除唯一资产。
+
+#### 接管与签收
+
+- 本地导出失败须修复发布区并从已提交点续接。网络失败保留本地索引和 Lab 分片，拉取器独立重试。禁止用镜像代替 Lab 签收。终态执行 backup flush 和 backup verify，核对最终归档再释放实例。
+- 用 candidate points --backup "$PUB" 只读定位完整前缀。candidate restore 可还原到空目录，独自不能授权回滚。原状态目录仍在时，只允许新代次用 --resume --retired-point "$POINT" 接管相同已确认点。若本地签收落后，必须由独立 Lab 证据证明是相邻、同源的已提交后继，或完整归档。
+- 整机丢失时先确认旧任务已经停止或隔离。无法确认时等待人工决定。按上文 recover restore 只从 Lab 当前 VERIFIED 还原，将完整目录含隐藏回执交付新机，复核源码、run、历史和配置。使用新实例标签、新代次、新发布区、原训练参数，加 --resume --retired-point "$POINT" --accept-gap-through N。后者仅在本地状态已丢失且明确授权时使用，N 为可能到达的最远批次，不知时取 64。仅首次接管传该参数。recovery-gap-*.json 记录原身份、签收批次、可能缺口、未知请求和新代次。只从签收批次的下一批继续。跨机可能损失进度和重复计算，无远端排他保证。
+- 登记唯一有效的后继代次，旧尾段仅留审计，不得汇入统计、按成绩选点或重放选定链中的批次。未派发槽可继续，已登记却缺少可信结果的请求必须先核账。
 
 ### 最终归档和费用
 
@@ -145,6 +158,6 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 verify 核验现有恢复点。finalize 强制同步并核验最后发布点，只有最新完整 archived 才成功。若拉取锁正被占用，等本次传输结束后重试。若只见 trained、缺少外评或发现损坏，保留源数据和实例，查明缺漏。不得用空文件、重写摘要或人工填状态结案。完成后单独按保留策略归档日志、回执、Lab 仓库和用于恢复的同版源码。关闭实例、删除卷、清理历史均须另行授权。
 
 - 正式训练的分离监督进程、工作进程、本机导出器分别驻留到结束。Lab 拉取器应常驻到归档确认，monitor 可随时退出。已分离进程在操作系统保留会话的前提下不依赖 Codex 或 VS Code。候选 train、eval 和 monitor 默认前台运行，需事先使用获准的持久会话或作业管理器。断开前台终端可能终止它们。没有安装自动重启或开机服务。
-- 网络慢、Lab 离线、积压 8 或 16 批、SSH 短断、单次失败和过期监控心跳只增加丢失风险。真实事务错误、写盘失败、校验损坏、并发写者、未知生成、设备或评分失败、LoRA ACK 缺失、授权暂停、明确停止或监督超时可阻断启动、推进或恢复。正式准入时的备份可用性检查仍生效。Stage 1 设备验收有自己的超时规则，不用于日常训练观察。
+- 网络慢、Lab 离线、积压 8 或 16 批、SSH 短断、单次失败和过期监控心跳只增加丢失风险。真实事务错误、写盘失败、校验损坏、并发写者、未知生成、设备或评分失败、LoRA ACK 缺失、授权暂停、明确停止或监督超时可阻断启动、推进或恢复。旧正式部署入口仍受原策略约束，统一候选不依赖 Lab 在线。Stage 1 设备验收有自己的超时规则，不用于日常训练观察。
 - 云端实例闲置、等待同步、暂停后保留实例，以及磁盘、快照、网络流量、跨机复制、真实预检、训练与评估都可能产生费用。暂停训练不会自动释放租用资源。只读监控不会申请新实例或开启 GPU 工作。
 - 复核用 `CUDA_VISIBLE_DEVICES='' python -IB tests/server_operations.py`，仅在隔离的干净检出与核准 CPU 环境运行。测试使用本地临时目录和模拟断线。没有验证真实 SSH、SFTP 权限、云端容量、GPU 或真实六基准归档。

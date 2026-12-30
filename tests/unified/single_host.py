@@ -1,0 +1,377 @@
+"""CPU-only regressions for the round-two interruption boundaries."""
+
+import os, sys, tempfile, subprocess, json, time, warnings
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from research import puller, unified_archive, runtime_gate
+from research.stage1 import preflight
+from src.kbat.common import read, write, digest, sha
+from src.kbat.baseline import live, scoring_client, core
+from src.kbat.evaluation.cache import Cache
+from src.kbat.unified import launch as L, continuity as ct, replica, dynamic, evaluation
+from src.kbat.unified.trainer import Trainer
+from src.kbat.unified.offline import Offline
+import torch
+
+
+def reject(fn, *args, **kw):
+    try:
+        fn(*args, **kw)
+    except (ValueError, OSError):
+        return
+    raise AssertionError("unexpected success")
+
+
+def cli(w):
+    out = subprocess.check_output(
+        [
+            ROOT / "kbatctl",
+            "candidate",
+            "train",
+            "--platform",
+            "vast",
+            "--method",
+            "m1",
+            "--run",
+            "single-test",
+            "--store",
+            w / "new",
+            "--backup",
+            w / "pub",
+            "--ledger",
+            w / "local",
+            "--instance",
+            "test",
+            "--generation",
+            "g1",
+            "--through",
+            "64",
+            "--offline-preflight",
+            "--timeout-seconds",
+            "180",
+        ]
+    )
+    result = json.loads(out)
+    assert result["status"] == "OFFLINE_ADMISSION_PASS" and not result["run"]
+    assert (w / "new").stat().st_dev == (w / "local").stat().st_dev
+    assert not list((w / "new").glob("step-*"))
+    print("single device CLI", result["status"], result["gpu"])
+
+
+def admission(w):
+    import importlib.metadata
+
+    layer = w / "private"
+    write(layer / "stress.py", "mock")
+    write(layer / "protocol.json", dict(commit="private", code={}, pins={}))
+    write(w / "runtime/.ready", {})
+    a = NS(
+        store=w / "one",
+        platform="vast",
+        ledger=w,
+        isd_layer=layer,
+        wave=16,
+        placement="original",
+        host=False,
+        pipeline=False,
+        fresh_compile_cache=False,
+        method="isdpo",
+        scope=dict(instance="x", generation="g1"),
+    )
+    a.store.mkdir()
+    ledger = ct.Ledger(w / "control")
+    ledger.state = {}
+
+    def prepare(model, folder, signature):
+        write(
+            folder / f"preflight-{time.time_ns()}.json",
+            dict(
+                status="PASS",
+                restored=True,
+                signature=signature,
+                commit="unit",
+                model=model,
+                external_engine=dict(finite=True),
+                driver=list(range(8)),
+            ),
+        )
+
+    def stress(x, *_):
+        write(x / "PREFLIGHT.json", dict(status="PASS"))
+        return x / "worktree/src/kbat/rawprob.py"
+
+    resources = dict(
+        shm_free=128 * ct.GIB,
+        headroom=180 * ct.GIB,
+        shm_inodes=10000,
+        effective_cores=16,
+        cgroup=[dict(path="/", limit=256 * ct.GIB)],
+    )
+    with patch.dict(os.environ), patch(
+        "src.kbat.baseline.protocol_guard.verify"
+    ) as guard, patch.object(
+        ct, "hardware", return_value=["card"] * 8
+    ) as hw, patch.object(
+        preflight, "memory", return_value=resources
+    ) as mem, patch.object(
+        sys, "prefix", str(w / "runtime/env")
+    ), patch.object(
+        importlib.metadata, "version", side_effect=core.cfg(core.Q)["env"].get
+    ), patch.object(
+        runtime_gate, "runtime_files", return_value={"binaries": "base"}
+    ) as files, patch.object(
+        core, "snapshot", return_value=w
+    ), patch.object(
+        L.execution, "prepare", side_effect=prepare
+    ) as gp, patch.object(
+        L, "stress", side_effect=stress
+    ) as sd:
+
+        def run(name):
+            return L.admit(
+                a,
+                ledger,
+                dict(identity=dict(source="unit", run_id=name)),
+                dict(stress=True),
+            )[1]
+
+        assert not run("a")
+        proof = next(w.glob("model-*.json"))
+        os.utime(proof, (1, 1))
+        assert run("a")
+        a.store = w / "two"
+        a.store.mkdir()
+        a.scope["generation"] = "g2"
+        assert (
+            run("b")
+            and gp.call_count == sd.call_count == 1
+            and hw.call_count == mem.call_count == 3
+        )
+        assert guard.call_count == 2
+        print(
+            "admit cold/resume/new full gate and private stress 1/0/0, live checks 1/1/1"
+        )
+        files.return_value = {"binaries": "changed"}
+        a.isd_layer = w / "fresh"
+        write(a.isd_layer / "stress.py", "mock")
+        write(a.isd_layer / "protocol.json", read(layer / "protocol.json"))
+        assert not run("b") and gp.call_count == sd.call_count == 2
+        proof = next(p for p in w.glob("model-*.json") if p != proof)
+        proof.write_bytes(b"{")
+        reject(run, "b")
+        print("changed runtime revalidated, corrupt proof not reused")
+
+
+def capacity(w):
+    a, b = w / "train", w / "mirror"
+    a.mkdir()
+    with patch.object(
+        ct.shutil, "disk_usage", return_value=NS(free=10 * ct.GIB)
+    ), warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        for m in L.METHODS:
+            assert ct.space(a, b, m, 0, 64, admission=True) > 10 * ct.GIB
+            ct.space(a, b, m, 1, 64, admission=False)
+        assert sum("capacity forecast" in str(x.message) for x in seen) == 5
+    with patch.object(ct.shutil, "disk_usage", return_value=NS(free=0)):
+        reject(ct.space, a, b, "m1", 1, 64, admission=False)
+    s = dict(verified_head="old", batch=1, last_success=1)
+    assert not puller.due(s, dict(batch=4, phase="batch"), "next", 1800)
+    assert puller.due(s, dict(batch=5, phase="batch"), "next", 2)
+    assert puller.due(s, dict(batch=2, phase="batch"), "next", 1801)
+    assert puller.due(s, dict(batch=2, phase="archived"), "next", 2)
+    print("capacity planning warning vs actual disk stop, backup 4/1800/terminal PASS")
+
+
+def transfer(w):
+    a, b, d = w / "train", w / "mirror", w / "lab"
+    scope = dict(instance="cpu", generation="g1")
+    job = Trainer("m1", "test", "cpu", a, Offline((a, b), scope=scope))
+    job.run(1)
+    ident = job.ident
+    c = dict(
+        mode="local",
+        format="unified-v1",
+        run="test",
+        **scope,
+        source=str(b),
+        identity=digest([scope, ident]),
+    )
+    d.mkdir(mode=0o700)
+    assert puller.pull(c, d)["verified"] == 1
+    ledger = ct.Ledger(w / "authority")
+    ledger.open(a, scope, ident, None, None)
+    ledger.signed(read(b / "index.json"), "train")
+    ledger.begin("train")
+    Trainer("m1", "test", "cpu", a, Offline((a, b), scope=scope)).run(2, True)
+    assert puller.pull(c, d)["verified"] == 1
+    assert puller.pull(c, d, force=True)["verified"] == 2
+    assert ct.space(a, b, "m1", 2, 2, admission=True) == 0
+    doc = read(b / "index.json")
+    head, point = doc["manifest"]["head"], doc["point"]
+    new = dict(instance="new", generation="g2")
+
+    def restored(path):
+        unified_archive.recover(
+            c, d, NS(action="restore", local=False, point=point, write=True, dest=path)
+        )
+        return path
+
+    root = restored(w / "new")
+    reject(ledger.open, root, new, ident, head, None)
+    reject(ledger.open, root, scope, ident, head, point)
+    ledger.open(root, new, ident, head, point)
+    assert ledger.state["batch"] == 2 and not ledger.state["pending"]
+    reject(ledger.open, a, scope, ident, head, None)
+    lost = ct.Ledger(w / "new-authority")
+    dest = restored(w / "loss")
+    reject(lost.open, dest, new, ident, head, point)
+    reject(lost.open, dest, new, ident, head, point, gap=1)
+    lost.open(dest, new, ident, head, point, gap=4)
+    assert lost.state["gap"]["verified"] == 2 and not lost.state["gap"]["zero_loss"]
+    assert len(list(dest.glob("recovery-gap-*.json"))) == 1
+    assert Trainer("m1", "test", "cpu", dest, Offline()).run(3, True)["cursor"] == 3
+    assert read(dest / "step-003/commit.json")["parent"] == head
+    print(
+        "N2 verified 2 vs pending 1, old writer rejected, explicit loss recovery 2 -> 3"
+    )
+
+
+def requests(w):
+    keys = [digest(i) for i in range(2)]
+    tasks = [
+        dict(key=k, id="q", scorer="s", bench="b", draw=i, request=dict(seed=i))
+        for i, k in enumerate(keys)
+    ]
+    write(w / "targets", dict(q={}))
+    doc = dict(identity=dict(runtime=dict(platform="lab")), method_id="m")
+    ledger = ct.Ledger(w / "progress")
+    ledger.state = dict(pending=None)
+    args = NS(store=w, through_slots=None, eval_gpus=2, execute=True)
+
+    def empty(_):
+        cache = Cache.__new__(Cache)
+        cache.live, cache.records, cache.conflicts, cache.path = (
+            {},
+            {},
+            set(),
+            w / "test.sqlite",
+        )
+        return NS(cache=cache, existing=lambda *a: None)
+
+    def fail(cache, *a):
+        if disp.call_count == 2:
+            cache.register(keys[:1], "unified-1")
+        raise OSError("interrupted")
+
+    with patch.object(L, "requests", return_value=tasks), patch.object(
+        core, "asset", return_value=w / "targets"
+    ), patch.object(live, "Live", side_effect=empty), patch.object(
+        L, "prepare_attempt"
+    ), patch.object(
+        dynamic, "dispatch", side_effect=fail
+    ) as disp:
+        for n in (0, 1):
+            reject(L.dispatch_evaluation, args, doc, ledger)
+            assert evaluation.issued(ledger.state, keys) == set(keys[:n])
+        reject(L.dispatch_evaluation, args, doc, ledger)
+        assert disp.call_count == 2
+    print("N1 pre-claim retry allowed, partial registration lost from Live blocked")
+
+
+def archive(w):
+    root = w / "root"
+    scope = dict(instance="unit", generation="old")
+    ident = dict(
+        backend_identity="unified_cuda/1", method="m1", runtime=dict(platform="lab")
+    )
+    names = []
+    head = None
+    for i in range(1, 65):
+        folder = f"step-{i:03}/"
+        p = root / folder / "state.pt"
+        write(p, i)
+        rec = dict(
+            identity=ident,
+            parent=head,
+            cursor=i,
+            sha=sha(p),
+            transaction=digest({}),
+            evidence={},
+        )
+        write(root / folder / "commit.json", rec)
+        head = digest(rec)
+        names.extend(folder + k for k in ("state.pt", "commit.json"))
+    model = dict(suite="level1")
+    a = root / "online/step-065" / L.WEIGHT
+    write(a, 1)
+    evaluation.finalize(root, model, head)
+    d = root / "evaluation"
+    write(d / "rows.json", [])
+    write(d / "report.json", {})
+    write(
+        d / "manifest.json",
+        dict(
+            model=digest(model),
+            keys=digest([]),
+            views=0,
+            suite="level1",
+            cache=digest([]),
+            result_manifest=sha(d / "rows.json"),
+            report_manifest=sha(d / "report.json"),
+        ),
+    )
+    manifest = dict(identity=ident, head=head, generation=64, objects=names)
+    old = replica.replicate(root, w / "old", manifest, scope=scope, final=True)
+    led = ct.Ledger(w / "l")
+    led.state = dict(batch=64, scope=scope, pending=None)
+    led.signed(old, "eval")
+    new = scope | dict(generation="new")
+    led.state["scope"] = new
+    args = NS(store=root, backup=w / "new", scope=new, suite="level1", through=64)
+    log = NS(n=64, parent=head, export=lambda: manifest)
+    pkt = dict(
+        identity=ident,
+        transaction=dict(adapter=sha(a)),
+        optimizer_updates=42,
+        version="v",
+    )
+    with patch.object(L, "handoff", return_value=model), patch.object(
+        L, "seal", return_value=model
+    ), patch.object(scoring_client, "diagnostics"), patch.object(
+        L, "requests", return_value=[]
+    ), patch.object(
+        L, "dispatch_evaluation", side_effect=AssertionError
+    ):
+        for _ in range(2):
+            assert not L.resume_prefix(
+                args,
+                dict(identity=ident, stress=False, config=dict(arm="m")),
+                log,
+                pkt,
+                led,
+            )["run"]
+            current = read(args.backup / "index.json")
+            assert current["phase"] == "archived" and current["files"] == old["files"]
+        write(d / "rows.json", [1])
+        reject(
+            L.resume_prefix,
+            args,
+            dict(identity=ident, stress=False, config=dict(arm="m")),
+            log,
+            pkt,
+            led,
+        )
+    print("N3 archived -> new archived twice, all three files, changed rows rejected")
+
+
+if __name__ == "__main__":
+    assert __debug__ and os.environ["CUDA_VISIBLE_DEVICES"] == ""
+    for fn in (admission, requests, capacity, transfer, archive, cli):
+        with tempfile.TemporaryDirectory() as folder:
+            fn(Path(folder))
+    assert not torch.cuda.is_initialized()

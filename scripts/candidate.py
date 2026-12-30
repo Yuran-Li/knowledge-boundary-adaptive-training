@@ -41,12 +41,34 @@ def main():
                 help="isolate failed vLLM/Triton cache on an explicit new attempt",
             )
             p.add_argument("--timeout-seconds", type=int, required=True)
-            p.add_argument("--ledger", type=Path, required=True)
+            p.add_argument(
+                "--ledger",
+                type=Path,
+                help="optional private local state directory shared by runs",
+            )
             p.add_argument(
                 "--retired-point",
                 help="explicitly attest old writer fenced at this point",
             )
-            p.add_argument("--execute", action="store_true", required=True)
+            p.add_argument(
+                "--accept-gap-through",
+                type=int,
+                choices=range(1, 65),
+                help="explicit lost-host replay risk through this batch at a Lab-verified point",
+            )
+            mode = p.add_mutually_exclusive_group(required=True)
+            mode.add_argument("--execute", action="store_true")
+            if action == "train":
+                mode.add_argument(
+                    "--offline-preflight",
+                    action="store_true",
+                    help="reserve fresh run and validate storage, history and locks, no devices",
+                )
+                p.add_argument(
+                    "--preflight-only",
+                    action="store_true",
+                    help="stop after device admission",
+                )
         if action in ("plan", "train"):
             from src.kbat.unified.balance import POLICIES
 
@@ -103,6 +125,8 @@ def main():
                 bool(a.scope) and bool(a.backup),
                 "provide backup with both publication labels",
             )
+    if a.action in ("train", "eval") and not a.ledger:
+        a.ledger = ROOT / "runs/candidate-local"
     if a.action == "eval":
         check(
             bool(a.model_manifest) == bool(a.suite),
@@ -131,6 +155,14 @@ def main():
                 launch.preview(a, source, m)
                 for m in ([a.method] if a.method else launch.METHODS)
             ]
+    elif a.action == "train" and a.offline_preflight:
+        check(
+            not (
+                a.resume or a.preflight_only or a.retired_point or a.accept_gap_through
+            ),
+            "offline preflight reserves a fresh run only",
+        )
+        result = launch.train(a, source)
     elif a.action == "points":
         result = replica.retained(a.backup)
     elif a.action == "pause":

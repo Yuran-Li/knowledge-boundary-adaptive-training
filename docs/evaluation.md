@@ -13,7 +13,7 @@
 ./kbatctl candidate plan --suite level2 --model-manifest "$MODEL"
 ```
 
-以上两条只读。获准运行后，按实际平台设置 `PLATFORM`，使用已分配的八张可见设备，`--eval-gpus` 选择其中 1–8 张。为每个模型准备独立的本地空输出目录、备份目录和另一卷的私有账本目录，均用绝对路径，禁止与训练目录重叠。显式设置实例、代次和超时秒数。
+以上两条只读。获准运行后，按实际平台设置 `PLATFORM`，使用已分配的八张可见设备，`--eval-gpus` 选择其中 1–8 张。为每个模型准备独立的本地空输出目录、备份目录和可同盘的私有本地状态目录（权限 0700，可跨实验共享），均用绝对路径，禁止与训练目录重叠。显式设置实例、代次和超时秒数。
 
 ```bash
 ./kbatctl candidate eval --suite level2 --model-manifest "$MODEL" \

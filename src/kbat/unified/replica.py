@@ -103,10 +103,32 @@ def transferable(name):
         re.fullmatch(
             r"step-\d{3}/(?:commit\.json|state\.pt)|(?:binding|model|handoff|(?:bound|score|graded(?:-4k)?|auto(?:-4k)?|effective)-\d{3})\.json"
             r"|online/step-\d{3}/(?:adapter_config\.json|adapter_model\.safetensors|[0-9a-f]{64}\.(?:json|claim|lp))"
-            r"|diagnostics-\d{3}\.(?:json|npy)|(?:prefix|evaluation/cache)/[0-9a-f]{64}\.json|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
+            r"|recovery-gap-[0-9a-f]{64}\.json|diagnostics-\d{3}\.(?:json|npy)|(?:prefix|evaluation/cache)/[0-9a-f]{64}\.json|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
             name,
         )
     )
+
+
+def published_paths(root, objects, scope):
+    paths = set(objects)
+    for pattern in [
+        "online/step-*/*.claim",
+        "online/step-*/*.lp",
+        "online/step-*/*.json",
+        "online/step-*/adapter_model.safetensors",
+        "reward_cache/**/*.json",
+        "prefix/*.json",
+        "diagnostics-*.npy",
+        "evaluation/cache/*.json",
+        "*.json",
+    ]:
+        paths.update(
+            str(p.relative_to(root))
+            for p in root.glob(pattern)
+            if p.name != "recovery.json"
+            and (not scope or transferable(str(p.relative_to(root))))
+        )
+    return paths
 
 
 def replicate(root, target, manifest, *, scope=None, final=False):
@@ -154,24 +176,7 @@ def replicate(root, target, manifest, *, scope=None, final=False):
             files.update(old["files"])
             intact(root, files)
             intact(target, files)
-        paths = set(manifest["objects"])
-        for pattern in [
-            "online/step-*/*.claim",
-            "online/step-*/*.lp",
-            "online/step-*/*.json",
-            "online/step-*/adapter_model.safetensors",
-            "reward_cache/**/*.json",
-            "prefix/*.json",
-            "diagnostics-*.npy",
-            "evaluation/cache/*.json",
-            "*.json",
-        ]:
-            paths.update(
-                str(p.relative_to(root))
-                for p in root.glob(pattern)
-                if p.name != "recovery.json"
-                and (not scope or transferable(str(p.relative_to(root))))
-            )
+        paths = published_paths(root, manifest["objects"], scope)
         if final:
             check(
                 n == 64
@@ -359,7 +364,18 @@ def install(target, root, index, *, objects=False, previous_if_corrupt=False):
             j.load(True)
             check(j.parent == m["head"] and j.n == m["generation"], "restore head")
         check(not root.exists(), "destination appeared during restore")
-        if m["identity"]["backend_identity"] == "unified_cuda/1":
+        if objects:
+            # Only the Lab restore path runs independent verification of the current pointer.
+            receipt = read(local(target, "VERIFIED"))
+            check(
+                not previous_if_corrupt
+                and receipt["point"] == index["point"]
+                and receipt["batch"] == m["generation"]
+                and read(local(target, "indexes/" + index["point"])) == index,
+                "current Lab receipt required",
+            )
+            publish(temp / ".lab-point", dict(index=index, verified=receipt))
+        if objects or m["identity"]["backend_identity"] == "unified_cuda/1":
             publish(
                 temp / ".restored",
                 dict(

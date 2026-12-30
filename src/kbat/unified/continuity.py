@@ -1,48 +1,129 @@
 """Candidate local durability and transfer of ownership. Never contact a remote host."""
 
-import fcntl, os, secrets, shutil
+import fcntl, os, secrets, shutil, warnings
 from contextlib import contextmanager
 from ..common import check, read, digest, local, sha
 from .state import publish, sync
-from .replica import local_volume
+from .replica import local_volume, published_paths, intact
 from . import telemetry as tm
 
 GIB = 1 << 30
 VECTOR = 132120576 * 4
 
 
+class StorageLimit(ValueError):
+    """The next local transaction cannot be safely staged."""
+
+
 def space(root, mirror, method, start, end, *, admission):
-    # Give every retained step its full tensor cost, plus evidence and staging.
     mirror.mkdir(parents=True, exist_ok=True)
-    unit = (5 if method.startswith("isdpo") else 4) * VECTOR + (256 << 20)
-    count = end - start if admission else 1
+    # FP32 Student, Adam m/v, optional EMA and the next immutable LoRA.
+    state = (4 if method.startswith("isdpo") else 3) * VECTOR
+    recent = [
+        p.stat().st_size
+        for n in range(max(1, start - 2), start + 1)
+        if (p := root / f"step-{n:03}/state.pt").is_file()
+    ]
+    state = max([state, *recent])
+    # 128 x 8192 tokens. Allow 256 B/token for JSON, raw LP, scoring and diagnostics.
+    sidecars = 128 * 8192 * 256
+    unit = state + VECTOR + sidecars
+    count = max(0, end - start)
     needed = {}
     for path in (root, mirror):
-        stat = path.stat()
-        budget = needed.setdefault(stat.st_dev, [path, 0, 0])
-        budget[1] += count * unit + (VECTOR if start == 0 else 0)
-        budget[2] += count * 1024
-    if start and not (mirror / "index.json").exists():
-        needed[mirror.stat().st_dev][1] += sum(
-            p.stat().st_size for p in root.rglob("*") if p.is_file()
+        budget = needed.setdefault(path.stat().st_dev, [path, 0, 0, 0])
+        if count:
+            initial = (
+                VECTOR
+                if not start
+                and not (path / "online/step-001/adapter_model.safetensors").exists()
+                else 0
+            )
+            budget[1] += initial + unit
+            budget[2] += initial + count * unit
+            # Per slot: intent, answer, LP, two diagnostic views and their temporaries.
+            budget[3] += 128 * 8
+    if start and admission:
+        objects = [
+            f"step-{n:03}/{f}"
+            for n in range(1, start + 1)
+            for f in ("commit.json", "state.pt")
+        ]
+        paths = published_paths(root, objects, True)
+        paths.update(
+            "evaluation/" + f + ".json"
+            for f in ("rows", "report", "manifest")
+            if (root / "evaluation" / (f + ".json")).is_file()
         )
-        needed[mirror.stat().st_dev][2] += start * 1024
-    for path, size, inodes in needed.values():
+        budget = needed[mirror.stat().st_dev]
+        for name in paths:
+            src, dst = local(root, name), local(mirror, name)
+            if not dst.exists():
+                size = src.stat().st_size
+                budget[1] += size
+                budget[2] += size
+                budget[3] += 1
+            elif not (mirror / "index.json").exists():
+                check(sha(src) == sha(dst), "partial mirror conflict")
+    for path, write, forecast, inodes in needed.values():
+        if not write:
+            continue
         free = shutil.disk_usage(path).free
         v = os.statvfs(path)
-        reserve = (32 if admission else 16) * GIB + unit
+        # Renames do not duplicate state.pt. Reserve one concurrent adapter write,
+        # metadata/diagnostics and filesystem rounding on each actual filesystem.
+        reserve = VECTOR + sidecars + inodes * v.f_frsize
         tm.event(
-            "storage", available=free, growth=size, reserve=reserve, inodes=v.f_favail
+            "storage",
+            available=free,
+            growth=forecast,
+            reserve=reserve,
+            next_write=write,
+            inodes=v.f_favail,
         )
-        check(
-            free >= size + reserve and (not v.f_files or v.f_favail >= inodes + 4096),
-            "insufficient local growth space or inodes",
-        )
-    return sum(x[1] for x in needed.values())
+        if free < write + reserve or (v.f_files and v.f_favail < inodes):
+            raise StorageLimit(
+                f"insufficient local growth space or inodes: {path}, next={write+reserve}, free={free}"
+            )
+        if admission and free < forecast + reserve:
+            warnings.warn(
+                f"capacity forecast below planned growth at {path}: {free} < {forecast+reserve}"
+            )
+    return sum(x[2] for x in needed.values())
+
+
+def verified_point(root, identity, head, retired, scope):
+    """Check the exact independently restored point, never just a local HEAD."""
+    check(local(root, ".lab-point").is_file(), "independent Lab verification required")
+    proof = read(local(root, ".lab-point"))
+    doc, receipt = proof["index"], proof["verified"]
+    old = doc["scope"]
+    from research.unified_archive import validate
+
+    validate(
+        dict(**old, run=identity["run_id"], identity=digest([old, identity])),
+        doc,
+        retired,
+    )
+    m = doc["manifest"]
+    check(
+        retired
+        and receipt["point"] == retired
+        and receipt["batch"] == m["generation"]
+        and m == read(local(root, "recovery.json"))
+        and m["identity"] == identity
+        and m["head"] == head
+        and "replay" not in m
+        and scope["generation"] != old["generation"]
+        and read(local(root, ".restored")) == dict(point=retired, scope=old, head=head),
+        "Lab point, explicit retirement and new generation required",
+    )
+    intact(root, doc["files"])
+    return doc
 
 
 class Ledger:
-    """An exclusive, independently mounted, durable intent record for one run."""
+    """Local run lock and crash journal. It is not an off-host lease."""
 
     def __init__(self, path):
         self.path = path
@@ -52,11 +133,12 @@ class Ledger:
         publish(self.path, dict(body=doc, sha=digest(doc)))
         self.state = doc
 
-    def open(self, root, scope, identity, head, retired):
+    def open(self, root, scope, identity, head, retired, *, gap=None):
         token = root / ".owner"
         prior = root / ".restored"
         key = digest(identity)
         if self.path.exists():
+            check(gap is None, "cannot roll back a surviving authority")
             row = read(self.path)
             self.state = s = row["body"]
             check(row["sha"] == digest(s) and key == s["identity"], "ledger identity")
@@ -80,17 +162,109 @@ class Ledger:
                     )
                 return
             check(
-                not s["pending"]
-                and prior.exists()
-                and not token.exists()
+                not token.exists()
                 and retired
-                and head == s["head"]
-                and read(prior) == dict(scope=s["scope"], head=head, point=s["point"])
-                and retired == s["point"]
+                and prior.exists()
                 and scope["generation"] != s["scope"]["generation"],
                 "verified current point and explicit retirement required",
             )
+            if s["pending"]:
+                doc = verified_point(root, identity, head, retired, scope)
+                m = doc["manifest"]
+                check(doc["scope"] == s["scope"], "wrong pending origin")
+                if s["pending"] == "train":
+                    rec = read(local(root, f"step-{m['generation']:03}/commit.json"))
+                    check(
+                        m["generation"] == s["batch"] + 1
+                        and rec["parent"] == s["head"]
+                        and digest(rec) == head
+                        and rec["identity"] == identity
+                        and all(
+                            doc["files"].get(k) == h
+                            and k.removesuffix(".claim") + ".json" in doc["files"]
+                            for k, h in s["claims"].items()
+                        ),
+                        "unmatched pending training intent",
+                    )
+                else:
+                    check(
+                        s["pending"] == "eval"
+                        and doc["phase"] == "archived"
+                        and head == s["head"]
+                        and m["generation"] == s["batch"] == 64,
+                        "pending evaluation not archived",
+                    )
+                    from .evaluation import issued
+
+                    keys = [r["key"] for r in read(root / "evaluation/rows.json")[::2]]
+                    check(
+                        all(
+                            "evaluation/cache/" + k + ".json" in doc["files"]
+                            for k in issued(s, keys)
+                        ),
+                        "pending evaluation evidence",
+                    )
+                check(
+                    s.get("confirmed", {}).items() <= doc["files"].items(),
+                    "lost evaluation archive",
+                )
+                s = dict(
+                    s,
+                    pending=None,
+                    claims={},
+                    head=head,
+                    point=retired,
+                    batch=m["generation"],
+                    reconciled=dict(
+                        previous=s["point"], point=retired, kind=s["pending"]
+                    ),
+                    confirmed={
+                        k: v
+                        for k, v in doc["files"].items()
+                        if k.startswith(("prefix/", "evaluation/"))
+                    },
+                )
+            check(
+                head == s["head"]
+                and retired == s["point"]
+                and read(prior) == dict(scope=s["scope"], head=head, point=retired),
+                "verified current point and explicit retirement required",
+            )
             self.state = dict(s, parent=s["point"], equipment=None)
+        elif gap is not None:
+            check(not token.exists(), "recovery requires a fresh verified restore")
+            doc = verified_point(root, identity, head, retired, scope)
+            n = doc["manifest"]["generation"]
+            check(n <= gap <= 64, "explicit possible progress bound required")
+            loss = dict(
+                run_id=identity["run_id"],
+                identity=key,
+                source="Lab VERIFIED",
+                previous=doc["scope"],
+                successor=scope,
+                point=retired,
+                verified=n,
+                possible_through=gap,
+                unobserved_requests="UNKNOWN",
+                replay_risk_explicitly_accepted=True,
+                zero_loss=False,
+            )
+            publish(root / ("recovery-gap-" + digest(loss) + ".json"), loss)
+            self.state = dict(
+                identity=key,
+                head=head,
+                batch=n,
+                pending=None,
+                claims={},
+                parent=retired,
+                point=retired,
+                gap=loss,
+                confirmed={
+                    k: v
+                    for k, v in doc["files"].items()
+                    if k.startswith(("prefix/", "evaluation/"))
+                },
+            )
         else:
             check(
                 not head and not prior.exists() and not token.exists() and not retired,
@@ -149,24 +323,32 @@ def ownership(args, ident, head):
     path = args.ledger
     check(
         path and args.scope and args.backup,
-        "device execution requires --ledger and scoped publication",
+        "device execution requires local state and scoped publication",
     )
     local_volume(path)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
     check(
         path.is_dir()
-        and path.stat().st_dev != args.store.stat().st_dev
+        and not args.store.is_relative_to(path)
+        and not args.backup.is_relative_to(path)
         and not path.is_relative_to(args.store)
         and not path.is_relative_to(args.backup)
         and path.stat().st_uid == os.getuid()
         and not path.stat().st_mode & 0o077,
-        "private independent ledger volume required",
+        "private local state directory required",
     )
     stem = digest(ident["run_id"])
     with local(path, stem + ".lock").open("a") as fd:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         ledger = Ledger(local(path, stem + ".json"))
-        ledger.open(args.store, args.scope, ident, head, args.retired_point)
-        from .replica import intact
+        ledger.open(
+            args.store,
+            args.scope,
+            ident,
+            head,
+            args.retired_point,
+            gap=getattr(args, "accept_gap_through", None),
+        )
 
         intact(args.store, ledger.state.get("confirmed", {}))
         yield ledger
@@ -234,6 +416,181 @@ def prepare_attempt(args, ledger, platform):
         XDG_CACHE_HOME=str(cache),
         VLLM_CACHE_ROOT=str(cache / "vllm"),
         TRITON_CACHE_DIR=str(cache / "jit"),
+        CUDA_CACHE_PATH=str(cache / "cuda"),
         TORCHINDUCTOR_CACHE_DIR=str(cache / "torch"),
     )
     tm.event("equipment", inventory=digest(env), cache=generation)
+
+
+def admission_context(args, ledger):
+    """Refresh live prerequisites even when the expensive device proof can be reused."""
+    import sys, platform
+    from pathlib import Path
+    from importlib import metadata
+    from research.stage1.preflight import memory, check_memory
+    from ..baseline import core
+
+    info = core.cfg(core.Q)
+    # The frozen baseline prepare() sets these in its parent before spawning gate.
+    os.environ.update(
+        KBAT_1024_MODEL=core.Q,
+        KBAT_DEVICE_LOCKS=str(core.private() / "runs/locks"),
+        KBAT_WAVE=str(args.wave),
+        KBAT_CHUNK=str(info["effective_chunk"]),
+        TOKENIZERS_PARALLELISM="false",
+        HF_HUB_OFFLINE="1",
+        TRANSFORMERS_OFFLINE="1",
+        VLLM_NO_USAGE_STATS="1",
+        VLLM_HOST_IP="127.0.0.1",
+        VLLM_WORKER_MULTIPROC_METHOD="spawn",
+        OMP_NUM_THREADS="1",
+        OPENBLAS_NUM_THREADS="1",
+        MKL_NUM_THREADS="1",
+    )
+    versions = {k: metadata.version(k) for k in info["env"]}
+    check(
+        all(versions[k].split("+")[0] == v for k, v in info["env"].items()),
+        "model dependencies",
+    )
+    core.snapshot(core.Q, True)
+    m = memory()
+    if args.platform == "vast":
+        check_memory(m)
+    else:
+        check(m["shm_free"] >= 72 * GIB and m["headroom"] >= 72 * GIB, "host memory")
+    prefix = Path(sys.prefix)
+    if (
+        prefix.name == "env"
+        and prefix.parent.name == "runtime"
+        and (prefix.parent / ".ready").is_file()
+    ):
+        from research.runtime_gate import runtime_files
+
+        binaries = runtime_files(prefix.parent.parent)["binaries"]
+    else:
+        # Non-portable Lab installs need content evidence too.
+        packages = set(versions) | {"triton", "xformers"}
+        packages.update(
+            d.name
+            for d in metadata.distributions()
+            if d.name and d.name.startswith("nvidia-")
+        )
+        binaries = {}
+        for name in sorted(packages):
+            dist = metadata.distribution(name)
+            files = {
+                str(f): sha(f.locate())
+                for f in dist.files or ()
+                if f.suffix == ".py" or ".so" in f.name
+            }
+            check(files, "missing binary evidence " + name)
+            binaries[name] = digest(files)
+    proc = Path("/proc")
+    from ..common import ROOT
+
+    code = {
+        n: sha(ROOT / "src/kbat" / (n + ".py"))
+        for n in (
+            "engine",
+            "devices",
+            "baseline/execution",
+            "baseline/preflight",
+            "baseline/runtime",
+            "baseline/loader",
+            "unified/workers",
+            "unified/device",
+            "unified/continuity",
+            "unified/launch",
+        )
+    }
+    # GPU work depends on the engine and profile, not on run_id, Git HEAD, output paths
+    # or the date. Hash only the validated, portable parts of a private I layer.
+    private = None
+    if args.isd_layer:
+        protocol = read(local(args.isd_layer, "protocol.json"))
+        private = [
+            protocol["commit"],
+            protocol["code"],
+            sha(args.isd_layer / "stress.py"),
+            {k: v for k, v in protocol["pins"].items() if k != "nm_worker_target.py"},
+        ]
+    return digest(
+        dict(
+            profile=[
+                args.platform,
+                args.wave,
+                args.placement,
+                args.host,
+                args.pipeline,
+            ],
+            base=info["base"],
+            train=info["train"],
+            probe=core.recipe(core.Q, "m1")[0],
+            equipment=ledger.state["equipment"],
+            code=code,
+            private=private,
+            boot=(proc / "sys/kernel/random/boot_id").read_text(),
+            init=(proc / "1/stat").read_text().rsplit(")", 1)[1].split()[19],
+            namespaces=[
+                os.readlink(proc / "self/ns" / n)
+                for n in ("ipc", "mnt", "pid", "net", "uts")
+            ],
+            cgroup=(proc / "self/cgroup").read_text(),
+            cpus=sorted(os.sched_getaffinity(0)),
+            quota=m["effective_cores"],
+            limits=[(v["path"], v["limit"]) for v in m["cgroup"]],
+            host=platform.uname()[:3],
+            python=sha(sys.executable),
+            versions=versions,
+            binaries=binaries,
+            env={
+                k: v
+                for k, v in os.environ.items()
+                if k.startswith(
+                    (
+                        "CUDA_",
+                        "VLLM_",
+                        "TRITON_",
+                        "TORCH",
+                        "NCCL_",
+                        "LD_",
+                        "KBAT_WAVE",
+                        "KBAT_CHUNK",
+                    )
+                )
+                and k
+                not in (
+                    "VLLM_CACHE_ROOT",
+                    "TRITON_CACHE_DIR",
+                    "TORCHINDUCTOR_CACHE_DIR",
+                    "CUDA_CACHE_PATH",
+                )
+            },
+        )
+    )
+
+
+def reusable(path, context, stress, wave):
+    from research.runtime_policy import guarded
+
+    if not path.exists():
+        return False
+    try:
+        record = guarded(path)
+        body = record["body"]
+        return (
+            record["sha"] == digest(body)
+            and body["context"] == context
+            and bool(body["stress"]) == stress
+            and len(body["proofs"]) == 1 + int(wave != 16)
+            and all(
+                p["status"] == "PASS"
+                and p["restored"]
+                and p["external_engine"]["finite"]
+                and len(p["driver"]) == 8
+                for p in body["proofs"]
+            )
+            and (not stress or body["stress"]["status"] == "PASS")
+        )
+    except (ValueError, KeyError, TypeError, OSError):
+        return False
