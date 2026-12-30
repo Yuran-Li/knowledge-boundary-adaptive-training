@@ -14,6 +14,7 @@ from .replica import replicate, local_volume
 from .device import Device, immutable, seal
 from .state import Journal, State, identity
 from .trainer import Trainer
+from .evaluation import exported_student, ISD_REVISIONS
 from .evaluation import handoff, requests, finalize, cached, save_slot, cache_root
 from .continuity import ownership, space, prepare_attempt
 from .workers import shutdown
@@ -58,6 +59,22 @@ def plan(args, source, method):
     )
 
 
+def preview(args, source, method):
+    """Level 2 is an independent evaluation of a sealed Student, never an I training override."""
+    if args.suite != "level2":
+        return plan(args, source, method)
+    training_suite = "level1" if method in ISD_REVISIONS else args.suite
+    spec = plan(
+        SimpleNamespace(**dict(vars(args), suite=training_suite)), source, method
+    )
+    return spec | dict(
+        training_suite=training_suite,
+        evaluation_suite=args.suite,
+        evaluation=core.cfg(args.suite),
+        engine=core.cfg(core.Q)["eval"],
+    )
+
+
 def verify_layer(x, method, platform=None):
     check(
         x and x.resolve() == x and not (x / "PREFLIGHT.json").exists(),
@@ -93,11 +110,7 @@ def verify_layer(x, method, platform=None):
             }[method]
         check(
             platform in ("lab", "vast")
-            and protocol["commit"]
-            == {
-                "isdpo": "a5259cd2418c3db4370d6c7c629156a396341b24",
-                "isdpo-kbat": "215413a97649e593554deb3f3b2376f3df61ea15",
-            }[method]
+            and protocol["commit"] == ISD_REVISIONS[method]
             and all(
                 protocol["pins"][k] == pins[k]
                 for k in ("monitor.py", "common4.py", "nm_worker_target.py")
@@ -372,7 +385,7 @@ def train(args, source):
                         shutdown(service.train + service.roll)
 
 
-def verify(root, source):
+def verify(root, source, *, read_only=False):
     doc = read(root / "model.json")
     ident = doc["identity"]
     _, p = resolve(
@@ -385,7 +398,10 @@ def verify(root, source):
         and ident["backend_identity"] == "unified_cuda/1",
         "evaluation origin",
     )
-    with Journal(root, ident) as j:
+    j = Journal(root, ident)
+    with local(root, ".lock").open("rb") if read_only else j as lock:
+        if read_only:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         pkt = j.load(True)
         state = SimpleNamespace(
             version=pkt["version"], cursor=j.n, updates=pkt["optimizer_updates"]
@@ -406,8 +422,81 @@ def verify(root, source):
     )
 
 
+def external_student(args, source):
+    """Bind a distinct evaluation to an existing export without relabelling its training run."""
+    from research import records
+
+    path = args.model_manifest.absolute()
+    check(
+        args.suite == "level2" and path.name == "model.json" and path.resolve() == path,
+        "original Student model.json required",
+    )
+    original = sha(path)
+    raw = read(path)
+    if raw.get("source") == "unified_cuda":
+        producer = raw["identity"]["source"]
+        check(
+            producer in (source, "d623cdacaaf01001658aca0a5c046c4821901080"),
+            "unreviewed unified producer",
+        )
+        model = verify(path.parent, producer, read_only=True)
+        method = model["identity"]["method"]
+        updates, head, adapter = (
+            model["updates"],
+            model["checkpoint"],
+            model["adapter_path"],
+        )
+    else:
+        producer = raw["code"]
+        method = next(
+            (
+                m
+                for m in records.ISD_METHODS
+                if read(records.CFG / (m + ".json"))["method_id"] == raw["method_id"]
+            ),
+            raw.get("baseline", {}).get("method"),
+        )
+    check(method in METHODS, "unknown Student method")
+    _, p = resolve(method, platform=args.platform)
+    if raw.get("source") != "unified_cuda":
+        updates, head, adapter = exported_student(path, raw, method, p)
+    check(sha(path) == original, "manifest changed during verification")
+    origin = dict(manifest=original, code=producer, checkpoint=head)
+    runtime = dict(
+        platform=args.platform,
+        adapter="peft-vllm",
+        suite=args.suite,
+        purpose="independent-eval",
+    )
+    ident = identity("level2-" + raw["weight_id"], p, source, runtime)
+    ident["origin"] = origin
+    state = SimpleNamespace(cursor=64, updates=updates, version=raw["weight_id"])
+    doc = handoff(p, ident, state, head, args.suite)
+    return doc | dict(
+        source="independent-eval",
+        files=raw["files"],
+        adapter_path=str(adapter),
+        base_path=str(core.snapshot(core.Q, full=args.action == "eval")),
+    )
+
+
 def evaluate(args, source):
     check(args.store.is_dir() and args.store.resolve() == args.store, "evaluation root")
+    if getattr(args, "model_manifest", None):
+        origin = args.model_manifest.resolve().parent
+        if read(args.model_manifest).get("schema") == "kbat.model/1":
+            origin = origin.parent
+        for folder in (args.store, args.backup, args.ledger):
+            local_volume(folder)
+            check(
+                not folder.is_relative_to(origin) and not origin.is_relative_to(folder),
+                "use independent Level 2 directories",
+            )
+        check(
+            not (args.store / "recovery.json").exists()
+            and not (args.backup / "index.json").exists(),
+            "do not reuse training storage",
+        )
     bound = args.store / ".publication"
     if bound.exists():
         publication = read(bound)
@@ -435,18 +524,33 @@ def run_evaluation(args, source):
 
     protocol_guard.verify(core.Q)
 
-    doc = verify(args.store, source)
+    external = getattr(args, "model_manifest", None)
     root = args.store
-    with ownership(args, doc["identity"], doc["checkpoint"]) as ledger:
+    doc = external_student(args, source) if external else verify(root, source)
+    if external:
+        immutable(root / "model.json", doc)
+        immutable(
+            root / ".publication", dict(target=str(args.backup), scope=args.scope)
+        )
+    with ownership(
+        args, doc["identity"], None if external else doc["checkpoint"]
+    ) as ledger:
         check(
             ledger and ledger.state["pending"] in (None, "eval"), "unresolved training"
         )
-        manifest = read(root / "recovery.json")
-        check(
-            manifest["identity"] == doc["identity"]
-            and manifest["head"] == doc["checkpoint"],
-            "evaluation publication binding",
-        )
+        if external:
+            from .replica import copy
+
+            # Mirror evaluation evidence only. Never publish a fictitious training chain.
+            mirror = local(args.backup, doc["identity"]["run_id"])
+            copy(root / "model.json", mirror / "model.json", sha(root / "model.json"))
+        else:
+            manifest = read(root / "recovery.json")
+            check(
+                manifest["identity"] == doc["identity"]
+                and manifest["head"] == doc["checkpoint"],
+                "evaluation publication binding",
+            )
         complete = (root / "evaluation/manifest.json").exists()
         if complete:
             receipt = read(root / "evaluation/manifest.json")
@@ -468,10 +572,26 @@ def run_evaluation(args, source):
         else:
             receipt = dispatch_evaluation(args, doc, ledger)
         final = receipt.get("status") != "INCOMPLETE"
-        published = replicate(
-            root, args.backup, manifest, scope=args.scope, final=final
-        )
-        ledger.signed(published, "eval")
+        if external:
+            files = list(root.glob("evaluation/cache/*.json")) + list(
+                root.glob("prefix/*.json")
+            )
+            if final:
+                files.extend(
+                    root / "evaluation" / f
+                    for f in ("rows.json", "report.json", "manifest.json")
+                )
+            confirmed = {}
+            for path in files:
+                name = str(path.relative_to(root))
+                confirmed[name] = sha(path)
+                copy(path, local(mirror, name), confirmed[name])
+            ledger.save(confirmed=confirmed, pending=None, evaluation_keys=[])
+        else:
+            published = replicate(
+                root, args.backup, manifest, scope=args.scope, final=final
+            )
+            ledger.signed(published, "eval")
         return receipt
 
 

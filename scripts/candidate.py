@@ -74,7 +74,15 @@ def main():
         if action in ("plan", "train", "eval"):
             p.add_argument("--instance")
             p.add_argument("--generation")
+        if action in ("plan", "eval"):
+            p.add_argument(
+                "--model-manifest",
+                type=Path,
+                help="sealed Student model.json for independent Level 2",
+            )
         if action == "eval":
+            p.add_argument("--suite", choices=["level2"])
+            p.add_argument("--platform", choices=("lab", "vast"), default="lab")
             p.add_argument("--backup", type=Path, required=True)
             p.add_argument("--through-slots", type=int)
             p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
@@ -95,15 +103,34 @@ def main():
                 bool(a.scope) and bool(a.backup),
                 "provide backup with both publication labels",
             )
+    if a.action == "eval":
+        check(
+            bool(a.model_manifest) == bool(a.suite),
+            "use --model-manifest with --suite level2",
+        )
     if a.action == "plan":
-        result = [
-            launch.plan(a, source, m)
-            for m in (
-                [a.method]
-                if a.method
-                else launch.METHODS if a.suite == "level1" else launch.METHODS[:3]
+        if a.model_manifest:
+            check(
+                a.suite == "level2" and not a.method,
+                "Level 2 method comes from the manifest",
             )
-        ]
+            doc = launch.external_student(a, source)
+            tasks = launch.requests(doc)
+            result = dict(
+                method=doc["identity"]["method"],
+                weight_id=doc["weight_id"],
+                suite=doc["suite"],
+                evaluation=doc["spec"],
+                engine=doc["engine"],
+                slots=len(tasks),
+                views=2 * len(tasks),
+                gpu="GPU_RUNTIME_PENDING",
+            )
+        else:
+            result = [
+                launch.preview(a, source, m)
+                for m in ([a.method] if a.method else launch.METHODS)
+            ]
     elif a.action == "points":
         result = replica.retained(a.backup)
     elif a.action == "pause":

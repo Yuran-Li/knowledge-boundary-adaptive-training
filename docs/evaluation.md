@@ -2,6 +2,28 @@
 
 [首页](../README.md) · [数据与查重](data.md) · [方法](baselines.md) · [Level 1](../configs/kbat1024/level1.json) · [Level 2](../configs/kbat1024/level2.json)
 
+## 五法 Student 的独立 Level 2 外评
+
+在干净的候选工作树设置 `KBAT_DATA_ROOT`。五法共用下表的六基准、解码、判分和统计。两种 I 方法保留原训练的 Level 1 交接约束，独立外评在训练完成后选 Level 2。不要改写训练清单。
+
+`MODEL` 使用已封存 Student 的绝对路径。统一候选用训练根的 `model.json`，保留完整训练链和原锁文件。正式版 `7e53bc6` 的 I 方法按 `complete.json` 指向的 `checkpoint-64-*/model.json` 选取，恢复包内可用 `train/final/model.json`。原三法用 `final/model.json`。旧版需同目录的两份 LoRA 文件、上一级的 `complete.json`、`step-064.json`、`commit-064.json`，三基线另需 `final-files.json`。旧版私有代码版本与外层提交不同。单独的权重文件不足以证明训练来源。
+
+```bash
+./kbatctl candidate plan --suite level2
+./kbatctl candidate plan --suite level2 --model-manifest "$MODEL"
+```
+
+以上两条只读。获准运行后，按实际平台设置 `PLATFORM`，使用已分配的八张可见设备，`--eval-gpus` 选择其中 1–8 张。为每个模型准备独立的本地空输出目录、备份目录和另一卷的私有账本目录，均用绝对路径，禁止与训练目录重叠。显式设置实例、代次和超时秒数。
+
+```bash
+./kbatctl candidate eval --suite level2 --model-manifest "$MODEL" \
+  --platform "$PLATFORM" --store "$OUT" --backup "$BACKUP" --ledger "$LEDGER" \
+  --instance "$INSTANCE" --generation "$GENERATION" --eval-gpus 8 \
+  --timeout-seconds "$SECONDS_LIMIT" --execute
+```
+
+结果在 `$OUT/evaluation/report.json`，按相同参数重入复用已核验缓存。独立外评只镜像评估证据，原训练模型与回执需另行保留。不会签发训练恢复索引或 Lab 签收。历史私有 Level 1 数据库不会自动导入。
+
 ## 评估封存模型
 
 在 [正式项目根目录](../README.md) 按以下方式运行。B0 和 LoRA 走同一个导出器。禁止按模型显示名、最新目录或缺失权重回退 B0。

@@ -156,3 +156,67 @@ def cache_root(root, keys):
     return digest(
         [read(local(root, "evaluation/cache/" + k + ".json"))["sha"] for k in keys]
     )
+
+
+ISD_REVISIONS = {
+    "isdpo": "a5259cd2418c3db4370d6c7c629156a396341b24",
+    "isdpo-kbat": "215413a97649e593554deb3f3b2376f3df61ea15",
+}
+
+
+def exported_student(path, doc, method, plan):
+    """Read the original kbat.model/1 and its step-64 receipts in place."""
+    from research import records
+    from .. import handoff as native
+    from ..baseline.models import bind
+    from ..common import read, sha, local
+    from .device import seal
+
+    root = path.parent.parent
+    done = read(local(root, "complete.json"))
+    commit = read(local(root, "commit-064.json"))
+    row = local(root, "step-064.json")
+    step = read(row)
+    recipe = plan["recipe"]
+    check(
+        doc["schema"] == native.SCHEMA
+        and doc["source"] == "training"
+        and doc["kind"] == "lora"
+        and doc["adapter"] == "."
+        and doc["method_id"] == recipe["method_id"]
+        and doc["config_sha"] == digest(recipe)
+        and doc["provenance_sha"] == native.provenance(doc)
+        and (doc["base"], doc["tokenizer"], doc["template"]) == core.profile(core.Q)
+        and done["manifest_sha"] == sha(path)
+        and done["weight_id"] == doc["weight_id"]
+        and doc["steps"] == commit["step"] == step["step"] == 64
+        and 0 < commit["updates"] == step["updates"] <= 64
+        and commit["row"] == sha(row)
+        and commit["version"] == step["post_version"]
+        and step["sync_sha"] == doc["files"][native.WEIGHT],
+        "not a completed Qwen Student export",
+    )
+    if method in records.ISD_METHODS:
+        check(
+            doc["run_id"] == records.ISD + "-" + records.ARM
+            and doc["code"] == ISD_REVISIONS[method]
+            and all(done[k] == v for k, v in doc.items()),
+            "private I-SDPO producer",
+        )
+    else:
+        check(
+            doc["baseline"] == bind(core.Q, method, doc["run_id"], commit["updates"])
+            and doc["files"] == read(local(root, "final-files.json"))
+            and done["version"] == commit["version"]
+            and done["updates"] == commit["updates"],
+            "baseline producer",
+        )
+    for name in (native.WEIGHT, native.CONFIG):
+        local(path.parent, name)
+    # Use the same fixed-rank, full-file checks as the unified CUDA handoff.
+    checked = seal(dict(doc, engine=plan["evaluation"]["engine"]), path.parent)
+    check(
+        checked["files"] == doc["files"] and checked["weight_id"] == doc["weight_id"],
+        "Student LoRA changed",
+    )
+    return commit["updates"], digest(commit), path.parent
