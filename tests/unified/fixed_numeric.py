@@ -5,7 +5,7 @@ memory after capture; B starts in another process from that same capture. The
 second workload always uses the old policy recorded by the original producer.
 """
 
-import argparse, fcntl, json, os, sys, hashlib, shutil
+import argparse, fcntl, json, os, sys, hashlib, runpy
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -277,11 +277,12 @@ def run(a):
     from src.kbat.unified.state import State
     from src.kbat.orchestration.state import checksum
     from research import source, accept
-    import fixed_replay
+    # Load the adjacent test helper, never a similarly named installed package.
+    reference = runpy.run_path(str(Path(__file__).with_name("fixed_replay.py")))["reference"]
 
     origin = source.inspect()["commit"]
     ref = a.reference
-    archive, i, head = fixed_replay.reference(ref, a.history, origin)
+    archive, i, head = reference(ref, a.history, origin)
     check(head == a.head, "changed source chain")
     rt = i["runtime"]
     out = a.out
@@ -436,7 +437,7 @@ def main():
     p.add_argument("--instance", required=True)
     p.add_argument("--execute", action="store_true")
     a = p.parse_args()
-    sys.path[:0] = [str(a.runtime), str(Path(__file__).resolve().parent)]
+    sys.path.insert(0, str(a.runtime))
     if a.execute and sys.executable == "/usr/bin/python3":
         from src.kbat.unified.supervision import supervise
 
