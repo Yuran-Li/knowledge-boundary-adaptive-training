@@ -8,9 +8,10 @@ from ..common import check, digest
 from ..isdpo import inputs
 from ..isdpo.objective import flat, fingerprint
 from ..science.batch import Routing
-from .interfaces import Rollout
+from .interfaces import logical_ranks
+from ..science.recipes import I_METHODS
 from .iteration import consume
-from .state import Cursor, adamw
+from .state import Cursor, adamw, identity
 
 
 class ToyStudent(torch.nn.Module):
@@ -61,29 +62,42 @@ class Simulation:
     def encode(self, text, **kwargs):
         return [2, len(text) % 37 + 1]
 
+    buffer = None
+    profile = {}
+
     def run(self, source, net, opt, cursor):
+        check(self.recipe.method in I_METHODS, "static I-SDPO only")
+        expected = identity(self.recipe, source)
+        cursor.bind(expected, net)
+        fp = self.synchronize(cursor.consumed + 1, cursor.version, net)
+        report, _ = consume(self.recipe, self.plan, net, opt, cursor, self, fp)
+        self.packet = cursor.snapshot(expected, net, opt, self.plan["recipe"])
+        return report
+
+    def read_batch(self, step):
         cfg = self.plan["recipe"]
-        step = cursor.consumed + 1
-        self.batch = dict(step=step, index=list(range(16)))
-        rows = [
-            dict(problem="x" * (i + 1), verified_solution="demo") for i in range(16)
+        batch = dict(step=step, index=list(range(16)))
+        pairs = [
+            inputs.encode(
+                self, dict(problem="x" * (i + 1), verified_solution="demo"), cfg
+            )
+            for i in batch["index"]
         ]
-        self.pairs = [inputs.encode(self, row, cfg) for row in rows]
-        self.items = inputs.slots(cfg, self.pairs, step, cursor.version)
         roster = [
             dict(step=step, slot=j, seed=s.seed, prompt_sha=digest(s.prompt))
-            for j, s in enumerate(self.items)
+            for j, s in enumerate(inputs.slots(cfg, pairs, step, self.fp))
         ]
-        self.bound = dict(
-            step=step,
-            version=cursor.version,
-            behavior=cfg["behavior"],
-            roster=digest(roster),
-            keys=[s.key for s in self.items],
-        )
-        return consume(
-            self.plan, source, net, opt, cursor, self, rows, self.batch, roster, self
-        )
+        return batch, pairs, roster
+
+    def bind(self, batch, pairs, items, bound):
+        self.batch, self.pairs, self.items, self.bound = batch, pairs, items, bound
+
+    def execute(self, op, parts, calc):
+        return logical_ranks(parts, calc)
+
+    def record_probabilities(self, items, delivery, lp, sources):
+        check(lp.keys() == sources.keys(), "synthetic probability sources")
+        return {}
 
     def synchronize(self, step, version, student):
         self.net = copy.deepcopy(
@@ -91,7 +105,7 @@ class Simulation:
         ).eval()  # immutable behavior snapshot for replay
         self.fp = fingerprint(flat(list(student.parameters())))
         check(version == self.fp, "stale synthetic adapter")
-        self.bound["adapter"] = self.fp
+        self.behavior_version = self.fp
         return self.fp
 
     def sample(self, s, step):
@@ -127,30 +141,27 @@ class Simulation:
             records={s.key: self.sample(s, step) for s in self.items},
         )
 
-    def rollout(self, step, slots, shared, adapter_sha):
-        evidence = {}
-        answers = []
-        for j, s in enumerate(slots):
-            sample = shared[s.key] if s.key in shared else self.sample(s, step)
-            y = sample["record"]["token_ids"]
-            raw = (
-                None
-                if step == 1
-                else dict(
-                    key=s.key,
-                    adapter=adapter_sha,
-                    ids=digest(y),
-                    prompt=digest(s.prompt),
-                    lp=[-6.0, -21.0],
-                    source="vllm_v1_raw",
-                )
+    def siblings(self, step):
+        return ()
+
+    def generate(self, step, adapter, missing):
+        check(adapter == self.fp, "stale rollout")
+        out = {}
+        for j, x in missing.items():
+            sample = self.sample(x, step)
+            raw = dict(
+                key=x.key,
+                adapter=adapter,
+                ids=digest(sample["record"]["token_ids"]),
+                prompt=digest(x.prompt),
+                lp=[-6.0, -21.0],
+                source="vllm_v1_raw",
             )
-            evidence[j] = dict(sample=sample, claimed=step != 1, raw=raw)
-            answers.append(y)
-        self.delivery = Rollout(adapter_sha, answers, evidence)
-        return self.delivery
+            out[j] = dict(sample=sample, claimed=True, raw=raw)
+        return out
 
     def score(self, step, slots, rollout):
+        self.delivery = rollout
         request = dict(
             step=step,
             version=self.fp,
@@ -186,6 +197,3 @@ class Simulation:
 
     def acknowledge(self, step, version, gate):
         return (step, version) == (gate["step"], gate["before"])
-
-    def commit(self, checkpoint, gate):
-        self.packet = checkpoint

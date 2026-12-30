@@ -34,13 +34,16 @@ def slots(cfg, pairs, step, version):
     ]
 
 
-def shared_answers(recipe, step, version, binding, items, lookup):
+def shared_answers(recipe, step, version, binding, items, lookup, *, siblings=None):
     """lookup returns verified commit, step row, binding, claims and signed records."""
     if step != 1 and recipe.reuse == "shared_first":
         return {}
     shared = {}
-    for arm in ("M1-1024", "M1-F-1024", "GRPO-only-1024"):
-        source = lookup(step, arm)
+    # Baselines permit a cold first step. Both I variants require all 128 shared.
+    baseline = recipe.reuse == "baseline_bind"
+    arms = ("M1-1024", "M1-F-1024", "GRPO-only-1024")
+    sources = siblings(step) if baseline else (lookup(step, arm) for arm in arms)
+    for source in sources:
         if source["commit"]["before"] != version:
             check(step != 1, "different initial LoRA")
             continue
@@ -73,7 +76,7 @@ def shared_answers(recipe, step, version, binding, items, lookup):
             check(shared.setdefault(k, rec) == rec, "conflicting shared answer")
         if len(shared) == 128:
             return shared
-    check(step != 1, "missing shared initial batch")
+    check(baseline or step != 1, "missing shared initial batch")
     return shared
 
 

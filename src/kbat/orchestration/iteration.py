@@ -1,86 +1,126 @@
-"""Single-batch boundary for the opt-in I-SDPO candidate, not a second job controller."""
+"""One admitted batch, from the bound behavior policy to the in-memory update."""
 
-from ..common import check, digest
-from ..science.recipes import Recipe, I_METHODS
+from ..common import digest, check
 from ..science.batch import Routing
 from ..isdpo import inputs
-from ..isdpo.step import update
-from .interfaces import Runtime, logical_ranks
-from .state import identity
+from ..unified import telemetry as tm
+from ..unified.update import Update
+from .interfaces import Rollout, Runtime
 
 
-def consume(
-    plan,
-    source,
-    net,
-    opt,
-    cursor,
-    tok,
-    rows,
-    batch,
-    slot_rows,
-    runtime: Runtime,
-    *,
-    execute=logical_ranks
-):
-    """Use a prevalidated order/roster supplied by the data adapter. No training loop."""
-    recipe = Recipe.resolve(plan)
-    check(recipe.method in I_METHODS, "candidate method")
-    expected = identity(recipe, source)
-    cursor.bind(expected, net)
+def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
+    """The controller publishes only after the NEXT adapter has also been acknowledged."""
     cfg = plan["recipe"]
-    step, version = cursor.consumed + 1, cursor.version
-    check(batch["step"] == step and len(batch["index"]) == 16, "batch order")
-    pairs = [inputs.encode(tok, rows[i], cfg) for i in batch["index"]]
+    step, version = len(s.history) + 1, svc.behavior_version
+    tm.step(step)
+    batch, pairs, roster = tm.call("host_batch", svc.read_batch, step)
+    check(
+        batch["step"] == step and len(batch["index"]) == len(set(batch["index"])) == 16,
+        "cursor",
+    )
     items = inputs.slots(cfg, pairs, step, version)
-    check(len(slot_rows) == 128 and len({s.key for s in items}) == 128, "slot roster")
-    for j, (s, r) in enumerate(zip(items, slot_rows, strict=True)):
+    keys = [x.key for x in items]
+    check(len(set(keys)) == len(roster) == 128, "slot count")
+    for j, (slot, row) in enumerate(zip(items, roster, strict=True)):
         check(
-            (r["seed"], r["slot"], r["step"], r["prompt_sha"])
-            == (s.seed, j, step, digest(s.prompt)),
-            "slot order",
+            (row["slot"], row["step"], row["seed"], row["prompt_sha"])
+            == (j, step, slot.seed, digest(slot.prompt)),
+            "slot roster",
         )
-    fp = runtime.synchronize(step, version, net)
-    keys = [s.key for s in items]
-    binding = dict(
+    bound = dict(
         step=step,
         version=version,
-        adapter=fp,
+        adapter=adapter,
         behavior=cfg["behavior"],
-        roster=digest(slot_rows),
+        roster=digest(roster),
         keys=keys,
     )
-    shared = inputs.shared_answers(recipe, step, version, binding, items, runtime.reuse)
-    delivered = runtime.rollout(step, items, shared, fp)
-    inputs.validate_rollout(items, delivered, step, fp, shared)
-    receipt = runtime.score(step, items, delivered)
-    request = dict(step=step, version=version, batch=batch, keys=keys, fp=fp)
+    svc.bind(batch, pairs, items, bound)
+    shared = inputs.shared_answers(
+        recipe, step, version, bound, items, svc.reuse, siblings=svc.siblings
+    )
+    missing = {j: x for j, x in enumerate(items) if x.key not in shared}
+    evidence = {
+        j: dict(sample=shared[x.key], claimed=False, raw=None)
+        for j, x in enumerate(items)
+        if j not in missing
+    }
+    if missing:
+        fresh = tm.call("generation", svc.generate, step, adapter, missing)
+        check(
+            fresh.keys() == missing.keys()
+            and all(v["claimed"] for v in fresh.values()),
+            "generation coverage",
+        )
+        evidence.update(fresh)
+    delivery = Rollout(
+        adapter,
+        [evidence[j]["sample"]["record"]["token_ids"] for j in range(128)],
+        evidence,
+    )
+    inputs.validate_rollout(items, delivery, step, adapter, shared)
+    lengths = sorted(map(len, delivery.answers))
+    tm.event(
+        "lengths",
+        tokens=sum(lengths),
+        reused=len(shared),
+        longest=lengths[-1],
+        distribution=lengths,
+    )
+    receipt = tm.call("scoring_wait", svc.score, step, items, delivery)
+    request = dict(step=step, version=version, batch=batch, keys=keys, fp=adapter)
     check(
-        receipt["version"] == cfg["reward_version"]
-        and receipt["rule"] == plan["scorer"]
-        and receipt["request"] == digest(request)
-        and receipt["auto"] == runtime.auto_sha(step),
-        "Native-Minimal binding",
+        (receipt["version"], receipt["rule"], receipt["request"], receipt["auto"])
+        == (
+            cfg["reward_version"],
+            plan["scorer"],
+            digest(request),
+            svc.auto_sha(step),
+        ),
+        "scorer binding",
     )
     tags = receipt["rewards"]
-    route = Routing.bind(recipe, pairs, delivered.answers, tags)
+    route = tm.call("router", Routing.bind, recipe, pairs, delivery.answers, tags)
     route.verify(receipt)
     lp, sources = inputs.old_probabilities(
-        route.jobs, items, delivered, step, runtime.prefill
+        route.jobs, items, delivery, step, svc.prefill
     )
-    gate, _ = update(
+    lp_files = svc.record_probabilities(items, delivery, lp, sources)
+    op = Update(
+        recipe,
         plan,
         net,
         opt,
-        cursor,
-        pairs,
-        delivered.answers,
+        s,
+        route,
         tags,
         lp,
         sources,
-        receipt=receipt,
-        execute=execute,
-        acknowledge=runtime.acknowledge,
+        svc.buffer,
     )
-    runtime.commit(cursor.snapshot(expected, net, opt, cfg), gate)
-    return gate
+    policy = svc.profile.get("placement", "original")
+    if policy != "original":
+        from ..unified.balance import place, estimates
+
+        costs = estimates(route.jobs, delivery.answers, recipe)
+        op.parts = place(route.jobs, costs, policy)
+        tm.event(
+            "placement",
+            policy=policy,
+            groups=[[v[0] for v in part] for part in op.parts],
+        )
+    report, _ = op.apply(
+        lambda parts, calc: svc.execute(op, parts, calc), svc.acknowledge
+    )
+    return report, dict(
+        request=digest(request),
+        binding=digest(bound),
+        reused=sorted(shared),
+        answers=digest(delivery.answers),
+        receipt=digest(receipt),
+        gate=digest(report),
+        sources=digest(sources),
+        lp_files=lp_files,
+        before=version,
+        after=s.version,
+    )

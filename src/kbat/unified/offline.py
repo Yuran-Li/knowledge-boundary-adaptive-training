@@ -1,6 +1,9 @@
 """Synthetic CPU service. No model assets, real generations or grading operations."""
 
+import torch
+from .state import cpu_streams
 from ..common import digest, check
+from ..orchestration.state import adamw
 from ..orchestration.simulation import Simulation, ToyStudent
 from ..isdpo import inputs
 
@@ -17,7 +20,7 @@ class Offline(Simulation):
     def build(self, plan, recipe):
         super().__init__(recipe, plan)
         self.events = []
-        self.bound = {}
+        self.streams = cpu_streams()
         return ToyStudent()
 
     def sync(self, step, version, net):
@@ -44,30 +47,32 @@ class Offline(Simulation):
         return batch, pairs, roster
 
     def bind(self, batch, pairs, items, bound):
-        self.batch, self.pairs, self.items, self.bound = batch, pairs, items, bound
+        super().bind(batch, pairs, items, bound)
         self.tags = list(
             "1" * 128 if batch["step"] % 4 == 3 else "10UUUUUU00000000".ljust(128, "U")
         )
 
-    def siblings(self, step):
-        return ()
+    optimizer = staticmethod(adamw)
 
     def generate(self, step, adapter, missing):
-        check(adapter == self.fp, "stale rollout")
         self.events.append(("missing", step, len(missing)))
-        out = {}
-        for j, x in missing.items():
-            sample = self.sample(x, step)
-            raw = dict(
-                key=x.key,
-                adapter=adapter,
-                ids=digest(sample["record"]["token_ids"]),
-                prompt=digest(x.prompt),
-                lp=[-6.0, -21.0],
-                source="vllm_v1_raw",
-            )
-            out[j] = dict(sample=sample, claimed=True, raw=raw)
-        return out
+        return super().generate(step, adapter, missing)
+
+    def execute(self, op, parts, calc):
+        rows = []
+        with torch.random.fork_rng(devices=[]):
+            for rank, part in enumerate(parts):
+                torch.set_rng_state(op.state.streams[rank])
+                rows.extend(calc(rank, part))
+                op.state.streams[rank] = torch.get_rng_state()
+        return rows
+
+    def verify_evidence(self, n, tx):
+        check(not tx["lp_files"] and tx["adapter"] == tx["after"], "synthetic evidence")
+
+    def seal(self, model):
+        check(model["identity"]["backend_identity"] == "unified_cpu/1", "CPU handoff")
+        return model
 
     def backup(self, manifest):
         self.events.append(("export", manifest["generation"]))

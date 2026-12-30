@@ -46,26 +46,30 @@ def parameters(net):
     return [p for p in net.parameters() if p.requires_grad]
 
 
+def cpu_streams():
+    return [torch.Generator().manual_seed(42 + i).get_state() for i in range(4)]
+
+
 @dataclass
 class State:
     version: str
     ema: torch.Tensor | None
     updates: int = 0
     history: list = field(default_factory=list)
-    streams: list = field(
-        default_factory=lambda: [
-            torch.Generator().manual_seed(42 + i).get_state() for i in range(4)
-        ]
-    )
+    streams: list = field(default_factory=cpu_streams)
 
     @property
     def cursor(self):
         return len(self.history)
 
     @classmethod
-    def start(cls, net, sd):
+    def start(cls, net, sd, streams=None):
         vec = flat(parameters(net))
-        return cls(fingerprint(vec), vec.clone() if sd else None)
+        return cls(
+            fingerprint(vec),
+            vec.clone() if sd else None,
+            streams=cpu_streams() if streams is None else streams,
+        )
 
     def capture(self, net, opt, cfg, identity, transaction):
         npstate = np.random.get_state()
