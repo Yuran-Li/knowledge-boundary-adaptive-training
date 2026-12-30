@@ -49,7 +49,12 @@ def space(root, mirror, method, start, end, *, admission):
             for n in range(1, start + 1)
             for f in ("commit.json", "state.pt")
         ]
+        from .retention import keep
+
         paths = published_paths(root, objects, True)
+        if (root / "recovery.json").exists():
+            m = read(root / "recovery.json")
+            paths = {k for k in paths if keep(m, k)}
         paths.update(
             "evaluation/" + f + ".json"
             for f in ("rows", "report", "manifest")

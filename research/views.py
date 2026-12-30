@@ -1,6 +1,6 @@
 """Local navigation only. Never use a navigation link as a trusted restore source."""
 
-import argparse, csv, io, os, subprocess, sys, json
+import argparse, csv, io, os, subprocess, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

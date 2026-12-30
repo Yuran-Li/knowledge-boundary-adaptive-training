@@ -128,6 +128,24 @@ class Trainer:
                 )
                 with tm.span("export"):
                     self.service.backup(log.export())
+                    if (
+                        self.ident.get("runtime", {})
+                        .get("checkpoint", {})
+                        .get("collect_on_commit")
+                    ):
+                        from research.checkpoints import after_commit
+
+                        ledger = self.service.ledger.state
+                        check(
+                            ledger["pending"] is None and ledger["head"] == log.parent,
+                            "publication pending",
+                        )
+                        tm.event(
+                            "retention",
+                            **after_commit(
+                                log, self.service.args.backup, ledger["point"]
+                            ),
+                        )
             if self.state.cursor == 64 and self.state.updates:
                 model = handoff(
                     self.plan, self.ident, self.state, log.parent, self.suite

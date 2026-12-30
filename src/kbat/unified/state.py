@@ -5,6 +5,7 @@ from pathlib import Path
 import json, os, random, tempfile, fcntl, shutil
 import numpy as np
 import torch
+from . import retention
 from ..common import check, sha, read, digest, js
 from ..baseline.state import schedule
 from ..isdpo.objective import flat, fingerprint
@@ -289,6 +290,7 @@ class Journal:
                 for k in ("commit.json", "state.pt")
             ],
         )
+        retention.describe(self.root, manifest)
         if self.replay:
             manifest["replay"] = self.replay
         publish(self.root / "recovery.json", manifest)
@@ -307,6 +309,7 @@ class Journal:
                 last["identity"] == self.ident and 0 < last["generation"] <= len(dirs),
                 "rollback or foreign recovery",
             )
+            check(last["objects"] == retention.objects(last), "checkpoint coverage")
             self.replay = last.get("replay")
             if self.replay is not None:
                 r = self.replay["record"]
@@ -320,11 +323,21 @@ class Journal:
                 )
         for n, d in enumerate(dirs, 1):
             path = d / "state.pt"
+            required = (
+                not last
+                or n >= last["generation"]
+                or retention.keep(last, retention.state(n))
+            )
+            present = path.exists()
+            check(
+                not path.is_symlink() and (present or not required),
+                "missing active checkpoint",
+            )
             check(
                 d.name == f"step-{n:03}"
                 and all(
                     f.is_file() and not f.is_symlink()
-                    for f in (path, d / "commit.json")
+                    for f in ([path] if present else []) + [d / "commit.json"]
                 )
                 and not d.is_symlink(),
                 "checkpoint files",
@@ -334,7 +347,7 @@ class Journal:
                 rec["identity"] == self.ident
                 and rec["cursor"] == n
                 and rec["parent"] == self.parent
-                and sha(path) == rec["sha"],
+                and (sha(path) == rec["sha"] if present else len(rec["sha"]) == 64),
                 "chain",
             )
             check(digest(rec["evidence"]) == rec["transaction"], "transaction digest")

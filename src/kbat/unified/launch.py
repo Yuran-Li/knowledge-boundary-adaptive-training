@@ -52,6 +52,10 @@ def profile(args):
     if getattr(args, "rollout_order", "original") != "original":
         check(args.rollout_order == "length", "rollout order")
         rt["rollout_order"] = args.rollout_order
+    if getattr(args, "checkpoint", None) is not None:
+        from .retention import policy
+
+        rt["checkpoint"] = policy(args.checkpoint)
     return rt
 
 
@@ -406,6 +410,10 @@ def train(args, source):
     spec = plan(args, source, args.method)
     root = args.store
     local_volume(root)
+    check(
+        not (root / ".historical").exists(),
+        "historical extraction cannot take ownership",
+    )
     local_volume(args.backup)
     check(
         args.placement == "original" or args.ack_dropout_drift,

@@ -211,7 +211,11 @@ class Device:
         order = missing
         if self.profile.get("rollout_order") == "length":
             order = tm.call(
-                "rollout_order", balance.dispatch, missing, self.batch["ids"], self.strata
+                "rollout_order",
+                balance.dispatch,
+                missing,
+                self.batch["ids"],
+                self.strata,
             )
             tm.event("rollout_priority", slots=order)
         for j in order:
@@ -391,7 +395,9 @@ class Device:
         self.behavior_version = v = tx["before"]
         items = slots(self.cfg, pairs, n, v)
         keys = [a.key for a in items]
-        fp = sha(folder / WEIGHT)
+        from .retention import evidence_weight
+
+        fp = evidence_weight(self.root, n - 1, bound["adapter"])
         check(
             bound
             == dict(
@@ -403,7 +409,7 @@ class Device:
                 keys=keys,
             )
             and request == dict(step=n, version=v, batch=batch, keys=keys, fp=fp)
-            and sha(self.root / "online" / f"step-{n+1:03}" / WEIGHT) == tx["adapter"],
+            and evidence_weight(self.root, n, tx["adapter"]) == tx["adapter"],
             "behavior or adapter binding",
         )
         shared = shared_answers(

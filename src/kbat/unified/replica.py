@@ -2,6 +2,7 @@
 
 import os, shutil, tempfile, fcntl, re
 from pathlib import Path
+from . import retention
 from ..common import local, check, read, sha, digest
 
 
@@ -58,6 +59,8 @@ def retained(target):
                 and doc["seal"] == digest([m, doc["files"]]),
                 "historical index",
             )
+            if (target / ".retired" / digest(doc)).exists():
+                continue
             intact(target, doc["files"])
             valid.append((m["generation"], len(doc["files"]), digest(doc)))
         except (OSError, ValueError, KeyError, TypeError) as e:
@@ -103,7 +106,7 @@ def transferable(name):
         re.fullmatch(
             r"step-\d{3}/(?:commit\.json|state\.pt)|(?:binding|model|handoff|(?:bound|score|graded(?:-4k)?|auto(?:-4k)?|effective)-\d{3})\.json"
             r"|online/step-\d{3}/(?:adapter_config\.json|adapter_model\.safetensors|[0-9a-f]{64}\.(?:json|claim|lp))"
-            r"|recovery-gap-[0-9a-f]{64}\.json|diagnostics-\d{3}\.(?:json|npy)|(?:prefix|evaluation/cache)/[0-9a-f]{64}\.json|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
+            r"|validation-\d{3}\.json|recovery-gap-[0-9a-f]{64}\.json|diagnostics-\d{3}\.(?:json|npy)|(?:prefix|evaluation/cache)/[0-9a-f]{64}\.json|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
             name,
         )
     )
@@ -149,6 +152,9 @@ def replicate(root, target, manifest, *, scope=None, final=False):
         head = target / "index.json"
         old = read(head) if head.exists() else None
         n = manifest["generation"]
+        check(
+            manifest["objects"] == retention.objects(manifest), "publication coverage"
+        )
         files = {}
         sizes = {}
         check(not final or scope, "final publication requires scope")
@@ -176,7 +182,24 @@ def replicate(root, target, manifest, *, scope=None, final=False):
             files.update(old["files"])
             intact(root, files)
             intact(target, files)
-        paths = published_paths(root, manifest["objects"], scope)
+        paths = {
+            k
+            for k in published_paths(root, manifest["objects"], scope)
+            if retention.keep(manifest, k)
+        }
+        if retention.sparse(manifest["identity"]):
+            files = retention.projected(manifest, files)
+            if scope:
+                sizes = {h: sizes[h] for h in set(files.values())}
+            # Never infer eligibility from an absent file.
+            if manifest["identity"]["backend_identity"] == "unified_cuda/1":
+                check(
+                    all(
+                        retention.weight(i) in paths
+                        for i in retention.layout(manifest)["adapters"]
+                    ),
+                    "missing retained LoRA",
+                )
         if final:
             check(
                 n == 64
@@ -204,7 +227,10 @@ def replicate(root, target, manifest, *, scope=None, final=False):
             check(
                 rec["identity"] == manifest["identity"]
                 and rec["cursor"] == i
-                and rec["sha"] == files[name + "/state.pt"]
+                and (
+                    not retention.keep(manifest, name + "/state.pt")
+                    or rec["sha"] == files[name + "/state.pt"]
+                )
                 and rec["parent"] == parent
                 and rec["transaction"] == digest(rec["evidence"]),
                 "source transaction drift",
@@ -237,6 +263,8 @@ def replicate(root, target, manifest, *, scope=None, final=False):
                     ),
                     "final local archive drift",
                 )
+        if old and retention.sparse(manifest["identity"]):
+            check(retention.extends(old, doc), "retention continuity")
         if old != doc:
             indexes = target / "indexes"
             indexes.mkdir(exist_ok=True)
@@ -291,6 +319,19 @@ def previous(target, m, files):
 
 
 def restore(target, root, *, previous_if_corrupt=False, point=None):
+    # Pin the mirror until the reader has a fully materialized private copy.
+    from contextlib import nullcontext
+
+    lock = local(target, ".lock")
+    with lock.open("rb") if lock.exists() else nullcontext() as fd:
+        if fd:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return _restore(
+            target, root, previous_if_corrupt=previous_if_corrupt, point=point
+        )
+
+
+def _restore(target, root, *, previous_if_corrupt=False, point=None):
     if point is not None:
         check(
             not previous_if_corrupt and re.fullmatch("[a-f0-9]{64}", point),
@@ -298,6 +339,7 @@ def restore(target, root, *, previous_if_corrupt=False, point=None):
         )
         (path,) = local(target, "indexes").glob("???-" + point + ".json")
         index = read(local(target, "indexes/" + path.name))
+        check(not local(target, ".retired/" + point).exists(), "retired point")
         check(
             digest(index) == point
             and path.name == f"{index['manifest']['generation']:03}-{point}.json",
@@ -333,15 +375,15 @@ def install(target, root, index, *, objects=False, previous_if_corrupt=False):
     )
     check(
         1 <= m["generation"] <= 64
-        and m["objects"]
-        == [
-            f"step-{i:03}/{name}"
-            for i in range(1, m["generation"] + 1)
-            for name in ("commit.json", "state.pt")
-        ],
+        and m["objects"] == retention.objects(m)
+        and files == retention.projected(m, files),
         "backup coverage",
     )
     if previous_if_corrupt:
+        check(
+            not retention.sparse(m["identity"]),
+            "select an independent retained --point",
+        )
         m, files = previous(target, m, files)
     root.parent.mkdir(exist_ok=True, parents=True)
     check(
@@ -367,6 +409,14 @@ def install(target, root, index, *, objects=False, previous_if_corrupt=False):
         if objects:
             # Only the Lab restore path runs independent verification of the current pointer.
             receipt = read(local(target, "VERIFIED"))
+            if receipt["point"] != index["point"] and retention.sparse(m["identity"]):
+                # Historical restore is isolated. Never manufacture a current receipt.
+                receipt = read(local(target, "verified-points/" + index["point"]))
+                check(
+                    not local(target, ".retired/" + index["point"]).exists(),
+                    "retired Lab point",
+                )
+                publish(temp / ".historical", dict(point=index["point"]))
             check(
                 not previous_if_corrupt
                 and receipt["point"] == index["point"]
@@ -374,7 +424,8 @@ def install(target, root, index, *, objects=False, previous_if_corrupt=False):
                 and read(local(target, "indexes/" + index["point"])) == index,
                 "current Lab receipt required",
             )
-            publish(temp / ".lab-point", dict(index=index, verified=receipt))
+            if not (temp / ".historical").exists():
+                publish(temp / ".lab-point", dict(index=index, verified=receipt))
         if objects or m["identity"]["backend_identity"] == "unified_cuda/1":
             publish(
                 temp / ".restored",

@@ -3,7 +3,7 @@
 import hashlib, json
 from pathlib import Path
 
-OPERATIONS = "f96e074be1b43b66c460664ce6cef49477dc9d0726dcd072b3f418067c3721ad"
+OPERATIONS = "1a8b1a4507691cc51efc7bf09561fdbe57d0be1cafacb0cb3e8d1c1d6efcfdc5"
 RUNTIME = "312e9b21ad3e333d9354f8ab9e61510ea8ac3adab266d44fa847ba98fe4c7281"
 CONTINUITY = "c689120bbebc0d60ebcb510dd70bdcee96f39b592a793f19d4bad9ff6f848adb"
 PIN_LOCK = "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834"
@@ -70,16 +70,27 @@ def check_files(root):
         "research/monitor.py",
         "research/unified_archive.py",
         "research/views.py",
+        "research/checkpoints.py",
         "research/layout.py",
     }
+    compat = "configs/research/compatibility.json"
+    # Only the isolated retention receipt uses the packaged Ed25519 library.
+    raw = (root / compat).read_bytes()
+    extra = b'    "cryptography",\n'
+    require(
+        raw.count(extra) == 1
+        and hashlib.sha256(raw.replace(extra, b"")).hexdigest() == v[compat],
+        "exact imports-only overlay",
+    )
     require(
         ops["base"] == "ff9433546043470d8b26a3a7cc4ece721f361ffc"
         and ops["previous"]
         == {
             **{k: overlay[k] for k in changed},
             "research/control.py": runtime["research/control.py"],
+            compat: v[compat],
         }
-        and set(ops["files"]) == changed | added | {"research/control.py"} | {"research/control.py"}
+        and set(ops["files"]) == changed | added | {"research/control.py", compat}
         and (changed | added).isdisjoint(v.keys() | runtime.keys())
         and added.isdisjoint(overlay),
         "operations overlay scope",

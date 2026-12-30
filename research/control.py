@@ -127,11 +127,21 @@ def parse(argv):
     flags = [x.split("=")[0] for x in argv if x.startswith("--")]
     check(len(set(flags)) == len(flags), "duplicate option")
     a = p.parse_args(argv)
+    if a.op == "train" and a.instance and a.generation and not a.export_root:
+        from research.layout import base
+
+        a.export_root = (
+            base(a.platform, a.root if a.platform == "vast" else None) / "backup/runs"
+        )
     if hasattr(a, "store") and a.store is None:
         from research.layout import records
 
-        platform = getattr(a, "platform", "lab")
-        root = getattr(a, "root", None)
+        from research.layout import VAST
+
+        platform = getattr(
+            a, "platform", "vast" if BASE.is_relative_to(VAST) else "lab"
+        )
+        root = getattr(a, "root", None) if platform == "vast" else None
         legacy = BASE / "runs/records"
         if legacy.exists() and a.op in (
             "status",
@@ -148,7 +158,6 @@ def parse(argv):
                 platform,
                 root,
                 "validation" if a.op == "smoke" else "runs",
-                getattr(a, "generation", None) if a.op == "train" else None,
             )
 
     for k, v in vars(a).items():

@@ -3,7 +3,7 @@
 import time
 from . import journal as j, puller
 from src.kbat.common import check, digest
-from src.kbat.unified import replica
+from src.kbat.unified import replica, retention
 
 
 def validate(c, doc, point=None):
@@ -30,9 +30,8 @@ def validate(c, doc, point=None):
         and sum(sizes[h] for h in files.values()) <= j.LIMIT,
         "unsafe publication",
     )
-    expected = [
-        f"step-{i:03}/{f}" for i in range(1, n + 1) for f in ("commit.json", "state.pt")
-    ]
+    expected = retention.objects(m)
+    check(files == retention.projected(m, files), "invalid projection")
     check(
         m["objects"] == expected
         and set(expected) == {k for k in files if k.startswith("step-")},
@@ -102,15 +101,31 @@ def verify(c, d, key, known=(), *, deep=True):
             rec["identity"] == ident
             and rec["cursor"] == i
             and rec["parent"] == parent
-            and rec["sha"] == files[f"step-{i:03}/state.pt"]
+            and j.h(rec["sha"])
+            and (
+                not retention.keep(m, retention.state(i))
+                or rec["sha"] == files[retention.state(i)]
+            )
             and j.h(rec["state"])
             and rec["transaction"] == digest(tx)
             and tx["after"] == rec["version"],
             "transaction chain",
         )
-        if deep and rec["sha"] not in known:
+        if deep and retention.keep(m, retention.state(i)) and rec["sha"] not in known:
             checkpoint(j.obj(d, rec["sha"]), rec)
         parent = digest(rec)
+        if str(i) in m.get("retention", {}).get("metrics", {}):
+            check(
+                read(f"validation-{i:03}.json")
+                == dict(
+                    step=i,
+                    config=digest(retention.config(ident)["best"]),
+                    identity=digest(ident),
+                    student=rec["version"],
+                    value=m["retention"]["metrics"][str(i)],
+                ),
+                "invalid best observation",
+            )
         if live:
             for k, field in (
                 ("bound", "binding"),
@@ -154,13 +169,23 @@ def verify(c, d, key, known=(), *, deep=True):
                 len(bound["keys"]) == len(set(bound["keys"])) == 128
                 and folder + "adapter_config.json" in files
                 and f"online/step-{i+1:03}/adapter_config.json" in files
-                and files[folder + "adapter_model.safetensors"] == bound["adapter"]
+                and (
+                    not retention.keep(m, retention.weight(i - 1))
+                    or files[retention.weight(i - 1)] == bound["adapter"]
+                )
+                and (
+                    i == 1
+                    or bound["adapter"]
+                    == read(f"step-{i-1:03}/commit.json")["evidence"]["adapter"]
+                )
                 and all(folder + k + ".json" in files for k in bound["keys"])
                 and all(
                     files[folder + k + ".lp"] == h for k, h in tx["lp_files"].items()
                 )
-                and files[f"online/step-{i+1:03}/adapter_model.safetensors"]
-                == tx["adapter"],
+                and (
+                    not retention.keep(m, retention.weight(i))
+                    or files[retention.weight(i)] == tx["adapter"]
+                ),
                 "online recovery coverage",
             )
             if deep and rec["sha"] not in known:
@@ -272,12 +297,13 @@ def verify(c, d, key, known=(), *, deep=True):
 def pull(c, d, s, t, force, probe):
     doc = validate(c, j.parse(puller.meta(c, d, "index.json")))
     key, m = doc["point"], doc["manifest"]
+    check(not retention.config(m["identity"]).get("local_only"),"local-only policy cannot participate in Lab backup")
     prior = j.pointer(d)
     if prior:
         old = index(c, d, prior)
         check(
             old["manifest"]["generation"] <= m["generation"]
-            and old["files"].items() <= doc["files"].items()
+            and retention.extends(old, doc)
             and (old["phase"] != "archived" or prior == key),
             "publication rollback or fork",
         )
@@ -302,7 +328,7 @@ def pull(c, d, s, t, force, probe):
     }
     known = set()
     if prior and not force and doc["phase"] != "archived":
-        for h in old["sizes"]:
+        for h in old["sizes"].keys() & doc["sizes"].keys():
             p = j.file(j.obj(d, h))
             if p.stat().st_ctime_ns < s.get("checked_ns", 0):
                 known.add(h)
@@ -315,11 +341,17 @@ def pull(c, d, s, t, force, probe):
     # A longer, consistent prefix may be published during a slow transfer.
     latest = validate(c, j.parse(puller.meta(c, d, "index.json")))
     check(
-        doc["files"].items() <= latest["files"].items()
+        retention.extends(doc, latest)
         and (doc["phase"] != "archived" or latest["point"] == key),
         "upstream changed",
     )
     j.boundary()
+    if retention.sparse(m["identity"]):
+        # Keep a durable verification witness for each independently verified pull.
+        j.put(
+            d / "verified-points" / key,
+            dict(point=key, batch=m["generation"], identity=c["identity"]),
+        )
     j.put(d / "VERIFIED", dict(point=key, batch=m["generation"], at=time.time()))
     s.update(
         observed_at=time.time(),
@@ -337,12 +369,25 @@ def pull(c, d, s, t, force, probe):
 
 
 def recover(c, d, args):
+    with j.locked(d / "pull.lock"):
+        return _recover(c, d, args)
+
+
+def _recover(c, d, args):
     check(
         args.action in ("plan", "verify", "restore") and not args.local,
         "unified archives support plan, verify and explicit restore",
     )
     key = j.pointer(d)
-    check(key and (not args.point or key == args.point), "current VERIFIED required")
+    check(key, "current VERIFIED required")
+    if args.point and key != args.point:
+        from research.checkpoints import lab_points
+
+        check(
+            args.point in lab_points(c, d, index(c, d, key)),
+            "not a protected verified point",
+        )
+        key = args.point
     doc = verify(c, d, key)
     if args.action == "restore" and args.write:
         check(args.dest, "fresh destination required")

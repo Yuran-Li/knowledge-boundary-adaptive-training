@@ -37,9 +37,9 @@ def main():
                 )
             p.add_argument("--telemetry", action="store_true")
         if action != "plan":
-            p.add_argument("--store", required=True, type=Path)
+            p.add_argument("--store", required=action != "train", type=Path)
         if action in ("train", "restore"):
-            p.add_argument("--backup", required=True, type=Path)
+            p.add_argument("--backup", required=action != "train", type=Path)
         if action in ("train", "eval"):
             p.add_argument(
                 "--fresh-compile-cache",
@@ -94,6 +94,11 @@ def main():
             )
             p.add_argument("--run", required=action == "train", default="preview")
             p.add_argument("--suite", choices=["level1", "level2"], default="level1")
+            p.add_argument(
+                "--checkpoint-config",
+                type=Path,
+                help="opt-in unified checkpoint policy JSON",
+            )
             p.add_argument("--through", type=int, choices=range(1, 65), default=64)
         if action == "restore":
             p.add_argument(
@@ -121,12 +126,21 @@ def main():
             p.add_argument("--through-slots", type=int)
             p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
         if action == "train":
+            p.add_argument("--work-root", type=Path)
+            p.add_argument(
+                "--work-kind", choices=("runs", "dev", "validation"), default="runs"
+            )
             p.add_argument("--reuse-only", action="store_true")
             p.add_argument("--ack-dropout-drift", action="store_true")
             p.add_argument("--resume", action="store_true")
             p.add_argument("--history", type=Path)
             p.add_argument("--isd-layer", type=Path)
     a = parser.parse_args()
+    if getattr(a, "checkpoint_config", None):
+        from research.journal import get, direct
+        from src.kbat.unified.retention import policy
+
+        a.checkpoint = policy(get(direct(a.checkpoint_config.absolute())))
     os.umask(0o077)
     check(__debug__, "assertions required")
     source = inspect(ROOT)["commit"]
@@ -137,8 +151,27 @@ def main():
                 bool(a.scope) and bool(a.backup),
                 "provide backup with both publication labels",
             )
+    if a.action == "train":
+        from research.layout import base, paths
+
+        if not a.store or not a.backup:
+            managed = paths(
+                base(a.platform, a.work_root),
+                a.run,
+                a.generation or "g0",
+                kind=a.work_kind,
+            )
+            a.store = a.store or managed["store"]
+            a.backup = a.backup or managed["backup"]
     if a.action in ("train", "eval") and not a.ledger:
-        a.ledger = ROOT / "runs/candidate-local"
+        from research.layout import base
+
+        legacy = ROOT / "runs/candidate-local"
+        a.ledger = (
+            legacy
+            if legacy.exists()
+            else base(a.platform, getattr(a, "work_root", None)) / "runs/.ledger"
+        )
     if a.action == "eval":
         check(
             bool(a.model_manifest) == bool(a.suite),

@@ -3,7 +3,11 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-    echo "Operations: ./kbatctl views --help | ./kbatctl monitor --help | candidate --help | candidate cpu --help"
+    echo "Operations: ./kbatctl checkpoints --help | ./kbatctl views --help | ./kbatctl monitor --help | candidate --help | candidate cpu --help"
+fi
+if [[ ${1:-} == checkpoints ]]; then
+    shift
+    exec "${KBAT_PYTHON:-python3}" -IB "$here/research/checkpoints.py" "$@"
 fi
 if [[ ${1:-} == views ]]; then
     shift

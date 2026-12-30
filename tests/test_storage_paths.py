@@ -93,3 +93,74 @@ class Paths(unittest.TestCase):
                     )
         self.assertEqual(len(paths), 3)
         self.assertEqual(q.stat().st_nlink, 1)
+
+    def test_control_paths(self):
+        from research import control
+
+        with patch.dict(os.environ, KBAT_ARTIFACTS_ROOT=str(self.a)):
+            native = control.parse(
+                ["train", "--instance", "local", "--generation", "g1"]
+            )
+            self.assertEqual(native.store, self.a / "runs/records")
+            self.assertEqual(native.export_root, self.a / "backup/runs")
+            self.assertEqual(
+                control.parse(["smoke"]).store, self.a / "validation/records"
+            )
+        native = control.parse(
+            [
+                "train",
+                "--platform",
+                "vast",
+                "--root",
+                str(self.a),
+                "--instance",
+                "host",
+                "--generation",
+                "g1",
+            ]
+        )
+        self.assertEqual(native.store, self.a / "runs/records")
+        self.assertEqual(native.export_root, self.a / "backup/runs")
+        explicit = self.base / "other"
+        self.assertEqual(
+            control.parse(["train", "--store", str(explicit)]).store, explicit
+        )
+        with patch.object(control, "BASE", self.repo):
+            old = self.repo / "runs/records"
+            old.mkdir(parents=True)
+            self.assertEqual(control.parse(["status", "old"]).store, old)
+        self.assertFalse(self.a.exists())
+
+    def test_history_chain(self):
+        v = self.base / "vault"
+        top = digest("top")
+        j.put(v / "VERIFIED", dict(point=top))
+        i = dict(
+            scope="formal", model="qwen3-4b", method="isdpo-kbat", run="r", total=64
+        )
+        h = digest(b"adapter")
+        k = digest(b"state")
+        rows = [
+            dict(phase="batch", identity=i, files={"train/state-064.pt": [k, 5]}),
+            dict(
+                phase="archived",
+                identity=i,
+                inflight=[],
+                files={"train/final/adapter_model.safetensors": [h, 7]},
+            ),
+        ]
+        j.mkdir(v / "objects")
+        (v / "objects" / k).write_bytes(b"state")
+        (v / "objects" / h).write_bytes(b"adapter")
+        with patch.object(j, "chain", return_value=[0, 1]), patch.object(
+            j, "loadpoint", side_effect=lambda vault, key: rows[0 if key == 0 else 1]
+        ):
+            rel = views.expose(self.a, v, top, "label")
+            self.assertEqual(
+                (
+                    self.a / "views/ckpt" / rel / "final/adapter_model.safetensors"
+                ).read_bytes(),
+                b"adapter",
+            )
+            rows[0]["identity"] = i | dict(run="other")
+            self.assertRaises(ValueError, views.native, v, top)

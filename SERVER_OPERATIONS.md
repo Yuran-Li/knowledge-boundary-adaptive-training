@@ -171,6 +171,60 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 - 整机丢失时先确认旧任务已经停止或隔离。无法确认时等待人工决定。按上文 recover restore 只从 Lab 当前 VERIFIED 还原，将完整目录含隐藏回执交付新机，复核源码、run、历史和配置。使用新实例标签、新代次、新发布区、原训练参数，加 --resume --retired-point "$POINT" --accept-gap-through N。后者仅在本地状态已丢失且明确授权时使用，N 为可能到达的最远批次，不知时取 64。仅首次接管传该参数。recovery-gap-*.json 记录原身份、签收批次、可能缺口、未知请求和新代次。只从签收批次的下一批继续。跨机可能损失进度和重复计算，无远端排他保证。
 - 登记唯一有效的后继代次，旧尾段仅留审计，不得汇入统计、按成绩选点或重放选定链中的批次。未派发槽可继续，已登记却缺少可信结果的请求必须先核账。
 
+### 目录与归档视图
+
+Lab 的稳定源码、功能工作树和数据分别使用同级的 `kbat-main`、`kbat-dev`、`kbat-artifacts`。通过 `KBAT_ARTIFACTS_ROOT` 指定其他资产位置。Vast 使用 `/workspace/k`，部署时给出 `--root`，候选运行可设置 `KBAT_DEPLOY_ROOT` 或 `--work-root`。同一代的所有进程须使用一致的目录和独占账本。
+
+|用途|相对工作根的约定|
+|---|---|
+|环境与发布|沿用 runtime、releases/code、stage0c/private 的受检资产|
+|候选工作区|默认 runs/RUN/GEN/train，开发指定 `--work-kind dev`，验收指定 validation|
+|候选导出|backup/KIND/RUN/GEN。显式 `--store` 和 `--backup` 优先。恢复到新目录，禁止复用旧代|
+|原正式入口|runs/records/jobs/RUN。smoke 使用 validation/records。提供实例和代次后导出到 backup/runs/RUN/INSTANCE/GEN|
+|进程、日志和临时数据|沿用原 supervisor 的 Run 内 attempts。新工具用 `research.layout.paths` 按代与 attempt 规划 logs、tmp，测试结束只回收本次夹具|
+|编译与准入|候选保留 train/.compile 私有目录。机器级 split 账本优先读取历史固定位置，新机固定在 /workspace/k/.kbat-split-admission，不能随工作根重置|
+
+历史任务查询、暂停、接管请明确给出原 `--store`、`--ledger` 和发布路径。首次整包部署需要同盘暂存区与发布锁，沿用部署器的同级目录。手工开发目录、历史 smoke 重试目录以及 SFTP chroot 不随新默认值迁移。新任务不在 /workspace 顶层按日期复制工程。
+
+合并后在 Lab 稳定检出执行。VAULT 指向某一代的本地独立归档，POINT 使用可信最终签收值。标签应来自真实配置，如日期、题量、输出预算和种子。链接仅供读取，不能阻止对目标的写入。
+
+```bash
+./kbatctl views --init
+./kbatctl views --vault "$VAULT" --point "$POINT" --label "$LABEL"
+```
+
+查看 `ckpt/模型/方法/标签-RunID/final/`、`results/模型/方法/标签-RunID/objects.csv` 和 `logs/模型/方法/标签-RunID/identity.json`。批量答卷、概率等通过 CSV 中的逻辑文件名查找原对象。链接不能代替 recover，也不签发授权。未核清身份的早期散装实验继续原位保存。不要强制添加这些忽略入口到 Git。
+
+### 统一候选的 checkpoint 保留策略
+
+仅对新建的 `candidate plan` 和 `candidate train` 传相同的 `--checkpoint-config "$POLICY"`。省略时保持原身份与全量校验。原正式 I 系列仍由 `research/journal.py:needed` 和逐步审计读取每步 AdamW、EMA 与同步权重，不能追溯应用。配置文件使用一个 JSON 对象。
+
+|策略|示例|含义|
+|---|---|---|
+|rolling|交付配置中选择 `{"policy":"rolling","keep_last":2,"lab_keep_last":2}`|每步提交，当前点包含完整训练状态及其下一次生成 LoRA。保留窗口按独立完整点计|
+|milestone|`{"policy":"milestone","every":8,"steps":[3,17],"weights_only":true}`|额外保留指定步和周期步的 Student，设 false 也保留对应 state.pt|
+|full|`{"policy":"full"}`|所有中间状态和 LoRA，适用于历史数值复算与动力学分析|
+
+状态内容和逻辑 rank 数由统一训练后端定义，保留模块不转换拓扑。每次保存 Student 用于继续优化、AdamW 一二阶矩与步号用于延续更新、EMA 用于延续教师，RNG、版本和游标约束下一批。LoRA 是生成与外评消费的独立文件。工作区和镜像分别持久化。新清单 `kbat.retained/1` 对每个保留点声明完整依赖，保留所有 commit、判分、回答、概率、路由、梯度与诊断记录、配置身份和评估证据。缺失必需对象即失败。对淘汰步骤只能核对历史事务和摘要，不能恢复当时张量或声称逐步数值重放通过。普通归档签收不证明 GPU 更新逐位一致。
+
+选择 best 时另加 `best` 对象，指定 `split="validation"`、独立数据的 `dataset_sha256`、`metric` 和 `direction="min"` 或 `"max"`。研究者须确保与测试集独立。外部验证方在下一次发布前、对应权重仍可用时，原子放入工作区 `validation-NNN.json`。字段为 step、有限 value、config（digest(best)）、identity（digest(运行身份)）、student（该步 commit.json 中的 version）。仅比较已提供观测，同分取最早步，64 步仍无观测则拒绝签收。无需也不会触发额外外评。最佳模型不取代最终模型。
+
+**分开管理保存、传输和释放。** 首个有效点、累计四批、有变化且超过 30 分钟、协议规定的收尾点触发 Lab 拉取。Lab 最近两次签收可能不相邻。滚动配置默认只改变恢复集合、传输内容及可回收范围，物理回收仍需显式授权。仅本机且从不启用 Lab 的任务才允许 `local_only:true`。启用 Lab 时，在初始策略中写入专用 `lab_public_key`（Ed25519 原始公钥的 64 位十六进制字符串）。缺少公钥不会允许云端释放。不要使用 SSH 身份作签名密钥。
+
+```bash
+# Lab，在私有目录中使用独立、仅本用户可读的 32 字节原始签名密钥
+./kbatctl checkpoints --run "$RUN" --config "$C"
+(umask 077; set -C; ./kbatctl checkpoints --run "$RUN" --config "$C" --sign "$SIGN_KEY" > "$ACK")
+# Vast，经已核准渠道仅交付签名回执后，停写窗口中预览
+./kbatctl checkpoints --run "$RUN" --store "$LIVE" --backup "$PUB" --ack "$ACK"
+```
+
+两侧默认预览。只有在另行批准后，向对应预览命令追加 `--apply "$POINT"`，精确指定预览的当前 point。先保护指定数量的可恢复点和活跃引用，再持久化退役标志，最后仅释放逐一核过摘要的大型张量。锁冲突、损坏、分片未完成、代次错误或回执过期会阻止回收。预览的 logical_bytes 不保证可用配额同量增加。
+
+未来确需边训练边回收时，显式配置 `collect_on_commit:true`。仅在提交、镜像和账本确认后执行。Lab 签名回执须由获准的独立通道原子投递至 `$LIVE/.lab-retention-ack`，不能让只读拉取身份获得写权限。回执有效期 30 分钟，只能证明对应发布前缀，后续未签收的批次全部保护。回执未到、过期或锁冲突时暂缓回收，不暂停训练。此功能没有自动建立签名或投递服务。Lab 自身仍单独显式预览和回收。若没有持续交付回执，应按全量占用规划空间。
+
+Lab 当前点按原流程接管。对仍在窗口内的更早点可用 `./kbatctl recover restore --config "$C" --point "$OLD_POINT" --write --dest "$EMPTY"` 提取到全新路径，仅离线核对，不签发当前接管凭据。候选镜像用 `candidate points` 和 `candidate restore --point`，其索引摘要与 Lab point 不混用。历史完整配置继续使用旧恢复路径。
+
 ### 最终归档和费用
 
 ```bash
@@ -180,7 +234,7 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 
 verify 核验现有恢复点。finalize 强制同步并核验最后发布点，只有最新完整 archived 才成功。若拉取锁正被占用，等本次传输结束后重试。若只见 trained、缺少外评或发现损坏，保留源数据和实例，查明缺漏。不得用空文件、重写摘要或人工填状态结案。完成后单独按保留策略归档日志、回执、Lab 仓库和用于恢复的同版源码。关闭实例、删除卷、清理历史均须另行授权。
 
-- 正式训练的分离监督进程、工作进程、本机导出器分别驻留到结束。Lab 拉取器应常驻到归档确认，monitor 可随时退出。已分离进程在操作系统保留会话的前提下不依赖 Codex 或 VS Code。候选 train、eval 和 monitor 默认前台运行，需事先使用获准的持久会话或作业管理器。断开前台终端可能终止它们。没有安装自动重启或开机服务。
+- 正式训练的分离监督进程、工作进程、本机导出器分别驻留到结束。专属拉取器在 64 批正式归档签收、远端终态与本代最终点一致且无分片后，以 STOPPED / ARCHIVED 自动退出。手动 stop 在安全边界结束，记录 USER_STOP，异常退出记 FAILED。归档前的暂停或等待外评不会自动退出。重启仍须显式 start，monitor 可随时退出。已分离进程在操作系统保留会话的前提下不依赖 Codex 或 VS Code。候选 train、eval 和 monitor 默认前台运行，需事先使用获准的持久会话或作业管理器。断开前台终端可能终止它们。没有安装自动重启或开机服务。
 - 网络慢、Lab 离线、积压 8 或 16 批、SSH 短断、单次失败和过期监控心跳只增加丢失风险。真实事务错误、写盘失败、校验损坏、并发写者、未知生成、设备或评分失败、LoRA ACK 缺失、授权暂停、明确停止或监督超时可阻断启动、推进或恢复。旧正式部署入口仍受原策略约束，统一候选不依赖 Lab 在线。Stage 1 设备验收有自己的超时规则，不用于日常训练观察。
 - 云端实例闲置、等待同步、暂停后保留实例，以及磁盘、快照、网络流量、跨机复制、真实预检、训练与评估都可能产生费用。暂停训练不会自动释放租用资源。只读监控不会申请新实例或开启 GPU 工作。
 - 复核用 `CUDA_VISIBLE_DEVICES='' python -IB tests/server_operations.py`，仅在隔离的干净检出与核准 CPU 环境运行。测试使用本地临时目录和模拟断线。没有验证真实 SSH、SFTP 权限、云端容量、GPU 或真实六基准归档。

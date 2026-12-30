@@ -33,6 +33,10 @@ CUDA_VISIBLE_DEVICES='' python -IB scripts/unified.py --method isdpo-kbat --run 
 
 Lab 的 `qwen3-4b` 支持五法，`gemma3-4b-it` 支持前三法。Vast 配置只开放 Qwen。两个 I-SDPO 绑定 Level 1，`initial` 为基线外评对照。研究蒸馏差异时优先比较四个标准 GRPO 方法。查[方法矩阵](docs/integration/METHOD_COMPONENT_MATRIX.md)与[公式](docs/RESEARCH_CODE_GUIDE.md)。
 
+## 科研资产入口
+
+Lab 使用同级的 `kbat-main`、`kbat-dev`、`kbat-artifacts`。在稳定检出执行 `./kbatctl views --init` 后，通过 `ckpt/`、`results/`、`logs/` 访问已登记归档。映射和数据留在 Git 外。阅读[目录与归档视图](SERVER_OPERATIONS.md#目录与归档视图)及[checkpoint 策略](SERVER_OPERATIONS.md#统一候选的-checkpoint-保留策略)。新候选可显式选择 rolling、milestone 或 full。旧任务保留原有恢复与审计要求，不自动清理。
+
 ## 从哪里启动，如何知道实际用了什么
 
 入口是根目录 [kbatctl](kbatctl)。在已配置私有资产的干净 Lab 检出中，以下命令查看配置、计划和训练预览。`train` 默认预览，正式执行的独占设备条件和参数见[日常指南](docs/integration/DAILY_RESEARCH_GUIDE.md)。
