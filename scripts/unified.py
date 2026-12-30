@@ -16,6 +16,8 @@ def main():
     parser.add_argument("--run", required=True)
     parser.add_argument("--store", required=True, type=Path)
     parser.add_argument("--backup", type=Path)
+    parser.add_argument("--instance")
+    parser.add_argument("--generation")
     parser.add_argument("--through", type=int, default=2)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--suite", choices=["level1", "level2"], default="level1")
@@ -34,16 +36,26 @@ def main():
     random.seed(42)
     from src.kbat.unified.topology import ThreeFive
 
+    from src.kbat.unified.replica import publication
+
+    scope = publication(args.instance, args.generation)
+    if scope and not args.backup:
+        parser.error("publication requires a local --backup")
     service = (Offline if args.topology == "4+4" else ThreeFive)(
-        mirror=(args.store, args.backup) if args.backup else None
+        mirror=(args.store, args.backup) if args.backup else None, scope=scope
     )
     job = Trainer(args.method, args.run, source, args.store, service, args.suite)
+    if scope:
+        from src.kbat.common import digest
+
+        identity = digest([scope, job.ident])
     result = job.run(args.through, args.resume)
     assert not torch.cuda.is_initialized()
     print(
         json.dumps(
             dict(
                 result=result,
+                publication_identity=identity if scope else None,
                 events=service.events,
                 mode="synthetic CPU",
                 gpu="GPU_RUNTIME_PENDING",

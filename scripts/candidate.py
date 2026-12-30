@@ -50,7 +50,11 @@ def main():
                 action="store_true",
                 help="require an intact latest receipt and exactly one corrupt final state",
             )
+        if action in ("plan", "train", "eval"):
+            p.add_argument("--instance")
+            p.add_argument("--generation")
         if action == "eval":
+            p.add_argument("--backup", type=Path)
             p.add_argument("--through-slots", type=int)
             p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
         if action == "train":
@@ -63,6 +67,13 @@ def main():
     os.umask(0o077)
     check(__debug__, "assertions required")
     source = inspect(ROOT)["commit"]
+    if a.action in ("plan", "train", "eval"):
+        a.scope = replica.publication(a.instance, a.generation)
+        if a.action == "eval":
+            check(
+                bool(a.scope) == bool(a.backup),
+                "provide backup with both publication labels",
+            )
     if a.action == "plan":
         result = [
             launch.plan(a, source, m)

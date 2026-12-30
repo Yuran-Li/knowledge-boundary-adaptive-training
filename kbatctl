@@ -2,6 +2,14 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
+if [[ ${1:-} == candidate ]]; then
+    shift
+    if [[ ${1:-} == cpu ]]; then
+        shift
+        exec "${KBAT_PYTHON:-python3}" -IB "$here/scripts/unified.py" "$@"
+    fi
+    exec "${KBAT_PYTHON:-python3}" -IB "$here/scripts/candidate.py" "$@"
+fi
 if [[ ${1:-} == deploy ]]; then
     shift
     exec "${KBAT_PYTHON:-python3}" -IB "$here/research/deploy.py" "$@"

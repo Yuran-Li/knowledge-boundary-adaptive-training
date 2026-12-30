@@ -222,12 +222,106 @@ def send(a):
     return result
 
 
+def same_instance(a):
+    """No transport, no probes on other hosts, no authorization or start."""
+    state = probe(a.job)
+    check(
+        state["decision"] == "INACTIVE" and not state["inflight"],
+        "live, ambiguous or in-flight job",
+    )
+    opts = j.get(a.job / "launch.json")
+    t = opts["continuity"]
+    root = j.direct(t["export"])
+    point = j.pointer(root, "HEAD")
+    check(
+        point
+        and point == j.h(a.point)
+        and t["identity_sha"] == j.h(a.identity)
+        and t["identity"]["run"] == state["run"],
+        "pin this run, identity and local head",
+    )
+    if a.write:
+        check(a.dest, "fresh restore destination required")
+        result = materialize(root, a.identity, a.dest, point, True)
+        m = j.get(a.dest / "RESTORED")["manifest"]
+    else:
+        _, m, _, _ = locate(root, a.identity, point, True)
+        result = dict(point=point, run=False)
+    check(
+        m["identity"] == t["identity"]
+        and m["batch"] == state["batches"]
+        and not m["inflight"]
+        and probe(a.job) == state
+        and j.pointer(root, "HEAD") == point,
+        "attempt or local head changed",
+    )
+    return dict(result, batches=m["batch"], next="permit --fence local", network=False)
+
+
+def seed(previous, current):
+    """Preseed only independently verified bytes. Never copy identity or progress."""
+    old, src = puller.settings(previous)
+    new, dst = puller.settings(current)
+    check(
+        old["run"] == new["run"]
+        and old["generation"] != new["generation"]
+        and src != dst
+        and not dst.is_relative_to(src)
+        and not src.is_relative_to(dst),
+        "different generation of same run required",
+    )
+    key = j.pointer(src)
+    check(key, "no verified source")
+    if old.get("format") == "unified-v1":
+        from research import unified_archive
+
+        objects = unified_archive.verify(old, src, key)["sizes"]
+    else:
+        _, files = j.verify(src, key, old["identity"])
+        objects = {h: n for h, n in files.values()}
+    j.mkdir(dst)
+    check(
+        dst.stat().st_uid == os.getuid() and not dst.stat().st_mode & 0o077,
+        "private vault",
+    )
+    with j.locked(dst / "daemon.lock"), j.locked(dst / "pull.lock"):
+        check(
+            not j.pointer(dst) and not (dst / "status").exists(),
+            "seed only before startup",
+        )
+        out = j.mkdir(dst / "objects")
+        copied = 0
+        for h, size in objects.items():
+            target = j.obj(dst, h)
+            if not target.exists():
+                check(
+                    shutil.disk_usage(out).free > size + (128 << 20),
+                    "insufficient seed space",
+                )
+                with tempfile.NamedTemporaryFile(dir=out, delete=False) as f, j.file(
+                    j.obj(src, h)
+                ).open("rb") as stream:
+                    shutil.copyfileobj(stream, f, 4 << 20)
+                    f.flush()
+                    os.fsync(f.fileno())
+                check(j.sha(Path(f.name)) == h, "seed digest")
+                os.rename(f.name, target)
+                copied += size
+            else:
+                check(j.sha(target) == h, "seed conflict")
+        j.fs(out)
+    return dict(
+        source=key, objects=len(objects), copied=copied, verified=False, run=False
+    )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    commands = "challenge certify test once start daemon pause unpause stop flush status verify list gc plan restore permit probe check-import send seal watch legacy install-isd install-tail"
+    commands = "challenge certify seed same-instance test once start daemon pause unpause stop flush status verify list gc plan restore permit probe check-import send seal watch legacy install-isd install-tail"
     p.add_argument("action", choices=commands.split())
     for opt in "config archive dest restore job attempt".split():
         p.add_argument("--" + opt, type=Path)
+    p.add_argument("--from-config", type=Path)
     for opt in "identity point receipt instance generation reason".split():
         p.add_argument("--" + opt)
     p.add_argument("--fence", choices=["local", "retired", "fork"])
@@ -235,6 +329,14 @@ def main():
         p.add_argument("--" + opt, action="store_true")
     a = p.parse_args()
     op = a.action
+    if op == "seed":
+        check(
+            a.write and a.config and a.from_config,
+            "explicit --write and two private configs required",
+        )
+        return seed(a.from_config, a.config)
+    if op == "same-instance":
+        return same_instance(a)
     if op in ("challenge", "certify"):
         from research import split
 
@@ -309,6 +411,10 @@ def main():
         )
     if a.config:
         c, d = puller.settings(j.direct(a.config))
+        if c.get("format") == "unified-v1":
+            from research import unified_archive
+
+            return unified_archive.recover(c, d, a)
         a.identity = c["identity"]
         check(not a.local, "wrong source")
     else:

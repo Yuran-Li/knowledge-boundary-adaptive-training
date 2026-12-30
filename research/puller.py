@@ -14,6 +14,9 @@ def settings(p):
     )
     c = j.get(p)
     j.h(c["identity"])
+    check(
+        c.get("format", "native") in ("native", "unified-v1"), "unknown backup format"
+    )
     for k in ["run", "instance", "generation"]:
         j.name(c[k])
     d = j.direct(c["vault"]) / c["run"] / c["instance"] / c["generation"]
@@ -145,19 +148,30 @@ def observe(c, d):
     return head, m
 
 
-def status(d):
+def status(d, c=None):
     s = j.get(d / "status") if (d / "status").exists() else {}
     now = time.time()
     a = []
     key = j.pointer(d)
-    m = j.loadpoint(d, key) if key else None
+    unified = c and c.get("format") == "unified-v1"
+    if c:
+        check(s.get("identity", c["identity"]) == c["identity"], "vault identity")
+    if unified:
+        from . import unified_archive as archive
+
+        m = archive.summary(c, d, key) if key else None
+    else:
+        m = j.loadpoint(d, key) if key else None
     n = m["batch"] if m else 0
     gap = s.get("observed", 0) - n
     if gap > 4:
         a.append("LAG_OVER_4")
     if m and m["phase"] == "archived":
         try:
-            j.verify(d, key, s["identity"], deep=False)
+            if unified:
+                archive.verify(c, d, key)
+            else:
+                j.verify(d, key, s["identity"], deep=False)
         except Exception:
             a.append("ARCHIVE_DAMAGED")
     if s.get("last_error") or now - s.get("observed_at", 0) > 180:
@@ -182,7 +196,10 @@ def status(d):
         point=key,
         terminal=(
             "LAB_VERIFIED"
-            if m and m["phase"] == "archived" and key == s.get("head") and not a
+            if m
+            and m["phase"] == "archived"
+            and key == s.get("head") == s.get("verified_head")
+            and not a
             else "ARCHIVE_PENDING"
         ),
     )
@@ -226,6 +243,71 @@ def rebuild(d, state, key, size):
     return False
 
 
+def transfer(c, d, s, t, wanted, kinds, rebuilds, known, sources=None):
+    """Shared resumable receiver. Only validated complete objects become visible."""
+    todo = []
+    j.mkdir(d / "objects")
+    j.mkdir(d / "partial")
+    for a, size in wanted.items():
+        o = j.obj(d, a)
+        if o.exists():
+            check(
+                j.file(o).stat().st_size == size and (a in known or j.sha(o) == a),
+                "corrupt existing object",
+            )
+            s["skipped"] += size
+            continue
+        p = d / "partial" / a
+        off = j.file(p).stat().st_size if p.exists() else 0
+        check(off <= size, "oversized partial")
+        s["reused_partial"] += off
+        s["remaining"] += size - off
+        todo.append((a, p, off, size))
+    check(
+        shutil.disk_usage(d).free > s["remaining"] + (128 << 20),
+        "insufficient vault space",
+    )
+    normal = [r for r in todo if r[0] not in rebuilds or r[2]]
+    delayed = [r for r in todo if r[0] in rebuilds and not r[2]]
+    for seq in (normal, delayed):
+        for start in range(0, len(seq), 64):
+            group = []
+            for item in seq[start : start + 64]:
+                a, p, off, size = item
+                if seq is delayed and rebuild(d, rebuilds[a], a, size):
+                    s["rebuilt_bytes"] += size
+                    s["remaining"] -= size
+                else:
+                    group.append(item)
+            try:
+                items = [
+                    (sources[a] if sources is not None else "objects/" + a, p)
+                    for a, p, off, size in group
+                    if off < size or not p.exists()
+                ]
+                if items:
+                    receive(c, items, max(size for a, p, off, size in group))
+            finally:
+                for a, p, off, size in group:
+                    if p.exists():
+                        amt = j.file(p).stat().st_size - off
+                        s["payload"] += amt
+                        s[kinds[a]] += amt
+                        s["remaining"] -= amt
+                s["rate"] = round(s["payload"] / max(time.time() - t, 0.001), 1)
+                s["eta"] = round(s["remaining"] / s["rate"], 1) if s["rate"] else None
+                j.put(d / "status", s)
+            for a, p, off, size in group:
+                check(j.file(p).stat().st_size == size, "incomplete transfer")
+                if j.sha(p) != a:
+                    p.rename(p.with_suffix(".bad-" + str(time.time_ns())))
+                    raise ValueError("payload checksum " + a)
+                with p.open("rb") as f:
+                    os.fsync(f.fileno())
+                p.rename(j.obj(d, a))
+            j.fs(d / "objects")
+
+
 def pull(c, d, force=False, probe=False):
     with j.locked(d / "pull.lock"):
         t = time.time()
@@ -247,6 +329,10 @@ def pull(c, d, force=False, probe=False):
             eta=None,
         )
         try:
+            if c.get("format") == "unified-v1":
+                from . import unified_archive
+
+                return unified_archive.pull(c, d, s, t, force, probe)
             key, m = observe(c, d)
             s.update(
                 observed_at=time.time(),
@@ -341,70 +427,7 @@ def pull(c, d, force=False, probe=False):
                         if a not in known and st.st_ctime > s.get("last_success", 0):
                             check(j.sha(o) == a, "changed parent")
                         known.add(a)
-            todo = []
-            j.mkdir(d / "objects")
-            j.mkdir(d / "partial")
-            for a, size in wanted.items():
-                o = j.obj(d, a)
-                if o.exists():
-                    check(
-                        j.file(o).stat().st_size == size
-                        and (a in known or j.sha(o) == a),
-                        "corrupt existing object",
-                    )
-                    s["skipped"] += size
-                    continue
-                p = d / "partial" / a
-                off = j.file(p).stat().st_size if p.exists() else 0
-                check(off <= size, "oversized partial")
-                s["reused_partial"] += off
-                s["remaining"] += size - off
-                todo.append((a, p, off, size))
-            check(
-                shutil.disk_usage(d).free > s["remaining"] + (128 << 20),
-                "insufficient vault space",
-            )
-            normal = [r for r in todo if r[0] not in rebuilds or r[2]]
-            delayed = [r for r in todo if r[0] in rebuilds and not r[2]]
-            for seq in (normal, delayed):
-                for start in range(0, len(seq), 64):
-                    group = []
-                    for item in seq[start : start + 64]:
-                        a, p, off, size = item
-                        if seq is delayed and rebuild(d, rebuilds[a], a, size):
-                            s["rebuilt_bytes"] += size
-                            s["remaining"] -= size
-                        else:
-                            group.append(item)
-                    try:
-                        items = [
-                            ("objects/" + a, p)
-                            for a, p, off, size in group
-                            if off < size or not p.exists()
-                        ]
-                        if items:
-                            receive(c, items, max(size for a, p, off, size in group))
-                    finally:
-                        for a, p, off, size in group:
-                            if p.exists():
-                                amt = j.file(p).stat().st_size - off
-                                s["payload"] += amt
-                                s[kinds[a]] += amt
-                                s["remaining"] -= amt
-                        s["rate"] = round(s["payload"] / max(time.time() - t, 0.001), 1)
-                        s["eta"] = (
-                            round(s["remaining"] / s["rate"], 1) if s["rate"] else None
-                        )
-                        j.put(d / "status", s)
-                    for a, p, off, size in group:
-                        check(j.file(p).stat().st_size == size, "incomplete transfer")
-                        if j.sha(p) != a:
-                            p.rename(p.with_suffix(".bad-" + str(time.time_ns())))
-                            raise ValueError("payload checksum " + a)
-                        with p.open("rb") as f:
-                            os.fsync(f.fileno())
-                        p.rename(j.obj(d, a))
-                    j.fs(d / "objects")
+            transfer(c, d, s, t, wanted, kinds, rebuilds, known)
             for k, v in reversed(pending):
                 check(j.publish(d, v, "STAGED") == k, "manifest mismatch")
             s.update(science_head=key, last_log=time.time())
@@ -479,7 +502,7 @@ def service(config, op):
         "vault must be private",
     )
     if op == "status":
-        return status(d)
+        return status(d, c)
     if op in ("once", "flush", "test"):
         return pull(c, d, op != "test", op == "test")
     if op in ("pause", "stop", "unpause"):
@@ -512,7 +535,7 @@ def service(config, op):
                 if (d / "daemon.json").exists() and j.get(d / "daemon.json")[
                     "pid"
                 ] == p.pid:
-                    return status(d)
+                    return status(d, c)
                 time.sleep(0.1)
             raise ValueError("daemon startup timeout")
     check(op == "daemon", "unknown action")

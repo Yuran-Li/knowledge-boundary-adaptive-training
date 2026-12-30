@@ -391,7 +391,7 @@ class Device:
 
     def backup(self, manifest):
         self.last = manifest
-        replicate(self.root, self.args.backup, manifest)
+        replicate(self.root, self.args.backup, manifest, scope=self.args.scope)
 
     def seal(self, model):
         return seal(model, self.path)

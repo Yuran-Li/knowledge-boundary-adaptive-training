@@ -1,0 +1,221 @@
+"""Lab reader for scoped unified replicas. Never run a model or control a job."""
+
+import time
+from . import journal as j, puller
+from src.kbat.common import check, digest
+from src.kbat.unified import replica
+
+
+def validate(c, doc, point=None):
+    m, files, sizes, scope = (doc[k] for k in ("manifest", "files", "sizes", "scope"))
+    n = j.vr(m["generation"])
+    ident = m["identity"]
+    check(
+        n
+        and scope == dict(instance=c["instance"], generation=c["generation"])
+        and ident["run_id"] == c["run"]
+        and digest([scope, ident]) == c["identity"]
+        and ident["backend_identity"] in ("unified_cpu/1", "unified_cuda/1")
+        and doc["seal"] == digest([m, files])
+        and doc["phase"] in ("batch", "trained", "archived")
+        and j.h(doc["point"]) == digest([scope, doc["seal"], sizes, doc["phase"]])
+        and (point is None or point == doc["point"]),
+        "untrusted publication",
+    )
+    check(
+        len(files) <= 200000
+        and all(replica.transferable(k) for k in files)
+        and set(files.values()) == sizes.keys()
+        and all(j.h(h) and type(v) == int and 0 < v <= j.MAX for h, v in sizes.items())
+        and sum(sizes[h] for h in files.values()) <= j.LIMIT,
+        "unsafe publication",
+    )
+    expected = [
+        f"step-{i:03}/{f}" for i in range(1, n + 1) for f in ("commit.json", "state.pt")
+    ]
+    check(
+        m["objects"] == expected
+        and set(expected) == {k for k in files if k.startswith("step-")},
+        "incomplete checkpoint set",
+    )
+    return doc
+
+
+def index(c, d, key):
+    return validate(c, j.get(d / "indexes" / j.h(key)), key)
+
+
+def summary(c, d, key):
+    doc = index(c, d, key)
+    return dict(batch=doc["manifest"]["generation"], phase=doc["phase"])
+
+
+def verify(c, d, key, known=()):
+    doc = index(c, d, key)
+    m, files = doc["manifest"], doc["files"]
+    for h, size in doc["sizes"].items():
+        p = j.file(j.obj(d, h))
+        check(
+            p.stat().st_size == size and (h in known or j.sha(p) == h),
+            "Lab object drift",
+        )
+
+    def read(name):
+        return j.get(j.obj(d, files[name]))
+
+    parent = None
+    n = m["generation"]
+    ident = m["identity"]
+    live = ident["backend_identity"] == "unified_cuda/1"
+    if live:
+        check(read("binding.json")["identity"] == ident, "launch identity")
+    for i in range(1, n + 1):
+        rec = read(f"step-{i:03}/commit.json")
+        tx = rec["evidence"]
+        check(
+            rec["identity"] == ident
+            and rec["cursor"] == i
+            and rec["parent"] == parent
+            and rec["sha"] == files[f"step-{i:03}/state.pt"]
+            and j.h(rec["state"])
+            and rec["transaction"] == digest(tx)
+            and tx["after"] == rec["version"],
+            "transaction chain",
+        )
+        parent = digest(rec)
+        if live:
+            for k, field in (
+                ("bound", "binding"),
+                ("score", "request"),
+                (
+                    "effective" if ident["method"].startswith("isdpo") else "graded",
+                    "receipt",
+                ),
+            ):
+                check(digest(read(f"{k}-{i:03}.json")) == tx[field], "online receipt")
+            folder = f"online/step-{i:03}/"
+            bound = read(f"bound-{i:03}.json")
+            check(
+                len(set(bound["keys"])) == 128
+                and files[folder + "adapter_model.safetensors"] == bound["adapter"]
+                and all(folder + k + ".json" in files for k in bound["keys"])
+                and all(
+                    files[folder + k + ".lp"] == h for k, h in tx["lp_files"].items()
+                )
+                and files[f"online/step-{i+1:03}/adapter_model.safetensors"]
+                == tx["adapter"],
+                "online recovery coverage",
+            )
+    check(parent == m["head"], "wrong checkpoint head")
+    if doc["phase"] in ("trained", "archived"):
+        model = read("model.json")
+        check(
+            n == 64
+            and live
+            and model["identity"] == ident
+            and model["checkpoint"] == parent
+            and model["source"] == "unified_cuda"
+            and model["steps"] == 64
+            and model["updates"] > 0
+            and read("handoff.json") == dict(model=digest(model), head=parent)
+            and all(
+                files["online/step-065/" + k] == model["files"][k]
+                for k in ("adapter_model.safetensors", "adapter_config.json")
+            ),
+            "invalid trained handoff",
+        )
+    if doc["phase"] == "archived":
+        report = read("evaluation/manifest.json")
+        suite = ident["runtime"]["suite"]
+        check(
+            report["suite"] == suite == model["suite"]
+            and report["views"] == {"level1": 2960, "level2": 48096}[suite]
+            and report["model"] == digest(model)
+            and report["report_manifest"] == files["evaluation/report.json"]
+            and report["result_manifest"] == files["evaluation/rows.json"]
+            and all(f"graded-4k-{i:03}.json" in files for i in range(1, 65)),
+            "final evaluation incomplete",
+        )
+    return doc
+
+
+def pull(c, d, s, t, force, probe):
+    doc = validate(c, j.parse(puller.meta(c, d, "index.json")))
+    key, m = doc["point"], doc["manifest"]
+    prior = j.pointer(d)
+    if prior:
+        old = index(c, d, prior)
+        check(
+            old["manifest"]["generation"] <= m["generation"]
+            and old["files"].items() <= doc["files"].items()
+            and (old["phase"] != "archived" or prior == key),
+            "publication rollback or fork",
+        )
+    s.update(
+        observed_at=time.time(),
+        observed=m["generation"],
+        head=key,
+        phase=doc["phase"],
+        last_error=None,
+    )
+    j.put(d / "status", s)
+    if probe or (prior == key and not force and s.get("verified_head") == key):
+        return puller.status(d, c)
+    sources = {v: k for k, v in doc["files"].items()}
+    kinds = {
+        h: "tensor_bytes" if k.endswith((".pt", ".safetensors")) else "science_bytes"
+        for h, k in sources.items()
+    }
+    known = set()
+    if prior and not force and doc["phase"] != "archived":
+        for h in old["sizes"]:
+            p = j.file(j.obj(d, h))
+            if p.stat().st_ctime_ns < s.get("checked_ns", 0):
+                known.add(h)
+    began = time.time_ns()
+    puller.transfer(c, d, s, t, doc["sizes"], kinds, {}, known, sources)
+    path = d / "indexes" / key
+    if not path.exists():
+        j.put(path, doc, True)
+    verify(c, d, key, known)
+    # A longer, consistent prefix may be published during a slow transfer.
+    latest = validate(c, j.parse(puller.meta(c, d, "index.json")))
+    check(
+        doc["files"].items() <= latest["files"].items()
+        and (doc["phase"] != "archived" or latest["point"] == key),
+        "upstream changed",
+    )
+    j.put(d / "VERIFIED", dict(point=key, batch=m["generation"], at=time.time()))
+    s.update(
+        last_success=time.time(),
+        batch=m["generation"],
+        verified_head=key,
+        checked_ns=began,
+        retries=0,
+        head=latest["point"],
+        observed=latest["manifest"]["generation"],
+        phase=latest["phase"],
+    )
+    j.put(d / "status", s)
+    return puller.status(d, c)
+
+
+def recover(c, d, args):
+    check(
+        args.action in ("plan", "verify", "restore") and not args.local,
+        "unified archives support plan, verify and explicit restore",
+    )
+    key = j.pointer(d)
+    check(key and (not args.point or key == args.point), "current VERIFIED required")
+    doc = verify(c, d, key)
+    if args.action == "restore" and args.write:
+        check(args.dest, "fresh destination required")
+        replica.install(d, j.direct(args.dest), doc, objects=True)
+    return dict(
+        verified=True,
+        point=key,
+        phase=doc["phase"],
+        batches=doc["manifest"]["generation"],
+        written=args.action == "restore" and args.write,
+        run=False,
+    )

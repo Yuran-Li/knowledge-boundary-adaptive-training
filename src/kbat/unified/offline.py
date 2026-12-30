@@ -11,7 +11,8 @@ from ..isdpo import inputs
 class Offline(Simulation):
     profile = dict(train=4, rollout=4, wave=16, adapter="synthetic-v1", logical=4)
 
-    def __init__(self, mirror=None):
+    def __init__(self, mirror=None, scope=None):
+        self.scope = scope
         self.mirror = mirror
         self.events = []
 
@@ -80,7 +81,7 @@ class Offline(Simulation):
             from .replica import replicate
 
             root, target = self.mirror
-            replicate(root, target, manifest)
+            replicate(root, target, manifest, scope=self.scope)
         self.events.append(("export", manifest["generation"]))
 
     def evaluate(self, model):

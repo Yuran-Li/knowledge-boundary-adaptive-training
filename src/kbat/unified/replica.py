@@ -1,6 +1,6 @@
 """Append-only local mirror. Publish the head only after durable verified copies."""
 
-import os, shutil, tempfile, fcntl
+import os, shutil, tempfile, fcntl, re
 from pathlib import Path
 from ..common import local, check, read, sha, digest
 from .state import Journal, publish, sync
@@ -22,7 +22,53 @@ def copy(src, dst, expected):
     check(sha(dst) == expected, "replica conflict")
 
 
-def replicate(root, target, manifest):
+def publication(instance, generation):
+    if instance is None and generation is None:
+        return None
+    check(
+        all(
+            isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", x)
+            for x in (instance, generation)
+        ),
+        "supply both instance and generation",
+    )
+    return dict(instance=instance, generation=generation)
+
+
+def local_volume(path):
+    """Only host filesystems may participate in the synchronous commit path."""
+    check(path.is_absolute() and ".." not in path.parts, "absolute local path")
+    mounts = []
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        left, right = line.split(" - ", 1)
+        mount = Path(
+            re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), left.split()[4])
+        )
+        if path.is_relative_to(mount):
+            mounts.append((len(mount.parts), right.split()[0]))
+    check(
+        mounts
+        and max(mounts)[1]
+        in {"ext4", "xfs", "btrfs", "overlay", "zfs", "ext3", "f2fs", "bcachefs"},
+        "local persistent volume required; network mounts belong on the pull side",
+    )
+    check(path.resolve() == path, "indirect local path")
+
+
+def transferable(name):
+    return bool(
+        re.fullmatch(
+            r"step-\d{3}/(?:commit\.json|state\.pt)|(?:binding|model|handoff|(?:bound|score|graded(?:-4k)?|auto(?:-4k)?|effective)-\d{3})\.json"
+            r"|online/step-\d{3}/(?:adapter_config\.json|adapter_model\.safetensors|[0-9a-f]{64}\.(?:json|claim|lp))"
+            r"|reward_cache/[0-9a-f]{64}\.json|evaluation/(?:rows|report|manifest)\.json",
+            name,
+        )
+    )
+
+
+def replicate(root, target, manifest, *, scope=None, final=False):
+    local_volume(target)
+    local_volume(root)
     target.mkdir(parents=True, exist_ok=True)
     check(
         root.resolve() == root
@@ -37,8 +83,20 @@ def replicate(root, target, manifest):
         old = read(head) if head.exists() else None
         n = manifest["generation"]
         files = {}
+        sizes = {}
+        check(not final or scope, "final publication requires scope")
         if old:
             a = old["manifest"]
+            check(old.get("scope") == scope, "publication scope changed")
+            if scope:
+                check(
+                    old["point"]
+                    == digest([scope, old["seal"], old["sizes"], old["phase"]]),
+                    "publication digest",
+                )
+                sizes.update(old["sizes"])
+                if old["phase"] == "archived":
+                    check(final and a == manifest, "archive already sealed")
             check(
                 old["seal"] == digest([a, old["files"]])
                 and a["identity"] == manifest["identity"]
@@ -61,18 +119,49 @@ def replicate(root, target, manifest):
                 str(p.relative_to(root))
                 for p in root.glob(pattern)
                 if p.name != "recovery.json"
+                and (not scope or transferable(str(p.relative_to(root))))
+            )
+        if final:
+            check(
+                n == 64
+                and manifest["identity"]["backend_identity"] == "unified_cuda/1",
+                "unfinished archive",
+            )
+            paths.update(
+                "evaluation/" + f + ".json" for f in ("rows", "report", "manifest")
             )
         for name in sorted(paths - files.keys()):
             src = local(root, name)
             files[name] = sha(src)
             copy(src, local(target, name), files[name])
+            if scope:
+                sizes[files[name]] = src.stat().st_size
         check(
             all(local(target, name).is_file() for name in files),
             "missing backup object",
         )
-        publish(
-            head, dict(manifest=manifest, files=files, seal=digest([manifest, files]))
-        )
+        doc = dict(manifest=manifest, files=files, seal=digest([manifest, files]))
+        if scope:
+            phase = (
+                "archived"
+                if final
+                else "trained" if "handoff.json" in files else "batch"
+            )
+            doc.update(
+                scope=scope,
+                sizes=sizes,
+                phase=phase,
+                point=digest([scope, doc["seal"], sizes, phase]),
+            )
+            if final:
+                check(
+                    all(
+                        sha(local(target, k)) == h == sha(local(root, k))
+                        for k, h in files.items()
+                    ),
+                    "final local archive drift",
+                )
+        publish(head, doc)
 
 
 def previous(target, m, files):
@@ -120,6 +209,17 @@ def restore(target, root, *, previous_if_corrupt=False):
         "fresh restore destination",
     )
     index = read(local(target, "index.json"))
+    return install(target, root, index, previous_if_corrupt=previous_if_corrupt)
+
+
+def install(target, root, index, *, objects=False, previous_if_corrupt=False):
+    check(
+        not root.exists()
+        and root.resolve() == root
+        and target.resolve() == target
+        and not root.is_relative_to(target),
+        "fresh restore destination",
+    )
     m, files = index["manifest"], index["files"]
     check(
         index["seal"] == digest([m, files]) and set(m["objects"]) <= files.keys(),
@@ -140,7 +240,8 @@ def restore(target, root, *, previous_if_corrupt=False):
     root.parent.mkdir(exist_ok=True, parents=True)
     temp = Path(tempfile.mkdtemp(dir=root.parent))
     for name, value in files.items():
-        copy(local(target, name), local(temp, name), value)
+        src = local(target, "objects/" + value if objects else name)
+        copy(src, local(temp, name), value)
     publish(temp / "recovery.json", m)
     with Journal(temp, m["identity"]) as j:
         j.load(True)

@@ -1,4 +1,4 @@
-"""Independent candidate entry. Never invoked by kbatctl."""
+"""Independent candidate entry, explicitly selected with kbatctl candidate."""
 
 from . import telemetry as tm
 
@@ -10,6 +10,7 @@ from ..common import ROOT, check, read, sha, digest, local, write
 from ..baseline import core, execution
 from ..devices import reserve
 from ..handoff import WEIGHT
+from .replica import replicate, local_volume
 from .device import Device, immutable, seal
 from .state import Journal, identity, publish
 from .trainer import Trainer
@@ -36,8 +37,12 @@ def profile(args):
 def plan(args, source, method):
     recipe, p = resolve(method)
     rt = profile(args)
+    ident = identity(args.run, p, source, dict(**rt, suite=args.suite))
     return dict(
-        identity=identity(args.run, p, source, dict(**rt, suite=args.suite)),
+        identity=ident,
+        publication_identity=(
+            digest([args.scope, ident]) if getattr(args, "scope", None) else None
+        ),
         recipe=vars(recipe),
         config=p["recipe"],
         order=p["order"],
@@ -106,6 +111,8 @@ def stress(x, method):
 def train(args, source):
     spec = plan(args, source, args.method)
     root = args.store
+    local_volume(root)
+    local_volume(args.backup)
     check(
         args.placement == "original" or args.ack_dropout_drift,
         "non-equivalent dropout mapping requires explicit experimental acknowledgement",
@@ -321,4 +328,12 @@ def run_evaluation(args, source):
         ),
         True,
     )
+    if args.backup:
+        manifest = read(args.store / "recovery.json")
+        check(
+            manifest["identity"] == doc["identity"]
+            and manifest["head"] == doc["checkpoint"],
+            "evaluation publication binding",
+        )
+        replicate(args.store, args.backup, manifest, scope=args.scope, final=True)
     return receipt
