@@ -471,7 +471,7 @@ class Device:
         if trace is not None:
             import io
 
-            buf = io.Bytes()
+            buf = io.BytesIO()
             np.save(buf, trace, allow_pickle=False)
             payload = buf.getvalue()
             path = self.root / (name + ".npy")

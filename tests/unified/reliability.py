@@ -165,6 +165,32 @@ def prefix(base):
         assert read(root / "model.json") == dict(conflict=True)
 
 
+def positions(base):
+    from src.kbat.unified import device
+    from src.kbat.unified.offline import Offline
+    import numpy as np
+
+    class Recorded(Offline):
+        def diagnostics(self, op, reduced):
+            self.step = op.state.cursor
+            return device.Device.diagnostics(self, op, reduced)
+
+    for m in launch.METHODS:
+        svc = Recorded()
+        svc.root = base / ("trace-" + m)
+        service = job(svc.root, m, svc)
+        svc.initial = device.flat(state.parameters(service.net))
+        service.run(1)
+        doc = read(svc.root / "step-001/commit.json")
+        files = doc["evidence"]["diagnostics"]
+        assert all(sha(svc.root / n) == h for n, h in files.items())
+        if m.startswith("isdpo"):
+            trace = np.load(svc.root / "diagnostics-001.npy", allow_pickle=False)
+            assert len(trace) and np.isfinite(trace).all()
+        else:
+            assert set(files) == {"diagnostics-001.json"}
+
+
 def environment(base):
     args = NS(store=base / "compile", fresh_compile_cache=False)
     args.store.mkdir()
@@ -276,7 +302,7 @@ if __name__ == "__main__":
     assert __debug__ and os.environ["CUDA_VISIBLE_DEVICES"] == ""
     torch.set_num_threads(1)
     with tempfile.TemporaryDirectory() as d:
-        for fn in (mirror, owner, terminal, prefix, environment, archive):
+        for fn in (mirror, owner, terminal, prefix, positions, environment, archive):
             t = time.monotonic()
             fn(Path(d))
             print(fn.__name__, "PASS", round(time.monotonic() - t, 4), flush=True)
