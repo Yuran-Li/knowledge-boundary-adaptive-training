@@ -227,6 +227,7 @@ class Journal:
             sha=sha(path),
             version=pkt["version"],
             transaction=digest(pkt["transaction"]),
+            evidence=pkt["transaction"],
             state=checksum(pkt),
         )
         publish(d / "commit.json", rec)
@@ -249,7 +250,7 @@ class Journal:
         publish(self.root / "recovery.json", manifest)
         return manifest
 
-    def load(self, resume):
+    def load(self, resume, verify=None):
         dirs = sorted(self.root.glob("step-*"))
         check(bool(dirs) == resume, "explicit resume or new directory required")
         if not dirs:
@@ -281,6 +282,9 @@ class Journal:
                 and sha(path) == rec["sha"],
                 "chain",
             )
+            check(digest(rec["evidence"]) == rec["transaction"], "transaction digest")
+            if verify:
+                verify(n, rec["evidence"])
             self.n, self.parent = n, digest(rec)
             if last and last["generation"] == n:
                 check(last["head"] == self.parent, "recovery mismatch")

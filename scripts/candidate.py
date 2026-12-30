@@ -44,6 +44,7 @@ def main():
         if action == "eval":
             p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
         if action == "train":
+            p.add_argument("--ack-dropout-drift", action="store_true")
             p.add_argument("--resume", action="store_true")
             p.add_argument("--history", type=Path)
             p.add_argument("--isd-layer", type=Path)

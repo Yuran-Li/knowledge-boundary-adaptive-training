@@ -141,7 +141,7 @@ class Device:
         saved = None
         if not (path / WEIGHT).exists():
             saved = runtime.save(net, path, self.behavior_version)
-        check_adapter(path, base=core.cfg(core.Q)["base"])
+        check_adapter(path, base=core.cfg(core.Q)["base"], fixed=True)
         if not (self.profile["host"] and saved):
             check(
                 runtime.fingerprint(load_file(str(path / WEIGHT)))
@@ -293,6 +293,32 @@ class Device:
             c.pipe.send(msg)
         return all(c.receive() == msg for c in self.train)
 
+    def verify_evidence(self, n, tx):
+        bound = read(self.root / f"bound-{n:03}.json")
+        request = read(self.root / f"score-{n:03}.json")
+        reward = read(self.root / f"graded-{n:03}.json")
+        effective = read(self.root / f"effective-{n:03}.json") if self.raw else reward
+        check(
+            digest(bound) == tx["binding"]
+            and digest(request) == tx["request"] == reward["request"]
+            and reward["auto"] == self.auto_sha(n)
+            and reward["rewards"] == effective["rewards"]
+            and digest(effective) == tx["receipt"],
+            "restored score or binding drift",
+        )
+        folder = self.root / "online" / f"step-{n:03}"
+        samples = [read(local(folder, k + ".json")) for k in bound["keys"]]
+        check(
+            all(
+                r["sha"] == digest(r["record"])
+                and r["record"]["key"] == k
+                and r["record"]["adapter_sha"] == bound["adapter"]
+                for r, k in zip(samples, bound["keys"], strict=True)
+            )
+            and digest([r["record"]["token_ids"] for r in samples]) == tx["answers"],
+            "restored trajectory drift",
+        )
+
     def backup(self, manifest):
         self.last = manifest
         replicate(self.root, self.args.backup, manifest)
@@ -321,7 +347,7 @@ class Device:
 
 
 def seal(model, path):
-    check_adapter(path, base=model["base"])
+    check_adapter(path, base=model["base"], fixed=True)
     files = {k: sha(path / k) for k in (WEIGHT, CONFIG)}
     wid = digest(dict(base=model["base"], adapter=files))
     return model | dict(
@@ -329,7 +355,7 @@ def seal(model, path):
         files=files,
         weight_id=wid,
         base_path=str(core.snapshot(core.Q)),
-        adapter_path=str(path),
+        adapter_path="online/step-065",
         generation_namespace=digest(
             [wid, model["engine"], model["tokenizer"], model["template"]]
         ),

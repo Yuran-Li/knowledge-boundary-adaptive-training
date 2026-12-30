@@ -102,15 +102,29 @@ def forwards(ctx, part):
             kind = "reference_or_actor"
         stack.append((kind, stamp()))
 
+    backward = []
+
+    def start_backward(gradient):
+        backward.append(stamp())
+
+    def finish_backward(gradients):
+        if backward:
+            events.append(("student_backward", backward.pop(), stamp()))
+
     def end(module, args, out):
-        events.append((*stack.pop(), stamp()))
+        kind, start = stack.pop()
+        events.append((kind, start, stamp()))
+        if kind == "student" and out.last_hidden_state.requires_grad:
+            out.last_hidden_state.register_hook(start_backward)
 
     model = ctx.net.get_base_model().model
     a = model.register_forward_pre_hook(begin)
     b = model.register_forward_hook(end)
+    c = torch.autograd.graph.register_multi_grad_hook(tuple(ctx.ps), finish_backward)
     try:
         yield
     finally:
+        c.remove()
         a.remove()
         b.remove()
         timings = {}

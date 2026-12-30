@@ -107,6 +107,10 @@ def train(args, source):
     spec = plan(args, source, args.method)
     root = args.store
     check(
+        args.placement == "original" or args.ack_dropout_drift,
+        "non-equivalent dropout mapping requires explicit experimental acknowledgement",
+    )
+    check(
         args.backup
         and root.resolve() == root
         and args.backup.resolve() == args.backup
@@ -114,6 +118,11 @@ def train(args, source):
         and not args.backup.is_relative_to(root),
         "dedicated absolute stores",
     )
+    if args.isd_layer:
+        check(
+            spec["stress"] and args.isd_layer.resolve() == args.isd_layer,
+            "unexpected stress layer",
+        )
     if args.history:
         check(
             args.history.is_dir()
@@ -197,7 +206,7 @@ def verify(root, source):
             and read(root / "handoff.json") == dict(model=digest(doc), head=j.parent),
             "model seal",
         )
-    return doc
+    return doc | dict(adapter_path=str(root / doc["adapter_path"]))
 
 
 def evaluate(args, source):
@@ -275,7 +284,7 @@ def run_evaluation(args, source):
     immutable(out / "rows.json", rows)
     immutable(out / "report.json", dict(summary=summary, pairs=pairs))
     receipt = dict(
-        model=digest(doc),
+        model=digest(read(args.store / "model.json")),
         suite=doc["suite"],
         keys=digest([t["key"] for t in tasks]),
         views=len(rows),

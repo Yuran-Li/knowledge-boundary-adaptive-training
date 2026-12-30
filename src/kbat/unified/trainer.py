@@ -219,7 +219,7 @@ class Trainer:
     def run(self, through=64, resume=False):
         check(1 <= through <= 64, "bounded prefix")
         with Journal(self.root, self.ident) as log:
-            packet = log.load(resume)
+            packet = log.load(resume, getattr(self.service, "verify_evidence", None))
             if packet:
                 self.state = State.restore(
                     packet, self.ident, self.net, self.opt, self.cfg, self.policy.ema
