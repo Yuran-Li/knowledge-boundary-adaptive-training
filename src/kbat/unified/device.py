@@ -3,7 +3,7 @@
 from . import telemetry as tm
 
 from pathlib import Path
-import os, shutil, json
+import os, shutil, json, tempfile
 import torch
 from ..common import sha, check, digest, read, lines, write, js, local
 from ..handoff import CONFIG, WEIGHT, check_adapter
@@ -13,6 +13,7 @@ from ..science.batch import Routing
 from ..isdpo.objective import flat
 from . import workers, pipeline
 from .replica import replicate, copy
+from .state import sync as fsync
 
 
 def immutable(path, value):
@@ -20,6 +21,21 @@ def immutable(path, value):
         check(read(path) == json.loads(js(value)), "immutable evidence " + path.name)
     else:
         write(path, value, True)
+
+
+def publish_adapter(path, save, validate):
+    """Only a complete checked PEFT pair may become visible to samplers."""
+    check(path.resolve() == path and not path.exists(), "adapter destination")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=".adapter-", dir=path.parent))
+    saved = save(stage)
+    validate(stage)
+    for f in (CONFIG, WEIGHT):
+        fsync(stage / f)
+    fsync(stage)
+    os.rename(stage, path)
+    fsync(path.parent)
+    return saved
 
 
 def history(src, n):
@@ -136,18 +152,36 @@ class Device:
         check(all(p._version == old for p, old in self.frozen), "backbone changed")
         self.behavior_version = runtime.fingerprint(runtime.adapter(net))
         path = self.root / "online" / f"step-{step:03}"
-        path.mkdir(parents=True, exist_ok=True)
+        check(path.resolve() == path, "indirect adapter")
+
+        def validate(folder):
+            check_adapter(folder, base=core.cfg(core.Q)["base"], fixed=True)
+
+        initial = None
         if step == 1 and self.args.history:
             for arm in ("M1-1024", "M1-F-1024", "GRPO-only-1024"):
                 src = self.args.history / arm / "online" / path.name
                 if (src / WEIGHT).exists():
-                    for f in (CONFIG, WEIGHT):
-                        copy(src / f, path / f, sha(src / f))
+                    initial = src
                     break
+
+        def save(folder):
+            if initial is None:
+                return runtime.save(net, folder, self.behavior_version)
+            for f in (CONFIG, WEIGHT):
+                copy(initial / f, folder / f, sha(initial / f))
+            return None
+
         saved = None
-        if not (path / WEIGHT).exists():
-            saved = runtime.save(net, path, self.behavior_version)
-        check_adapter(path, base=core.cfg(core.Q)["base"], fixed=True)
+        if path.exists():
+            validate(path)
+            if initial:
+                check(
+                    all(sha(path / f) == sha(initial / f) for f in (CONFIG, WEIGHT)),
+                    "initial adapter history",
+                )
+        else:
+            saved = publish_adapter(path, save, validate)
         if not (self.profile["host"] and saved):
             check(
                 runtime.fingerprint(load_file(str(path / WEIGHT)))

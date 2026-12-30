@@ -98,6 +98,17 @@ def child(base, action):
             return
         raise AssertionError("accepted " + reason)
 
+    if action == "adapter":
+        from src.kbat.unified.device import publish_adapter
+        from src.kbat.handoff import CONFIG, WEIGHT
+
+        def fail(stage):
+            (stage / CONFIG).write_bytes(b"complete")
+            (stage / WEIGHT).write_bytes(b"partial")
+            os._exit(CRASH)
+
+        publish_adapter(base / "adapter", fail, lambda _: sys.exit(2))
+        raise AssertionError("adapter interruption not reached")
     if action == "write":
         for m in METHODS:
             run("direct-" + m, 5, method=m)
@@ -112,6 +123,26 @@ def child(base, action):
         run(action, 2, True)
         raise AssertionError("fault not reached")
     elif action == "restore":
+        from src.kbat.unified.device import publish_adapter
+        from src.kbat.handoff import CONFIG, WEIGHT
+
+        def finish(stage):
+            for f in (CONFIG, WEIGHT):
+                (stage / f).write_bytes(b"complete")
+            return "validated"
+
+        def verify(stage):
+            assert all(
+                (stage / f).read_bytes() == b"complete" for f in (CONFIG, WEIGHT)
+            )
+
+        assert publish_adapter(base / "adapter", finish, verify) == "validated"
+        verify(base / "adapter")
+        refuse(
+            lambda: publish_adapter(base / "adapter", finish, verify),
+            "adapter destination",
+        )
+
         for m in METHODS:
             replica.restore(base / ("mirror-" + m), base / ("recovered-" + m))
         backup = base / "backup"
@@ -153,9 +184,13 @@ def main(base):
     def invoke(action):
         p = subprocess.Popen([sys.executable, "-IB", __file__, str(base), action])
         processes[action] = p.pid
-        assert p.wait(timeout=240) == (CRASH if action in FAULTS else 0), action
+        assert p.wait(timeout=240) == (
+            CRASH if action in (*FAULTS, "adapter") else 0
+        ), action
 
     invoke("write")
+    invoke("adapter")
+    assert not (base / "adapter").exists()
     for f in FAULTS:
         invoke(f)
         assert (base / f / "step-002").exists() == (f == "renamed")
