@@ -1,4 +1,4 @@
-"""Unified CPU state. Only a sealed transaction of the same backend can resume."""
+"""Unified state. Only a sealed transaction of the same backend can resume."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +14,7 @@ BACKEND = "unified_cpu/1"
 
 
 def identity(run, plan, source, runtime):
+    backend = "unified_cuda/1" if runtime.get("adapter") == "peft-vllm" else BACKEND
     c = plan["recipe"]
     check(bool(run and source and runtime), "run identity")
     return dict(
@@ -22,9 +23,9 @@ def identity(run, plan, source, runtime):
         method_id=c["method_id"],
         method=plan["method"],
         research_identity=plan["scientific_id"],
-        backend_identity=BACKEND,
-        source_backend=BACKEND,
-        target_backend=BACKEND,
+        backend_identity=backend,
+        source_backend=backend,
+        target_backend=backend,
         source=source,
         runtime_identity=digest(runtime),
         runtime=runtime,
@@ -76,10 +77,14 @@ class State:
             optimizer_updates=self.updates,
             scheduler=schedule(cfg, self.updates),
             version=self.version,
-            student=net.state_dict(),
+            student={
+                k: p.detach().cpu()
+                for k, p in net.named_parameters()
+                if p.requires_grad
+            },
             optimizer=opt.state_dict(),
             ema=self.ema,
-            history=json.loads(js(self.history)),
+            history=json.loads(js(json.loads(js(self.history)))),
             lora_generation=self.cursor + 1,
             recovery_generation=self.cursor,
             rng=dict(
@@ -95,7 +100,10 @@ class State:
     def restore(cls, pkt, expected, net, opt, cfg, sd):
         check(
             pkt["identity"] == expected
-            and expected["source_backend"] == expected["target_backend"] == BACKEND,
+            and expected["source_backend"]
+            == expected["target_backend"]
+            == expected["backend_identity"]
+            == ("unified_cuda/1" if parameters(net)[0].is_cuda else BACKEND),
             "backend or identity",
         )
         n, u = pkt["cursor"], pkt["optimizer_updates"]
@@ -146,7 +154,15 @@ class State:
         )
         rng = pkt["rng"]
         check(len(rng["logical"]) == 4, "logical RNG")
-        net.load_state_dict(pkt["student"], strict=True)
+        names = {k: p for k, p in net.named_parameters() if p.requires_grad}
+        check(names.keys() == pkt["student"].keys(), "LoRA keys")
+        with torch.no_grad():
+            for k, p in names.items():
+                v = pkt["student"][k]
+                check(p.shape == v.shape and p.dtype == v.dtype, "LoRA layout")
+                p.copy_(v)
+        if sd:
+            e = e.to(parameters(net)[0].device)
         opt.load_state_dict(pkt["optimizer"])
         torch.set_rng_state(rng["cpu"])
         random.setstate(rng["python"])

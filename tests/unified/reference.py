@@ -169,7 +169,9 @@ def measure(repo, private):
                         opt.param_groups[0]["lr"] = (st if sd else state).schedule(
                             c, u
                         )["lr"]
-                result["sequence"].append(fx.witness(net, opt, ema, gate, *reduced))
+                observation = fx.witness(net, opt, ema, gate, *reduced)
+                observation["events"] = list(net.events)
+                result["sequence"].append(observation)
     assert not torch.cuda.is_initialized()
     return out
 
