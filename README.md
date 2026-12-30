@@ -1,5 +1,11 @@
 # KBAT · 知识边界自适应训练
 
+## 先区分科研候选和正式入口
+
+[算法与公式](docs/ISDPO_IMPLEMENTATION.md) · [训练编排和服务边界](docs/ARCHITECTURE.md) · [服务器部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md) · [评估与分析](docs/evaluation.md) · [备份恢复](docs/integration/VERIFIED_BACKUP_RESUME.md) · [历史兼容](docs/HISTORICAL_INDEX.md)
+
+正式后端和原有锁不变。独立 [scientific.py](scripts/scientific.py) 可预览五法身份，并对两版 I-SDPO 执行一个合成 CPU 批次。候选未接入正式调度、旧检查点或 GPU。命令及前提见[运行手册](docs/OPERATIONS_GUIDE.md)。
+
 模型独立解一道题时，八次尝试有时对错混合，有时全部失败。KBAT 研究如何据此选择监督信号，以及新获得的能力能否巩固、原有能力能否保留。[实验记录](docs/experiments.md)区分训练题收益与独立留出表现。
 
 [文档导航](docs/README.md) · [科研路线](docs/RESEARCH_GUIDE.md) · [按函数读源码](docs/CODE_MAP.md) · [运行手册](docs/OPERATIONS_GUIDE.md) · [历史实验](docs/HISTORICAL_INDEX.md)

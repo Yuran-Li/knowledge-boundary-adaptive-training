@@ -1,5 +1,9 @@
 # 两台服务器的研发流程
 
+## 独立科研候选的审阅
+
+本分支仅供本地审核。按[职责边界](ARCHITECTURE.md)维护。先固定旧来源，再运行 [static_diff](../tests/numerical/static_diff.py)、[合成恢复](../tests/integration/static_cpu.py) 和[私有参考契约](../tests/numerical/contracts.py)。禁止用候选刷新旧基准。保留两套生产后端对照。待窗口 B 设计交接并获批准后，依次考虑统一训练器、性能优化、RQ3。下文是一般发布流程。
+
 当前以 clean 供审阅，main 是长期稳定线。合并前保留两个分支的提交和差异。人工批准后重新核对远端引用、评估冲突、优先快进，独立复核后才能更新 main。新实验从批准后的 main 开分支。算法用 exp/，性能优化用 perf/，修复用 fix/。
 
 ## Lab 开发

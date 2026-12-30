@@ -1,5 +1,7 @@
 # 科研阅读路线
 
+直接查阅两版 I-SDPO 时先读[静态实现导读](ISDPO_IMPLEMENTATION.md)。用 [joint 合成批](../tests/regression/fixtures.py) 手算两道活跃题的分母，再检查[独立数值对照](../tests/numerical/static_diff.py)。现行双后端和未来共享训练器的边界见[架构](ARCHITECTURE.md)。
+
 读一次训练时，先选定 `qwen3-4b` 下的 `m1` 和 `isdpo-kbat`，用同一组问题追踪两个分支。具体位置见[代码地图](CODE_MAP.md)，时间分配见[30 分钟导读](READ_CODE_FIRST.md)。
 
 1. **先固定可比条件。** 从 `plan` 记录底座、数据摘要、题序、首批复用、判分协议与 Mixed 配方。区分 8,192 个逻辑回答槽、实际生成量和有效更新数。

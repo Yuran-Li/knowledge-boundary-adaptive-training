@@ -1,5 +1,7 @@
 # 文档导航
 
+优先查看[静态 I-SDPO](ISDPO_IMPLEMENTATION.md)和[科研与部署边界](ARCHITECTURE.md)。[独立 CPU 入口](OPERATIONS_GUIDE.md)不改变下表中的历史与正式执行路径。
+
 |我想做什么|先打开|继续核对|
 |---|---|---|
 |理解一个批次|[科研路线](RESEARCH_GUIDE.md) · [30 分钟与五张图](READ_CODE_FIRST.md)|[源码地图](CODE_MAP.md) · [公式和完整调用链](RESEARCH_CODE_GUIDE.md)|

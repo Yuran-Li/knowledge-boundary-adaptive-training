@@ -1,5 +1,21 @@
 # 运行与恢复入口
 
+## 只在 Lab 检查静态候选
+
+干净 Git 检出中，沿用已核准的 Python 和只读 KBAT_DATA_ROOT。不要使用 Python 优化模式。以下操作不生成真实回答、不写入正式运行区。
+
+```bash
+export CUDA_VISIBLE_DEVICES='' NVIDIA_VISIBLE_DEVICES=void OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python -IB scripts/scientific.py --method m1-f --backend baseline --parameters
+python -IB scripts/scientific.py --method isdpo --backend legacy_dynamic
+python -IB scripts/scientific.py --method isdpo --backend static_candidate --cpu-demo
+python -IB scripts/scientific.py --method isdpo-kbat --backend static_candidate --cpu-demo
+python -IB tests/numerical/static_diff.py
+python -IB tests/integration/static_cpu.py
+```
+
+省略 `--cpu-demo` 只预览。候选演示用固定标签、模拟权重和模拟回答，只在内存中提交一批。旧后端选项仅查看身份。私有对照可另用 `python -IB tests/numerical/contracts.py "$REFERENCE"`，目录约定见[说明](../tests/regression/README.md)。下文生产命令不选择候选。
+
 从本次任务的干净源码快照开始。Lab 需要核准的 Python、[外置资产](data.md)和独立输出目录。先查 `./kbatctl --help`，正式运行前保留计划与代码身份。预览不能证明设备、训练或恢复通过。
 
 ## 按任务选择操作
