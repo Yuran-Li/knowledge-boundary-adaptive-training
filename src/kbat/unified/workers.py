@@ -13,6 +13,10 @@ from ..science import operators as objective
 
 def calculate(ctx, part, state):
     torch.cuda.set_rng_state(state)
+    if tm._folder:
+        installed = torch.cuda.get_rng_state()
+        check(torch.equal(installed, state), "rank RNG installation")
+        tm.event("rank_rng", installed=digest(bytes(installed)))
     before = torch.get_rng_state()
     with tm.span("rank_compute", tokens=sum(len(v[3]) for v in part)), tm.forwards(
         ctx, part
@@ -31,11 +35,15 @@ def calculate(ctx, part, state):
     return rows, bytes(after)
 
 
-def train_rank(pipe, rank, recipe, cfg, buffer, stops):
+def train_rank(pipe, rank, recipe, cfg, buffer, stops, shared=False):
     from ..baseline import runtime
 
     net, ps, _, _ = tm.call("model_load", runtime.setup)
     check(runtime.fingerprint(runtime.adapter(net)) == cfg["initial"], "helper model")
+    if shared:
+        from .residency import release
+
+        release(net)
     torch.cuda.manual_seed(42 + rank)
     pipe.send(("ready", os.getpid(), bytes(torch.cuda.get_rng_state())))
     ctx = Bundle(
@@ -44,8 +52,12 @@ def train_rank(pipe, rank, recipe, cfg, buffer, stops):
     while (msg := pipe.recv()) is not None:
         step, version, part, denom, lp, prior, stream = msg
         tm.step(step)
-        objective.install(ps, buffer[128])
-        check(objective.fingerprint(objective.flat(ps)) == version, "student broadcast")
+        with tm.span("student_install"):
+            objective.install(ps, buffer[128])
+            check(
+                objective.fingerprint(objective.flat(ps)) == version,
+                "student broadcast",
+            )
         ctx.state = Bundle(
             ema=buffer[129].to("cuda") if objective.strategy(recipe).ema else None,
             history=[dict(D=prior)],
@@ -53,6 +65,9 @@ def train_rank(pipe, rank, recipe, cfg, buffer, stops):
         ctx.route = Bundle(denominators=denom)
         ctx.lp = lp
         rows, new = calculate(ctx, part, torch.tensor(list(stream), dtype=torch.uint8))
+        if shared:
+            ctx.state = None
+            tm.call("train_release", release, net)
         pipe.send((step, version, rows, new))
         gate = pipe.recv()
         if gate is None:
@@ -121,8 +136,13 @@ def sample(llm, Params, req, path, step, fp, items, sd):
         write(path / (x.key + ".json"), dict(record=r, sha=digest(r)), True)
 
 
-def rollout_rank(pipe, model, raw):
-    from ..engine import create
+def rollout_rank(pipe, model, raw, shared=False):
+    if shared:
+        from .residency import Cache, create
+    else:
+        from ..engine import create
+
+    module = None
 
     if raw:
         os.environ["VLLM_USE_V1"] = "1"
@@ -136,29 +156,50 @@ def rollout_rank(pipe, model, raw):
         )
     llm, Params, Request = tm.call("vllm_init", create, model, 10240, training=True)
     eng = llm.llm_engine
+    cache = Cache(eng) if shared else None
+    try:
+        serve(pipe, llm, Params, Request, module, cache)
+    finally:
+        if cache and not cache.awake:
+            cache.switch("wake")
+
+
+def serve(pipe, llm, Params, Request, module, cache):
+    eng = llm.llm_engine
     pipe.send(("ready", os.getpid()))
-    loaded = None
+    loaded = (0, None)
     while (msg := pipe.recv()) is not None:
         op, step, fp, path, data = msg
         tm.step(step)
+        if op in ("sleep", "wake"):
+            check(cache and loaded == (step, fp), "stale phase transition")
+            cache.switch(op)
+            pipe.send((op, step, fp, os.getpid(), None))
+            continue
+        check(cache is None or cache.awake, "KV pool unavailable")
         check(
             sha(path / WEIGHT) == fp and not eng.has_unfinished_requests(),
             "busy or wrong sampler",
         )
         req = Request(str(step), step, str(path))
         if op == "sync":
-            eng.add_lora(req)
+            if cache:
+                check(loaded[0] == 0 or step == loaded[0] + 1, "adapter generation")
+            tm.call("add_lora", eng.add_lora, req)
             loaded = (step, fp)
         else:
             check(loaded == (step, fp), "stale sampler")
         check(set(eng.list_loras()) == {step}, "LoRA")
+        if op == "sync":
+            tm.event("adapter_ready", adapter=fp, generation=step)
         result = None
         if op == "generate":
             with tm.span("rollout_rank", requests=len(data)):
-                sample(llm, Params, req, path, step, fp, data, bool(raw))
+                sample(llm, Params, req, path, step, fp, data, bool(module))
         elif op == "prefill":
-            check(raw and step == 1, "prefill scope")
-            result = eng.collective_rpc(module.prefill, args=(req, data))[0]
+            check(module and step == 1, "prefill scope")
+            with tm.span("prefill", requests=len(data)):
+                result = eng.collective_rpc(module.prefill, args=(req, data))[0]
         else:
             check(op == "sync", "unknown operation")
         pipe.send((op, step, fp, os.getpid(), result))

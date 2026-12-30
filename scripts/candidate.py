@@ -79,6 +79,11 @@ def main():
             from src.kbat.unified.balance import POLICIES, ROLLOUT_ORDERS
 
             p.add_argument("--platform", choices=("lab", "vast"), default="lab")
+            p.add_argument(
+                "--hybrid",
+                action="store_true",
+                help="share eight GPUs between rollout and training (requires weighted placement)",
+            )
             p.add_argument("--placement", choices=POLICIES, default="original")
             p.add_argument(
                 "--rollout-order",

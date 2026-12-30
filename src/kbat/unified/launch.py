@@ -28,6 +28,7 @@ from .continuity import (
     prepare_attempt,
     admission_context,
     reusable,
+    proof_body,
     StorageLimit,
 )
 from .workers import shutdown
@@ -48,6 +49,9 @@ def profile(args):
         pipeline=args.pipeline,
         placement=args.placement,
     )
+    if getattr(args, "hybrid", False):
+        check(args.placement == "weighted", "hybrid requires --placement weighted")
+        rt.update(train=8, rollout=8, logical=8, hybrid="resident-kv-v1")
     # Keep existing default runtime identities byte-compatible.
     if getattr(args, "rollout_order", "original") != "original":
         check(args.rollout_order == "length", "rollout order")
@@ -309,7 +313,7 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
 
     root = args.store
     prepare_attempt(args, ledger, args.platform)
-    context = admission_context(args, ledger)
+    context, base = admission_context(args, ledger, with_base=True)
     signature = digest(binding)
     folder = root / "preflight"
     if evaluation:
@@ -351,14 +355,32 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
             "expired I-SDPO admission: supply a fresh verified private layer",
         )
     paths = [folder] + ([root / "wave-preflight"] if args.wave != 16 else [])
+    # The frozen wave-16 baseline probe is identical across recipes. Only
+    # reuse an intact proof for this exact hybrid engine and live environment.
+    # Keep its original signature. The private layer still needs its own stress.
+    proofs = []
+    if (
+        layer
+        and getattr(args, "hybrid", False)
+        and args.wave == 16
+        and not args.fresh_compile_cache
+        and not evaluation
+    ):
+        prior = proof_body(
+            local(args.ledger, "model-" + base + ".json"), base, False, 16
+        )
+        if (
+            prior
+            and prior["proofs"][0].get("model") == core.Q
+            and (prior["proofs"][0].get("commit") == binding["identity"]["source"])
+        ):
+            verify_protocol(core.Q)
+            proofs = prior["proofs"]
+            paths = []
+            tm.event("baseline_admission_reused", context=base)
     before = {p for d in paths for p in d.glob("preflight-*.json")}
-    tm.call(
-        "admission",
-        execution.prepare,
-        core.Q,
-        folder,
-        signature,
-    )
+    if paths:
+        tm.call("admission", execution.prepare, core.Q, folder, signature)
     if args.wave != 16:
         # Preserve the frozen 16-probe. Re-run admission at the experimental width.
         import multiprocessing as mp
@@ -377,7 +399,6 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
         if spec["stress"]
         else None
     )
-    proofs = []
     for directory in paths:
         (path,) = set(directory.glob("preflight-*.json")) - before
         proof = read(local(root, path.relative_to(root)))
@@ -452,7 +473,13 @@ def train(args, source):
             history=args.archive.identity if args.archive else "None",
         )
         if args.resume:
-            check(read(root / "binding.json") == binding, "resume binding")
+            prior = read(root / "binding.json")
+            check(
+                prior["identity"]["runtime"].get("hybrid")
+                == spec["identity"]["runtime"].get("hybrid"),
+                "cross-topology resume unsupported: use the original 4+4 or hybrid 8+8 profile",
+            )
+            check(prior == binding, "resume binding")
         immutable(root / "binding.json", binding)
         immutable(
             root / ".publication", dict(target=str(args.backup), scope=args.scope)
