@@ -75,7 +75,43 @@ def replicate(root, target, manifest):
         )
 
 
-def restore(target, root):
+def previous(target, m, files):
+    """Project exactly one corrupt payload out of an otherwise authenticated chain.
+
+    Retain all claims, online answers, LPs and scoring evidence. The missing
+    transaction must replay to the original typed state before it can publish.
+    """
+    n = m["generation"]
+    check(1 < n <= 64 and "replay" not in m, "no preceding checkpoint")
+    receipt, state = f"step-{n:03}/commit.json", f"step-{n:03}/state.pt"
+    path = local(target, state)
+    check(
+        not path.exists() or (path.is_file() and sha(path) != files[state]),
+        "rollback requires a corrupt latest payload",
+    )
+    proof = local(target, receipt)
+    rec = read(proof)
+    check(
+        sha(proof) == files[receipt]
+        and rec["sha"] == files[state]
+        and rec["identity"] == m["identity"]
+        and rec["cursor"] == n
+        and digest(rec) == m["head"]
+        and digest(rec["evidence"]) == rec["transaction"],
+        "unverified rollback receipt",
+    )
+    prefix = dict(
+        m,
+        generation=n - 1,
+        head=rec["parent"],
+        objects=m["objects"][:-2],
+        replay=dict(head=m["head"], record=rec),
+    )
+    skip = {receipt, state, "model.json", "handoff.json"}
+    return prefix, {k: v for k, v in files.items() if k not in skip}
+
+
+def restore(target, root, *, previous_if_corrupt=False):
     check(
         not root.exists()
         and root.resolve() == root
@@ -83,12 +119,24 @@ def restore(target, root):
         and not root.is_relative_to(target),
         "fresh restore destination",
     )
-    index = read(target / "index.json")
+    index = read(local(target, "index.json"))
     m, files = index["manifest"], index["files"]
     check(
         index["seal"] == digest([m, files]) and set(m["objects"]) <= files.keys(),
         "backup index",
     )
+    check(
+        1 <= m["generation"] <= 64
+        and m["objects"]
+        == [
+            f"step-{i:03}/{name}"
+            for i in range(1, m["generation"] + 1)
+            for name in ("commit.json", "state.pt")
+        ],
+        "backup coverage",
+    )
+    if previous_if_corrupt:
+        m, files = previous(target, m, files)
     root.parent.mkdir(exist_ok=True, parents=True)
     temp = Path(tempfile.mkdtemp(dir=root.parent))
     for name, value in files.items():
@@ -97,6 +145,7 @@ def restore(target, root):
     with Journal(temp, m["identity"]) as j:
         j.load(True)
         check(j.parent == m["head"] and j.n == m["generation"], "restore head")
+    check(not root.exists(), "destination appeared during restore")
     os.rename(temp, root)
     sync(root.parent)
     return m

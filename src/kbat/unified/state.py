@@ -199,6 +199,7 @@ class Journal:
         self.ident = ident
         self.parent = None
         self.n = 0
+        self.replay = None
 
     def __enter__(self):
         self.root.mkdir(parents=True, exist_ok=True)
@@ -234,10 +235,18 @@ class Journal:
             evidence=pkt["transaction"],
             state=checksum(pkt),
         )
+        if self.replay:
+            self.verify_replay(rec)
         publish(d / "commit.json", rec)
         os.rename(d, self.root / f"step-{n:03}")
         sync(self.root)
         self.n, self.parent = n, digest(rec)
+        self.replay = None
+
+    def verify_replay(self, rec):
+        # torch.save container bytes may differ across writers. All typed
+        # fields, evidence and the parent hash must be identical.
+        check(rec == self.replay["record"] | dict(sha=rec["sha"]), "replay state drift")
 
     def export(self):
         # Publish only immutable local files; no remote receipt is inferred.
@@ -251,6 +260,8 @@ class Journal:
                 for k in ("commit.json", "state.pt")
             ],
         )
+        if self.replay:
+            manifest["replay"] = self.replay
         publish(self.root / "recovery.json", manifest)
         return manifest
 
@@ -267,6 +278,17 @@ class Journal:
                 last["identity"] == self.ident and 0 < last["generation"] <= len(dirs),
                 "rollback or foreign recovery",
             )
+            self.replay = last.get("replay")
+            if self.replay is not None:
+                r = self.replay["record"]
+                check(
+                    digest(r) == self.replay["head"]
+                    and r["identity"] == self.ident
+                    and r["cursor"] == last["generation"] + 1 <= 64
+                    and r["parent"] == last["head"]
+                    and digest(r["evidence"]) == r["transaction"],
+                    "replay binding",
+                )
         for n, d in enumerate(dirs, 1):
             path = d / "state.pt"
             check(
@@ -287,11 +309,16 @@ class Journal:
                 "chain",
             )
             check(digest(rec["evidence"]) == rec["transaction"], "transaction digest")
+            if self.replay and n == self.replay["record"]["cursor"]:
+                self.verify_replay(rec)
+                self.replay = None
             if verify:
                 verify(n, rec["evidence"])
             self.n, self.parent = n, digest(rec)
             if last and last["generation"] == n:
                 check(last["head"] == self.parent, "recovery mismatch")
+        if self.replay and verify:
+            verify(n + 1, self.replay["record"]["evidence"])
         pkt = torch.load(path, map_location="cpu", weights_only=True)
         check(
             pkt["cursor"] == n

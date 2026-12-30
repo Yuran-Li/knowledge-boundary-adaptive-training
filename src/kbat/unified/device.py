@@ -48,6 +48,12 @@ class Device:
         self.root = args.store
         self.train, self.roll = [], []
         self.prepared = None
+        recovery = self.root / "recovery.json"
+        self.replay_step = (
+            read(recovery).get("replay", {}).get("record", {}).get("cursor")
+            if recovery.exists()
+            else None
+        )
 
     def build(self, plan, recipe):
         from ..baseline import runtime
@@ -199,7 +205,7 @@ class Device:
                 )
                 groups[j % len(groups)].append((j, x, claim, expect))
         check(
-            not self.args.reuse_only or not any(groups),
+            (not self.args.reuse_only and step != self.replay_step) or not any(groups),
             "new rollout disabled by reuse-only",
         )
         active = []

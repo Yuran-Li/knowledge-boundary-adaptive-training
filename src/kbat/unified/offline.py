@@ -11,7 +11,8 @@ from ..isdpo import inputs
 class Offline(Simulation):
     profile = dict(train=4, rollout=4, wave=16, adapter="synthetic-v1", logical=4)
 
-    def __init__(self):
+    def __init__(self, mirror=None):
+        self.mirror = mirror
         self.events = []
 
     def acknowledge(self, step, version, gate):
@@ -75,6 +76,11 @@ class Offline(Simulation):
         return model
 
     def backup(self, manifest):
+        if self.mirror:
+            from .replica import replicate
+
+            root, target = self.mirror
+            replicate(root, target, manifest)
         self.events.append(("export", manifest["generation"]))
 
     def evaluate(self, model):
