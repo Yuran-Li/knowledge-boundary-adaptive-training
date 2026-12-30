@@ -28,6 +28,7 @@ from .continuity import (
     prepare_attempt,
     admission_context,
     reusable,
+    proof_body,
     StorageLimit,
 )
 from .workers import shutdown
@@ -48,6 +49,9 @@ def profile(args):
         pipeline=args.pipeline,
         placement=args.placement,
     )
+    if getattr(args, "hybrid", False):
+        check(args.placement == "weighted", "hybrid requires --placement weighted")
+        rt.update(train=8, rollout=8, logical=8, hybrid="resident-kv-v1")
     # Keep existing default runtime identities byte-compatible.
     if getattr(args, "rollout_order", "original") != "original":
         check(args.rollout_order == "length", "rollout order")
@@ -190,6 +194,74 @@ def stress(x, method, platform):
     return x / "worktree/src/kbat/rawprob.py"
 
 
+def wait_for_stress_release(report):
+    """Drain only the just-finished probe. reserve() still owns admission and locks."""
+    import time
+    from ..devices import candidates
+
+    ids = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
+    owners = {i: {str(report["table"][i]["pid"])} for i in ids}
+    ext = report["external_engine"]
+    owners[str(ext["device"])].add(str(ext["pid"]))
+
+    def query(fields):
+        output = subprocess.check_output(
+            ["nvidia-smi", "--query-" + fields, "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=3,
+        )
+        return [
+            [s.strip() for s in row.split(",")]
+            for row in output.splitlines()
+            if row.strip()
+        ]
+
+    # A process may already be gone while NVML still reports its allocation
+    # or a nonzero utilization sample. A foreign PID is never a retry reason.
+    deadline = time.monotonic() + 15
+    for attempt in range(31):
+        info = query(
+            "gpu=index,uuid,memory.used,memory.total,memory.free,utilization.gpu"
+        )
+        apps = query("compute-apps=gpu_uuid,pid")
+        ok = candidates(info, apps, os.environ)
+        cards = {row[0]: row for row in info}
+        pending = []
+        for i in ids:
+            check(i in cards, f"GPU {i}: missing after stress")
+            _, uid, used, total, free, util = cards[i]
+            check(uid == report["driver"][i]["uuid"], f"GPU {i}: identity changed")
+            if i in ok:
+                continue
+            pids = {pid for gpu, pid in apps if gpu == uid}
+            detail = (
+                f"GPU {i}: used={used}/{total} MiB free={free} MiB "
+                f"util={util}% PIDs={sorted(pids) or 'none'}"
+            )
+            check(not pids - owners[i], detail + " external or unknown process")
+            check(
+                all(x.isdigit() for x in (used, total, free, util)),
+                detail + " invalid sample",
+            )
+            reasons = []
+            if pids:
+                reasons.append("stress process still visible")
+            if util != "0":
+                reasons.append("nonzero utilization")
+            if int(free) < 0.82 * int(total) + 4096:
+                reasons.append("insufficient free memory")
+            check(reasons, detail + " assignment rejected")
+            pending.append(detail + " " + ", ".join(reasons))
+        if not pending:
+            return
+        remaining = deadline - time.monotonic()
+        check(
+            remaining > 0 and attempt < 30,
+            "GPU release timeout after stress: " + " | ".join(pending),
+        )
+        time.sleep(min(0.5, remaining))
+
+
 def pause(root, run, source):
     """An explicit request is observed only between durable batches."""
     local_volume(root)
@@ -313,7 +385,7 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
 
     root = args.store
     prepare_attempt(args, ledger, args.platform)
-    context = admission_context(args, ledger)
+    context, base = admission_context(args, ledger, with_base=True)
     signature = digest(binding)
     folder = root / "preflight"
     if evaluation:
@@ -355,14 +427,32 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
             "expired I-SDPO admission: supply a fresh verified private layer",
         )
     paths = [folder] + ([root / "wave-preflight"] if args.wave != 16 else [])
+    # The frozen wave-16 baseline probe is identical across recipes. Only
+    # reuse an intact proof for this exact hybrid engine and live environment.
+    # Keep its original signature. The private layer still needs its own stress.
+    proofs = []
+    if (
+        layer
+        and getattr(args, "hybrid", False)
+        and args.wave == 16
+        and not args.fresh_compile_cache
+        and not evaluation
+    ):
+        prior = proof_body(
+            local(args.ledger, "model-" + base + ".json"), base, False, 16
+        )
+        if (
+            prior
+            and prior["proofs"][0].get("model") == core.Q
+            and (prior["proofs"][0].get("commit") == binding["identity"]["source"])
+        ):
+            verify_protocol(core.Q)
+            proofs = prior["proofs"]
+            paths = []
+            tm.event("baseline_admission_reused", context=base)
     before = {p for d in paths for p in d.glob("preflight-*.json")}
-    tm.call(
-        "admission",
-        execution.prepare,
-        core.Q,
-        folder,
-        signature,
-    )
+    if paths:
+        tm.call("admission", execution.prepare, core.Q, folder, signature)
     if args.wave != 16:
         # Preserve the frozen 16-probe. Re-run admission at the experimental width.
         import multiprocessing as mp
@@ -381,7 +471,6 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
         if spec["stress"]
         else None
     )
-    proofs = []
     for directory in paths:
         (path,) = set(directory.glob("preflight-*.json")) - before
         proof = read(local(root, path.relative_to(root)))
@@ -460,7 +549,13 @@ def train(args, source):
             history=args.archive.identity if args.archive else "None",
         )
         if args.resume:
-            check(read(root / "binding.json") == binding, "resume binding")
+            prior = read(root / "binding.json")
+            check(
+                prior["identity"]["runtime"].get("hybrid")
+                == spec["identity"]["runtime"].get("hybrid"),
+                "cross-topology resume unsupported: use the original 4+4 or hybrid 8+8 profile",
+            )
+            check(prior == binding, "resume binding")
         immutable(root / "binding.json", binding)
         immutable(
             root / ".publication", dict(target=str(args.backup), scope=args.scope)
@@ -526,6 +621,12 @@ def train(args, source):
                         reused=reused,
                         run=False,
                         cursor=log.n,
+                    )
+                if spec["stress"] and not reused:
+                    tm.call(
+                        "stress_release",
+                        wait_for_stress_release,
+                        read(args.isd_layer / "PREFLIGHT.json"),
                     )
                 with reserve(8) as cards, tm.monitor(cards), ThreadPoolExecutor(
                     1

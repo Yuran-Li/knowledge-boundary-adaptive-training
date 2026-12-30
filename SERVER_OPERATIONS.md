@@ -154,7 +154,17 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 
 更改调度需新运行身份。恢复时沿用原选项与源码。不同运行时身份不能直接拼接轨迹或作为同一执行条件的配对科研结果。`--telemetry` 记录 `placement_compute`、`placement`、`rollout_order`、`rollout_priority` 等启用项，可用于核对分配和耗时。
 
+#### 同卡 Hybrid 8+8（显式启用）
+
+在 S3 的 plan 和 train 选项中增加 `--hybrid`。训练示例为 `--hybrid --placement weighted --rollout-order length --ack-dropout-drift --telemetry`。省略 `--rollout-order length` 可保持原始队列顺序。八个引擎按槽号模 8 分发，八个训练 rank 按整题负载分配，空分片仍参与屏障。冻结配方不变，实际拓扑以运行身份为准。跨拓扑续训不受支持。旧轨迹按原源码和原调度恢复，Lab 核验八流备份时也必须使用支持该拓扑的版本。
+
+[显存切换](src/kbat/unified/residency.py) 只支持已验证的 vLLM 0.8.4 V1 分配器接口。两套冻结底座常驻，各引擎按 0.64 比例规划显存。在本批评分、路由和必要的旧策略 prefill 完成后，排空请求并清除前缀索引，仅解除 KV 页映射。训练侧完成全局更新并释放临时显存后恢复同一虚拟地址，按版本确认八份 LoRA，再提交及导出。只有初次启动和进程重启重建引擎。监控中 `lora_sync` 包含主卡释放临时显存和 `hybrid_wake`，各子项不可重复累加。
+
+Hybrid wave16 的 I 系列可复用同一提交、同一环境和引擎配置已通过的基线探测，保留原始签名，仍须校验私有层并具备独立的压力测试凭据。五种方法共用训练入口。短程验证不代表 64 批稳定性或长期科研结果等价。
+
 #### 启动检查
+
+I 系列在本次启动刚完成压力测试时，进入训练前最多等待 15 秒让测试进程释放 GPU，每隔 0.5 秒复查，最多重试 30 次。仅等待刚结束的测试回执所列进程或无进程时的显存和利用率残留。外部或未知 PID、设备身份变化立即拒绝。超时按卡报告占用、PID 与原因。原有设备锁和两次空闲检查仍须通过。命中完整准入凭据时不额外等待，等待阶段不会重跑预检。
 
 1. 首次部署核验包、资产、内存、设备、NCCL 和运行环境。部署硬件验收命令独立于候选训练。以 --offline-preflight 代替 --execute 可以在无设备时预留新 run、验证本地身份和空间。随后必须沿用原参数并加 --resume。设备授权允许时用 --execute --preflight-only 在实际模型准入后停止。
 2. [launch.admit](src/kbat/unified/launch.py) 仅在缺少可信兼容回执、环境或相关配置变化、显式重建编译缓存时执行完整模型检查。默认 wave16 执行一次基线 gate，I 系列额外执行一次冻结 stress。I 需要 --history 指向冷恢复目录 stage0c/isdpo/reference，--isd-layer 指向按当前源码构建的私有协议目录。重做检查时需提供无旧 PREFLIGHT 的合格层。命中时仍校验层源码，跳过两项压力测试及其外评引擎。保留旧损坏缓存，核清未决请求后显式传 --fresh-compile-cache 生成独立命名空间，禁止自动重发生成。

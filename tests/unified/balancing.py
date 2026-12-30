@@ -21,7 +21,7 @@ from src.kbat.science.batch import Routing
 from src.kbat.unified import balance, launch, workers
 from src.kbat.unified.device import Device
 from src.kbat.unified.offline import Offline
-from src.kbat.unified.state import Journal, State
+from src.kbat.unified.state import Journal, State, cpu_streams
 from src.kbat.unified.update import Update, strategy
 
 ref = NS(**runpy.run_path(str(here / "reference.py")))
@@ -50,11 +50,11 @@ def assignment():
     fixture.reject(lambda: balance.place([], {}, "original", width=0))
 
 
-def update(method, policy, *, fixed_masks):
+def update(method, policy, *, fixed_masks, width=4):
     recipe, plan = resolve(method)
     net = ref.fx.Student()
     opt = adamw(list(net.parameters()), plan["recipe"])
-    state = State.start(net, strategy(recipe).ema)
+    state = State.start(net, strategy(recipe).ema, cpu_streams(width))
     pairs, ys, _ = ref.fx.inputs("uneven")
     tags = list(
         (
@@ -66,11 +66,20 @@ def update(method, policy, *, fixed_masks):
     route = Routing.bind(recipe, pairs, ys, tags)
     lp = ref.probabilities(route.jobs)
     op = Update(
-        recipe, plan, net, opt, state, route, tags, lp, {j: "vllm_v1_raw" for j in lp}
+        recipe,
+        plan,
+        net,
+        opt,
+        state,
+        route,
+        tags,
+        lp,
+        {j: "vllm_v1_raw" for j in lp},
+        width=width,
     )
     if policy != "original":
         costs = balance.estimates(route.jobs, ys, recipe)
-        op.parts = balance.place(route.jobs, costs, policy)
+        op.parts = balance.place(route.jobs, costs, policy, width=width)
     # Derive divisors directly from the raw tags and active group decisions.
     counts = {0: 2, 1: 5, 5: 6}
     if method != "grpo":
@@ -118,6 +127,8 @@ def update(method, policy, *, fixed_masks):
             torch.testing.assert_close(
                 grads, unit / torch.tensor(list(expected.values()))[:, None]
             )
+    if "rank_count" in report:
+        assert report.pop("rank_count") == width
     return checksum(
         [
             grads,
@@ -131,7 +142,7 @@ def update(method, policy, *, fixed_masks):
     )
 
 
-def generation(root):
+def generation(root, width=4):
     """Exercise actual claims, sampling and raw LP serialization with a CPU double."""
     _, plan = resolve("isdpo-kbat")
     pairs = [([1] * (120 + i % 2), []) for i in range(16)]
@@ -180,7 +191,7 @@ def generation(root):
         def send(self, msg):
             kind, step, adapter, path, group = msg
             assert (kind, step, adapter, path) == ("generate", 2, fp, root)
-            assert [j for j, _ in group] == [j for j in order if j % 4 == self.i]
+            assert [j for j, _ in group] == [j for j in order if j % width == self.i]
             for j, x in group:
                 claim = x.key + ".claim"
                 assert claims[claim] == sha(path / claim)
@@ -200,7 +211,7 @@ def generation(root):
     svc.ledger = NS(begin=lambda kind, files: claims.update(files))
     svc.batch, svc.strata = dict(ids=ids), strata
     svc.path, svc.step, svc.fp, svc.behavior_version = root, 2, fp, "actor"
-    svc.roll = [Child(i) for i in range(4)]
+    svc.roll = [Child(i) for i in range(width)]
     fresh = svc.generate(2, fp, missing)
     answers = [v["sample"]["record"]["token_ids"] for v in fresh.values()]
     assert answers == [[j, 151645] for j in range(128)]

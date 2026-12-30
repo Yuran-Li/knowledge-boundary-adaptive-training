@@ -116,9 +116,9 @@ def validate_rollout(items, batch, step, fp, shared):
 
 
 @torch.no_grad()
-def old_probabilities(jobs, items, batch, step, prefill):
+def old_probabilities(jobs, items, batch, step, prefill, *, width=4):
     """Keep raw actor LPs. Missing shared, unclaimed step-one slots alone permit prefill."""
-    grouped = [[] for _ in range(4)]
+    grouped = [[] for _ in range(width)]
     records = {}
     fp = batch.adapter_sha
     for j, x, _, y, w in jobs:
@@ -132,7 +132,7 @@ def old_probabilities(jobs, items, batch, step, prefill):
                 and evidence["sample"]["record"]["adapter_sha"] == fp,
                 "raw LP missing",
             )
-            grouped[j % 4].append((j, x, y))
+            grouped[j % width].append((j, x, y))
         else:
             records[j] = evidence["raw"]
     for rank, group in enumerate(grouped):

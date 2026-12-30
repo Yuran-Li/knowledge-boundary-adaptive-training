@@ -456,7 +456,7 @@ def reward_binding(layer, pins):
     return digest(expected)
 
 
-def admission_context(args, ledger):
+def admission_context(args, ledger, *, with_base=False):
     """Refresh live prerequisites even when the expensive device proof can be reused."""
     import sys, platform
     from pathlib import Path
@@ -542,6 +542,8 @@ def admission_context(args, ledger):
     order = getattr(args, "rollout_order", "original")
     if args.placement != "original" or order != "original":
         code["unified/balance"] = sha(ROOT / "src/kbat/unified/balance.py")
+    if getattr(args, "hybrid", False):
+        code["unified/residency"] = sha(ROOT / "src/kbat/unified/residency.py")
     private = None
     if args.isd_layer:
         protocol = read(local(args.isd_layer, "protocol.json"))
@@ -554,84 +556,89 @@ def admission_context(args, ledger):
             sha(args.isd_layer / "stress.py"),
             pins,
         ]
-    return digest(
-        dict(
-            profile=[
-                args.platform,
-                args.wave,
-                args.placement,
-                args.host,
-                args.pipeline,
-                *([order] if order != "original" else []),
-            ],
-            base=info["base"],
-            train=info["train"],
-            probe=core.recipe(core.Q, "m1")[0],
-            equipment=ledger.state["equipment"],
-            code=code,
-            private=private,
-            boot=(proc / "sys/kernel/random/boot_id").read_text(),
-            init=(proc / "1/stat").read_text().rsplit(")", 1)[1].split()[19],
-            namespaces=[
-                os.readlink(proc / "self/ns" / n)
-                for n in ("ipc", "mnt", "pid", "net", "uts")
-            ],
-            cgroup=(proc / "self/cgroup").read_text(),
-            cpus=sorted(os.sched_getaffinity(0)),
-            quota=m["effective_cores"],
-            limits=[(v["path"], v["limit"]) for v in m["cgroup"]],
-            host=platform.uname()[:3],
-            python=sha(sys.executable),
-            versions=versions,
-            binaries=binaries,
-            # Exact names consumed by the frozen cu124 allocator and workspaces.
-            # Keep an unset switch distinct from a present but empty one.
-            allocator={
-                k: os.environ.get(k)
-                for k in (
-                    "PYTORCH_CUDA_ALLOC_CONF",
-                    "PYTORCH_NO_CUDA_MEMORY_CACHING",
-                    "PYTORCH_NO_HIP_MEMORY_CACHING",
-                    "CUBLAS_WORKSPACE_CONFIG",
-                    "CUDNN_FRONTEND_ATTN_DP_WORKSPACE_LIMIT",
+    fields = dict(
+        profile=[
+            args.platform,
+            args.wave,
+            args.placement,
+            args.host,
+            args.pipeline,
+            *([order] if order != "original" else []),
+        ],
+        base=info["base"],
+        train=info["train"],
+        probe=core.recipe(core.Q, "m1")[0],
+        equipment=ledger.state["equipment"],
+        code=code,
+        private=private,
+        boot=(proc / "sys/kernel/random/boot_id").read_text(),
+        init=(proc / "1/stat").read_text().rsplit(")", 1)[1].split()[19],
+        namespaces=[
+            os.readlink(proc / "self/ns" / n)
+            for n in ("ipc", "mnt", "pid", "net", "uts")
+        ],
+        cgroup=(proc / "self/cgroup").read_text(),
+        cpus=sorted(os.sched_getaffinity(0)),
+        quota=m["effective_cores"],
+        limits=[(v["path"], v["limit"]) for v in m["cgroup"]],
+        host=platform.uname()[:3],
+        python=sha(sys.executable),
+        versions=versions,
+        binaries=binaries,
+        # Exact names consumed by the frozen cu124 allocator and workspaces.
+        # Keep an unset switch distinct from a present but empty one.
+        allocator={
+            k: os.environ.get(k)
+            for k in (
+                "PYTORCH_CUDA_ALLOC_CONF",
+                "PYTORCH_NO_CUDA_MEMORY_CACHING",
+                "PYTORCH_NO_HIP_MEMORY_CACHING",
+                "CUBLAS_WORKSPACE_CONFIG",
+                "CUDNN_FRONTEND_ATTN_DP_WORKSPACE_LIMIT",
+            )
+        },
+        env={
+            k: v
+            for k, v in os.environ.items()
+            if k.startswith(
+                (
+                    "CUDA_",
+                    "VLLM_",
+                    "TRITON_",
+                    "TORCH",
+                    "NCCL_",
+                    "LD_",
+                    "KBAT_WAVE",
+                    "KBAT_CHUNK",
                 )
-            },
-            env={
-                k: v
-                for k, v in os.environ.items()
-                if k.startswith(
-                    (
-                        "CUDA_",
-                        "VLLM_",
-                        "TRITON_",
-                        "TORCH",
-                        "NCCL_",
-                        "LD_",
-                        "KBAT_WAVE",
-                        "KBAT_CHUNK",
-                    )
-                )
-                and k
-                not in (
-                    "VLLM_CACHE_ROOT",
-                    "TRITON_CACHE_DIR",
-                    "TORCHINDUCTOR_CACHE_DIR",
-                    "CUDA_CACHE_PATH",
-                )
-            },
-        )
+            )
+            and k
+            not in (
+                "VLLM_CACHE_ROOT",
+                "TRITON_CACHE_DIR",
+                "TORCHINDUCTOR_CACHE_DIR",
+                "CUDA_CACHE_PATH",
+            )
+        },
     )
+    if with_base:
+        return digest(fields), digest(fields | dict(private=None))
+    return digest(fields)
 
 
 def reusable(path, context, stress, wave, *, evaluation=None):
+    return proof_body(path, context, stress, wave, evaluation=evaluation) is not None
+
+
+def proof_body(path, context, stress, wave, *, evaluation=None):
     from research.runtime_policy import guarded
 
     if not path.exists():
-        return False
+        return None
     try:
         record = guarded(path)
         body = record["body"]
-        return (
+        valid = (
             record["sha"] == digest(body)
             and body["context"] == context
             and bool(body["stress"]) == stress
@@ -646,5 +653,6 @@ def reusable(path, context, stress, wave, *, evaluation=None):
             )
             and (not stress or body["stress"]["status"] == "PASS")
         )
+        return body if valid else None
     except (ValueError, KeyError, TypeError, OSError):
-        return False
+        return None

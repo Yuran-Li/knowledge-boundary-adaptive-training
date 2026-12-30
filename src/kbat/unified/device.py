@@ -11,7 +11,7 @@ from ..devices import envgpu
 from ..baseline import core, loader, scoring_client
 from ..science.batch import Routing
 from ..isdpo.objective import flat
-from . import workers, pipeline, balance
+from . import workers, pipeline, balance, residency
 from .replica import replicate, copy
 from .history import ARMS
 from .state import sync as fsync
@@ -44,6 +44,7 @@ class Device:
         self.args, self.ids, self.raw, self.profile = args, ids, raw, profile
         self.root = args.store
         self.train, self.roll = [], []
+        self.shared = bool(profile.get("hybrid"))
         self.prepared = None
         self.ledger = None
         self.archive = getattr(args, "archive", None)
@@ -75,11 +76,27 @@ class Device:
         shape = (129 + int(bool(self.raw)), 132120576)
         check(shutil.disk_usage("/dev/shm").free >= 72 * 1024**3, "shared memory")
         self.buffer = torch.empty(shape, dtype=torch.float32).share_memory_()
-        for d in self.ids[4:]:
+        width = self.profile["train"]
+        rollout = self.ids if self.shared else self.ids[width:]
+        check(len(rollout) == self.profile["rollout"], "rollout topology")
+        for d in rollout:
             self.roll.append(
-                workers.Child(d, workers.rollout_rank, core.snapshot(core.Q), self.raw)
+                workers.Child(
+                    d,
+                    workers.rollout_rank,
+                    core.snapshot(core.Q),
+                    self.raw,
+                    self.shared,
+                )
             )
-        for rank, d in enumerate(self.ids[1:4], 1):
+        if self.shared:
+            # vLLM profiles an otherwise idle GPU. Start trainers only once all
+            # engines have finished sizing their pools and released KV pages.
+            for child in self.roll:
+                child.ready()
+            self.step, self.fp = 0, None
+            residency.transition(self.roll, "sleep", self.step, self.fp)
+        for rank, d in enumerate(self.ids[1:width], 1):
             self.train.append(
                 workers.Child(
                     d,
@@ -89,11 +106,13 @@ class Device:
                     self.cfg,
                     self.buffer,
                     runtime.STOPS,
+                    self.shared,
                 )
             )
         os.environ.update(envgpu(self.ids[0]))
-        for child in self.roll:
-            child.ready()
+        if not self.shared:
+            for child in self.roll:
+                child.ready()
         net, ps, _, _ = tm.call("model_load", runtime.setup)
         torch.cuda.manual_seed(42)
         check(
@@ -143,6 +162,9 @@ class Device:
         from safetensors.torch import load_file
 
         check(all(p._version == old for p, old in self.frozen), "backbone changed")
+        if self.shared:
+            tm.call("train_release", residency.release, net)
+            residency.transition(self.roll, "wake", self.step, self.fp)
         self.behavior_version = runtime.fingerprint(runtime.adapter(net))
         path = self.root / "online" / f"step-{step:03}"
         check(path.resolve() == path, "indirect adapter")
@@ -330,6 +352,9 @@ class Device:
 
     def execute(self, op, parts, calc):
         s = op.state
+        check(len(parts) == len(self.train) + 1, "training topology")
+        if self.shared:
+            residency.transition(self.roll, "sleep", self.step, self.fp)
         with tm.span("broadcast"):
             self.buffer[128].copy_(flat(op.ps))
         if self.raw:
@@ -364,7 +389,8 @@ class Device:
         msg = (step, version, digest(report))
         for c in self.train:
             c.pipe.send(msg)
-        return all(c.receive() == msg for c in self.train)
+        with tm.span("gate_barrier"):
+            return all(c.receive() == msg for c in self.train)
 
     def verify_evidence(self, n, tx):
         bound = read(self.root / f"bound-{n:03}.json")

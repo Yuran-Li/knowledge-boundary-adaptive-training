@@ -26,6 +26,85 @@ def reject(fn, *args, **kw):
     raise AssertionError("unexpected success")
 
 
+def stress_release(w):
+    """Replay a slow CUDA teardown without starting an engine or touching a GPU."""
+    ids = [str(i) for i in range(8)]
+    report = dict(
+        table={i: dict(pid=100 + int(i)) for i in ids},
+        driver={i: dict(uuid="gpu-" + i) for i in ids},
+        external_engine=dict(device="7", pid=200),
+    )
+
+    def gpu(used=0, util=0):
+        return "\n".join(
+            (
+                f"{i},gpu-{i},{used},46068,{46068-used},{util}"
+                if i == "0"
+                else f"{i},gpu-{i},0,46068,46068,0"
+            )
+            for i in ids
+        )
+
+    idle = [gpu(), ""]
+    # Observed final preflight sample on GPU 0 was 10,865,803,264 bytes.
+    busy = [gpu(10362, 1), "gpu-0,100\ngpu-7,200"]
+    with patch.dict(
+        os.environ,
+        dict(CUDA_VISIBLE_DEVICES=",".join(ids), KBAT_DEVICE_LOCKS=str(w)),
+        clear=True,
+    ), patch.object(time, "sleep") as sleep:
+        with patch.object(
+            subprocess,
+            "check_output",
+            side_effect=busy + [gpu(10362), ""] + [gpu(0, 1), ""] + idle * 3,
+        ) as sample:
+            L.wait_for_stress_release(report)
+            assert sleep.call_count == 3
+            with L.reserve(8) as cards:
+                assert cards == ids
+            assert sample.call_count == 12 and sleep.call_args.args == (5,)
+        sleep.reset_mock()
+        with patch.object(subprocess, "check_output", side_effect=idle):
+            L.wait_for_stress_release(report)
+        sleep.assert_not_called()
+        with patch.object(subprocess, "check_output", side_effect=[gpu(), "gpu-0,999"]):
+            reject(L.wait_for_stress_release, report)
+        sleep.assert_not_called()
+        # A new process during the locked second observation is still fatal.
+        with patch.object(
+            subprocess, "check_output", side_effect=idle * 2 + [gpu(), "gpu-0,999"]
+        ):
+            L.wait_for_stress_release(report)
+
+            def claim():
+                with L.reserve(8):
+                    raise AssertionError("accepted foreign PID")
+
+            reject(claim)
+        sleep.reset_mock()
+        with patch.object(subprocess, "check_output", side_effect=busy * 31):
+            try:
+                L.wait_for_stress_release(report)
+            except ValueError as error:
+                assert all(
+                    word in str(error)
+                    for word in (
+                        "timeout",
+                        "GPU 0",
+                        "GPU 7",
+                        "10362",
+                        "100",
+                        "200",
+                        "insufficient free memory",
+                        "utilization",
+                    )
+                )
+            else:
+                raise AssertionError("accepted persistent occupancy")
+            assert sleep.call_count == 30
+        print("stress release, idle, external PID, locked recheck and timeout PASS")
+
+
 def cli(w):
     out = subprocess.check_output(
         [
@@ -251,6 +330,20 @@ def admission(w):
         a.placement = "original"
         assert resume()
         print("independent training placement and rollout order tickets")
+
+        a.hybrid, a.placement = True, "weighted"
+        assert not resume() and resume()
+        count, count_sd = gp.call_count, sd.call_count
+        a.isd_layer = layer_at(w / "hybrid")
+        assert not run("private") and run("private")
+        assert gp.call_count == count and sd.call_count == count_sd + 1
+        a.isd_layer = layer_at(w / "hybrid-cold")
+        a.fresh_compile_cache = True
+        assert not run("fresh")
+        assert gp.call_count == count + 1 and sd.call_count == count_sd + 2
+        a.hybrid, a.placement, a.isd_layer = False, "original", None
+        a.fresh_compile_cache = False
+        print("hybrid baseline reusable, private stress mandatory, fresh gate honored")
 
         cfg = core.cfg(core.Q)
         a.execute = True
@@ -549,7 +642,16 @@ def archive(w):
 
 if __name__ == "__main__":
     assert __debug__ and os.environ["CUDA_VISIBLE_DEVICES"] == ""
-    for fn in (admission, schedulers, requests, capacity, transfer, archive, cli):
+    for fn in (
+        admission,
+        stress_release,
+        schedulers,
+        requests,
+        capacity,
+        transfer,
+        archive,
+        cli,
+    ):
         with tempfile.TemporaryDirectory() as folder:
             fn(Path(folder))
     assert not torch.cuda.is_initialized()

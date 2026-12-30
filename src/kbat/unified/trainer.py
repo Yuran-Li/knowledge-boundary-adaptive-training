@@ -8,7 +8,7 @@ from ..common import check, digest, read
 from ..orchestration.interfaces import TrainingRuntime
 from ..orchestration.iteration import consume
 from ..science.operators import strategy
-from .state import State, Journal, identity, parameters
+from .state import State, Journal, identity, parameters, logical_width
 from .evaluation import handoff, finalize
 
 
@@ -34,7 +34,7 @@ class Trainer:
         check(
             bool(self.opt.param_groups[0].get("fused")) == device, "optimizer backend"
         )
-        check(len(service.streams) == self.cfg["train_devices"], "rank RNG count")
+        check(len(service.streams) == logical_width(service.profile), "rank RNG count")
         self.state = State.start(self.net, self.policy.ema, service.streams)
 
     def sync(self):
@@ -73,9 +73,15 @@ class Trainer:
             )
             check(log.ident == self.ident, "launch identity")
             if packet:
-                self.state = State.restore(
-                    packet, self.ident, self.net, self.opt, self.cfg, self.policy.ema
-                )
+                with tm.span("restore_install"):
+                    self.state = State.restore(
+                        packet,
+                        self.ident,
+                        self.net,
+                        self.opt,
+                        self.cfg,
+                        self.policy.ema,
+                    )
                 check(self.state.cursor <= through, "cursor past requested end")
             request = log.root / "PAUSE"
             if packet and request.exists():
@@ -124,7 +130,15 @@ class Trainer:
                 tm.call(
                     "commit",
                     log.commit,
-                    self.state.capture(self.net, self.opt, self.cfg, self.ident, tx),
+                    tm.call(
+                        "capture",
+                        self.state.capture,
+                        self.net,
+                        self.opt,
+                        self.cfg,
+                        self.ident,
+                        tx,
+                    ),
                 )
                 with tm.span("export"):
                     self.service.backup(log.export())

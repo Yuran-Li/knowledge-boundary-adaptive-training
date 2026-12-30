@@ -105,7 +105,7 @@ class Adaptive:
             s.updates,
             s.version,
             fingerprint(s.ema),
-            ctx.cfg["train_devices"],
+            len(ctx.parts),
         )
         return report, reduced
 
