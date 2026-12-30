@@ -1,9 +1,9 @@
 """Run only in the standalone device CLI, before importing torch or creating threads."""
 
 import ctypes, os, signal, sys, time
+from pathlib import Path
 
 if __name__ == "__main__":
-    from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from src.kbat.common import ROOT, check
@@ -21,9 +21,9 @@ def start(seconds):
 def supervise(entry, seconds):
     # Reuse the portable supervisor's pidfd/descendant checks in this dedicated parent.
     original = sys.path[:]
-    sys.path.insert(0, str(ROOT / "portable"))
     try:
-        import supervise as tree
+        from portable import supervise as tree
+        check(Path(tree.__file__).resolve()==ROOT/"portable/supervise.py","supervisor origin")
     finally:
         sys.path[:] = original
     check(
