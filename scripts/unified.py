@@ -12,6 +12,7 @@ def main():
     parser.add_argument(
         "--method", required=True, choices=["grpo", "m1", "m1-f", "isdpo", "isdpo-kbat"]
     )
+    parser.add_argument("--topology", choices=("4+4", "3+5"), default="4+4")
     parser.add_argument("--run", required=True)
     parser.add_argument("--store", required=True, type=Path)
     parser.add_argument("--through", type=int, default=2)
@@ -30,7 +31,9 @@ def main():
     torch.manual_seed(42)
     np.random.seed(42)
     random.seed(42)
-    service = Offline()
+    from src.kbat.unified.topology import ThreeFive
+
+    service = Offline() if args.topology == "4+4" else ThreeFive()
     job = Trainer(args.method, args.run, source, args.store, service, args.suite)
     result = job.run(args.through, args.resume)
     assert not torch.cuda.is_initialized()
