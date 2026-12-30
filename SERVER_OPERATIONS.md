@@ -139,6 +139,21 @@ GUARD=(--ledger "$LEDGER" --timeout-seconds "$SECONDS_LIMIT")
 
 **禁止 Codex 临时引入未经负责人确认的自动暂停规则。** 监控默认只读，不能因低吞吐、时间经过、规划余量、备份落后、断网或心跳过期控制训练。必须通过已有授权接口请求实验控制。远端失联期间报告最后已验证批次和未备份量，最新状态不可见时标为未知。关闭编辑器前确认进程由持久会话或作业调度器托管，前台 SSH 退出可能导致挂断。
 
+#### 候选训练的可选负载均衡
+
+在 `candidate plan` 和 `candidate train` 中用相同的调度选项。两个开关都省略时仍按题号分训练卡、按槽号顺序生成。训练时使用非原始分片还须加 `--ack-dropout-drift`。
+
+|对照|训练分片|生成顺序|
+|---|---|---|
+|S0|默认|默认|
+|S1|`--placement weighted`|默认|
+|S2|默认|`--rollout-order length`|
+|S3|`--placement weighted`|`--rollout-order length`|
+
+训练先完成整组评分和路由，再按有效回答的学生、教师和额外前向代价将整题分配给当前负载最轻的 rank。全局分母和逐槽归约顺序不变。重新分片会改变回答对应的 rank dropout 随机流。生成只调整每卡待发顺序，沿用原槽号、设备、种子、预算和权重版本。按训练前已冻结的训练集分层从 zero、mixed 到 all_correct 排序，同层优先提示超过 120 token 的题。未知分层的批次沿用原顺序，受锁资产校验仍须通过。vLLM 批内顺序可能影响逐 token 结果。
+
+更改调度需新运行身份。恢复时沿用原选项与源码。不同运行时身份不能直接拼接轨迹或作为同一执行条件的配对科研结果。`--telemetry` 记录 `placement_compute`、`placement`、`rollout_order`、`rollout_priority` 等启用项，可用于核对分配和耗时。
+
 #### 启动检查
 
 1. 首次部署核验包、资产、内存、设备、NCCL 和运行环境。部署硬件验收命令独立于候选训练。以 --offline-preflight 代替 --execute 可以在无设备时预留新 run、验证本地身份和空间。随后必须沿用原参数并加 --resume。设备授权允许时用 --execute --preflight-only 在实际模型准入后停止。
