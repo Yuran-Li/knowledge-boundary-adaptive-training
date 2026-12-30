@@ -1,6 +1,7 @@
 """Copy a published main snapshot to an existing deployment. No experiment launch."""
 
 import argparse
+import os
 import re
 import sys
 import tempfile
@@ -26,7 +27,14 @@ def main():
     dest = base / rev
     with tempfile.TemporaryDirectory() as tmp:
         bundle = Path(tmp)
+        # A new snapshot has no history to ship. Reflog timestamps and the
+        # operator's Git identity must not enter its reproducible manifest.
+        i = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+        os.environ[f"GIT_CONFIG_KEY_{i}"] = "core.logAllRefUpdates"
+        os.environ[f"GIT_CONFIG_VALUE_{i}"] = "false"
+        os.environ["GIT_CONFIG_COUNT"] = str(i + 1)
         info = source.snapshot(bundle / "src")
+        check(not (bundle / "src/.git/logs").exists(), "unexpected snapshot reflog")
         check(info["branch"] == "main" and info["commit"] == rev, "publish main first")
         manifest = bundle / "SHA256SUMS"
         with manifest.open("x") as stream:
