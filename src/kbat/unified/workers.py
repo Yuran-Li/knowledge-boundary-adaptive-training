@@ -8,8 +8,7 @@ import torch
 from ..common import check, digest, sha, write
 from ..devices import envgpu
 from ..handoff import WEIGHT
-from ..isdpo import objective
-from .update import strategy
+from ..science import operators as objective
 
 
 def calculate(ctx, part, state):
@@ -18,7 +17,7 @@ def calculate(ctx, part, state):
     with tm.span("rank_compute", tokens=sum(len(v[3]) for v in part)), tm.forwards(
         ctx, part
     ):
-        rows = strategy(ctx.recipe).calculate(ctx, part)
+        rows = objective.strategy(ctx.recipe).calculate(ctx, part)
     after = torch.cuda.get_rng_state()
     check(
         torch.equal(before, torch.get_rng_state())
@@ -48,7 +47,7 @@ def train_rank(pipe, rank, recipe, cfg, buffer, stops):
         objective.install(ps, buffer[128])
         check(objective.fingerprint(objective.flat(ps)) == version, "student broadcast")
         ctx.state = Bundle(
-            ema=buffer[129].to("cuda") if strategy(recipe).ema else None,
+            ema=buffer[129].to("cuda") if objective.strategy(recipe).ema else None,
             history=[dict(D=prior)],
         )
         ctx.route = Bundle(denominators=denom)

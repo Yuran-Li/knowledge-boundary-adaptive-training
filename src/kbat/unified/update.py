@@ -4,91 +4,10 @@ from . import telemetry as tm
 
 import math
 import torch
-from research.isdpo.kernel import ema_update
 from ..common import check
-from ..baseline.loss import update_question
 from ..baseline.state import schedule
-from ..objectives import aggregate
-from ..isdpo import objective, reduction, gate
+from ..science.operators import strategy, ema_update, fingerprint, flat
 from .state import parameters
-
-
-class Frozen:
-    ema = False
-
-    def calculate(self, ctx, part):
-        rows = []
-        for j, x, h, y, w in part:
-            ctx.net.zero_grad(set_to_none=True)
-            div = ctx.route.denominators[j]
-            stats = {}
-            loss = update_question(
-                ctx.net, x, h, y, True, div, w, diagnostics=stats, stops=ctx.stops
-            )
-            check(
-                math.isfinite(loss) and all(p.grad is not None for p in ctx.ps),
-                "baseline gradient",
-            )
-            v = torch.cat([p.grad.detach().view(-1) for p in ctx.ps])
-            check(torch.isfinite(v).all(), "nonfinite slot")
-            ctx.grads[j].copy_(v)
-            rows.append(dict(j=j, loss=loss, divisor=div, **stats))
-        return rows
-
-    def reduce(self, ctx, rows):
-        norm = 0.0
-        if rows:
-            aggregate([ctx.grads[r["j"]] for r in rows], ctx.ps)
-            norm = float(
-                torch.nn.utils.clip_grad_norm_(
-                    ctx.ps, ctx.cfg["clip_norm"], error_if_nonfinite=True
-                )
-            )
-        return dict(
-            losses=[(r["j"], r["loss"], r["divisor"]) for r in rows], clip=norm
-        ), (None, None, 1.0)
-
-
-class Adaptive:
-    ema = True
-
-    def calculate(self, ctx, part):
-        return objective.calculate(
-            ctx.net,
-            ctx.ps,
-            ctx.recipe,
-            part,
-            ctx.grads,
-            ctx.route.denominators,
-            ctx.state.ema,
-            ctx.lp,
-            not any(v["D"] for v in ctx.state.history),
-            ctx.cfg["logits_chunk"],
-        )
-
-    def reduce(self, ctx, rows):
-        s = ctx.state
-        reduced = reduction.combine(ctx.ps, ctx.grads, ctx.route.jobs, rows)
-        report = gate.admit(
-            ctx.recipe,
-            ctx.route,
-            ctx.tags,
-            ctx.sources,
-            rows,
-            reduced,
-            ctx.ps,
-            ctx.opt,
-            s.history,
-            s.updates,
-            s.version,
-            objective.fingerprint(s.ema),
-            4,
-        )
-        return report, reduced
-
-
-def strategy(recipe):
-    return Adaptive() if recipe.zero == "SDPO" else Frozen()
 
 
 class Update:
@@ -98,7 +17,7 @@ class Update:
         self.recipe, self.cfg = recipe, plan["recipe"]
         self.net, self.opt, self.state = net, opt, state
         self.route, self.tags, self.lp, self.sources = route, tags, lp, sources
-        self.parts = route.partitions(4)
+        self.parts = route.partitions(self.cfg["train_devices"])
         self.ps = parameters(net)
         self.stops = plan["model_config"]["eval"]["engine"]["eos"]
         self.policy = strategy(recipe)
@@ -128,6 +47,8 @@ class Update:
 
     def apply(self, execute, ack):
         s = self.state
+        step = len(s.history) + 1
+        check(0 <= s.updates < step <= 64, "update cursor")
         check(
             self.opt.param_groups[0]["lr"] == schedule(self.cfg, s.updates)["lr"],
             "schedule",
@@ -140,22 +61,27 @@ class Update:
         check([r["j"] for r in rows] == list(self.route.denominators), "rank coverage")
         self.net.zero_grad(set_to_none=True)
         report, reduced = tm.call("reduce_clip", self.policy.reduce, self, rows)
-        check(ack(s.cursor + 1, s.version, report) is True, "gradient gate ACK")
-        before = objective.flat(self.ps)
+        check(ack(step, s.version, report) is True, "gradient gate ACK")
+        before = flat(self.ps)
         if rows:
             tm.call("optimizer", self.opt.step)
             if self.policy.ema:
                 with tm.span("ema"):
-                    ema_update(
-                        s.ema, objective.flat(self.ps), alpha=self.cfg["ema_new"]
-                    )
+                    ema_update(s.ema, flat(self.ps), alpha=self.cfg["ema_new"])
             s.updates += 1
             self.opt.param_groups[0]["lr"] = schedule(self.cfg, s.updates)["lr"]
             check(
-                all(self.opt.state[p]["step"].item() == s.updates for p in self.ps),
+                all(
+                    self.opt.state[p]["step"].item() == s.updates
+                    and self.opt.state[p]["exp_avg"].dtype
+                    == self.opt.state[p]["exp_avg_sq"].dtype
+                    == p.grad.dtype
+                    == torch.float32
+                    for p in self.ps
+                ),
                 "optimizer cursor",
             )
-        after = objective.flat(self.ps)
+        after = flat(self.ps)
         delta = float(torch.linalg.vector_norm(after - before))
         check(
             math.isfinite(delta)
@@ -166,7 +92,15 @@ class Update:
             "update",
         )
         if rows:
-            s.version = objective.fingerprint(after)
+            s.version = fingerprint(after)
+        # The Phase 4 CPU cursor retains an initial vector for extra diagnostics.
+        if getattr(s, "initial", None) is not None:
+            report.update(
+                ema_after=fingerprint(s.ema),
+                ema_distance_student=(s.ema - after).double().norm().item(),
+                ema_distance_initial=(s.ema - s.initial).double().norm().item(),
+                initial_power=0.95 ** report["updates"],
+            )
         s.history.append(
             report
             if self.policy.ema
