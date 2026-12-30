@@ -198,6 +198,10 @@ class Device:
                     "unexpected existing answer",
                 )
                 groups[j % len(groups)].append((j, x, claim, expect))
+        check(
+            not self.args.reuse_only or not any(groups),
+            "new rollout disabled by reuse-only",
+        )
         active = []
         positions = {}
         for c, group in zip(self.roll, groups, strict=True):

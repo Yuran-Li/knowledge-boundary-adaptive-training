@@ -210,6 +210,7 @@ def verify(root, source):
 
 
 def evaluate(args, source):
+    check(args.store.is_dir() and args.store.resolve() == args.store, "evaluation root")
     tm.enable(args.store / "telemetry" if args.telemetry else None)
     with tm.monitor(os.environ["CUDA_VISIBLE_DEVICES"].split(",")), tm.span(
         "evaluation"
@@ -227,6 +228,10 @@ def run_evaluation(args, source):
     doc = verify(args.store, source)
     todo = []
     tasks = requests(doc)
+    full = len(tasks)
+    if args.through_slots is not None:
+        check(1 <= args.through_slots <= full, "invalid evaluation prefix")
+        tasks = tasks[: args.through_slots]
     targets = read(core.asset("level2/targets.json"))
     current = live.Live(core.Q)
     if dynamic.recover(current.cache, [(t["key"], t["request"]) for t in tasks]):
@@ -278,6 +283,20 @@ def run_evaluation(args, source):
             "evaluation coverage",
         )
         rows.extend(r | dict(arm=doc["method_id"]) for r in items)
+    if len(tasks) < full:
+        prefix = dict(
+            status="INCOMPLETE",
+            suite=doc["suite"],
+            total=full,
+            through=len(tasks),
+            keys=digest([t["key"] for t in tasks]),
+            rows=digest(rows),
+            views=len(rows),
+            model=digest(read(args.store / "model.json")),
+            width=args.eval_gpus,
+        )
+        immutable(args.store / "prefix" / (digest(prefix) + ".json"), prefix)
+        return prefix
     summary, pairs = stats.aggregate(rows, doc["spec"])
     out = args.store / "evaluation"
     out.mkdir(exist_ok=True)
