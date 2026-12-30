@@ -1,6 +1,7 @@
 """Offline adapter for the opt-in CPU example. No tokenizer, sampling or grading service."""
 
 import contextlib
+import copy
 from types import SimpleNamespace
 import torch
 from ..common import check, digest
@@ -85,7 +86,9 @@ class Simulation:
         )
 
     def synchronize(self, step, version, student):
-        self.net = student
+        self.net = copy.deepcopy(
+            student
+        ).eval()  # immutable behavior snapshot for replay
         self.fp = fingerprint(flat(list(student.parameters())))
         check(version == self.fp, "stale synthetic adapter")
         self.bound["adapter"] = self.fp
