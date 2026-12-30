@@ -66,8 +66,13 @@ class Trainer:
         )
         self.policy = strategy(self.recipe)
         self.net = service.build(self.plan, self.recipe)
-        self.opt = adamw(parameters(self.net), self.cfg)
+        if hasattr(service, "optimizer"):
+            self.opt = service.optimizer(parameters(self.net), self.cfg)
+        else:
+            self.opt = adamw(parameters(self.net), self.cfg)
         self.state = State.start(self.net, self.policy.ema)
+        if hasattr(service, "streams"):
+            self.state.streams = service.streams
 
     def sync(self):
         s = self.state
@@ -91,7 +96,7 @@ class Trainer:
 
     def batch(self, adapter):
         svc, s = self.service, self.state
-        step, version = s.cursor + 1, s.version
+        step, version = s.cursor + 1, getattr(svc, "behavior_version", s.version)
         batch, pairs, roster = svc.read_batch(step)
         check(batch["step"] == step and len(set(batch["index"])) == 16, "cursor")
         items = inputs.slots(self.cfg, pairs, step, version)
@@ -152,9 +157,25 @@ class Trainer:
             route.jobs, items, delivery, step, svc.prefill
         )
         op = Update(
-            self.recipe, self.plan, self.net, self.opt, s, route, tags, lp, sources
+            self.recipe,
+            self.plan,
+            self.net,
+            self.opt,
+            s,
+            route,
+            tags,
+            lp,
+            sources,
+            getattr(svc, "buffer", None),
         )
-        report, _ = op.apply(self.execute, svc.acknowledge)
+        report, _ = op.apply(
+            (
+                (lambda parts, calc: svc.execute(op, parts, calc))
+                if hasattr(svc, "execute")
+                else self.execute
+            ),
+            svc.acknowledge,
+        )
         fp = self.sync()
         return fp, dict(
             request=digest(request),
@@ -192,6 +213,8 @@ class Trainer:
                 model = handoff(
                     self.plan, self.ident, self.state, log.parent, self.suite
                 )
+                if hasattr(self.service, "seal"):
+                    model = self.service.seal(model)
                 publish(log.root / "model.json", model)
                 self.service.evaluate(model)
             return dict(

@@ -90,7 +90,9 @@ def strategy(recipe):
 
 
 class Update:
-    def __init__(self, recipe, plan, net, opt, state, route, tags, lp, sources):
+    def __init__(
+        self, recipe, plan, net, opt, state, route, tags, lp, sources, buffer=None
+    ):
         self.recipe, self.cfg = recipe, plan["recipe"]
         self.net, self.opt, self.state = net, opt, state
         self.route, self.tags, self.lp, self.sources = route, tags, lp, sources
@@ -98,8 +100,10 @@ class Update:
         self.stops = plan["model_config"]["eval"]["engine"]["eos"]
         self.policy = strategy(recipe)
         check(
-            __debug__ and self.ps and all(p.device.type == "cpu" for p in self.ps),
-            "CPU candidate",
+            __debug__
+            and self.ps
+            and all(p.is_cuda == (buffer is not None) for p in self.ps),
+            "rank storage",
         )
         check(
             self.state.ema is not None if self.policy.ema else self.state.ema is None,
@@ -111,8 +115,12 @@ class Update:
             == {j for j, _, _, _, w in route.jobs if w == "SDPO"},
             "old probability coverage",
         )
-        self.grads = torch.empty(
-            (128, sum(p.numel() for p in self.ps)), dtype=torch.float32
+        self.grads = (
+            buffer[:128]
+            if buffer is not None
+            else torch.empty(
+                (128, sum(p.numel() for p in self.ps)), dtype=torch.float32
+            )
         )
 
     def apply(self, execute, ack):
