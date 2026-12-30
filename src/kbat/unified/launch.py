@@ -23,7 +23,7 @@ def profile(args):
     return dict(
         train=4,
         rollout=4,
-        wave=16,
+        wave=args.wave,
         adapter="peft-vllm",
         logical=4,
         telemetry=args.telemetry,
@@ -142,6 +142,19 @@ def train(args, source):
         tm.call(
             "admission", execution.prepare, core.Q, root / "preflight", digest(binding)
         )
+        if args.wave != 16:
+            # Preserve the frozen 16-probe. Re-run admission at the experimental width.
+            import multiprocessing as mp
+            from ..baseline.preflight import gate
+
+            os.environ["KBAT_WAVE"] = str(args.wave)
+            with tm.span("wave_admission"):
+                proc = mp.get_context("spawn").Process(
+                    target=gate, args=(root / "wave-preflight", digest(binding))
+                )
+                proc.start()
+                proc.join()
+                check(proc.exitcode == 0, "experimental wave rejected")
         raw = (
             tm.call("stress", stress, args.isd_layer, args.method)
             if spec["stress"]

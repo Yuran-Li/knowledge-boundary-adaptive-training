@@ -32,6 +32,7 @@ def main():
             from src.kbat.unified.balance import POLICIES
 
             p.add_argument("--placement", choices=POLICIES, default="original")
+            p.add_argument("--wave", type=int, choices=(16, 17, 18), default=16)
             p.add_argument("--host", action="store_true")
             p.add_argument("--pipeline", action="store_true")
             p.add_argument(
