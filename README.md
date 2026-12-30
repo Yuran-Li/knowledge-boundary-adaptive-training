@@ -2,7 +2,7 @@
 
 ## 先区分科研候选和正式入口
 
-[算法与公式](docs/ISDPO_IMPLEMENTATION.md) · [训练编排和服务边界](docs/ARCHITECTURE.md) · [服务器部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md) · [评估与分析](docs/evaluation.md) · [备份恢复](docs/integration/VERIFIED_BACKUP_RESUME.md) · [历史兼容](docs/HISTORICAL_INDEX.md)
+[算法与公式](docs/ISDPO_IMPLEMENTATION.md) · [训练编排和服务边界](docs/ARCHITECTURE.md) · [服务器运维与恢复](SERVER_OPERATIONS.md) · [服务器部署](docs/integration/VAST_DEPLOYMENT_GUIDE.md) · [评估与分析](docs/evaluation.md) · [备份恢复](docs/integration/VERIFIED_BACKUP_RESUME.md) · [历史兼容](docs/HISTORICAL_INDEX.md)
 
 **五法统一候选** 从 [Trainer.run](src/kbat/unified/trainer.py) 阅读。使用独立的 Qwen 4+4 入口，默认生产命令不变。先在干净快照设置只读资产路径 KBAT_DATA_ROOT，再执行以下 CPU 命令。输出目录须独立。真实训练和评估仍待单独 GPU 授权与验收。
 
