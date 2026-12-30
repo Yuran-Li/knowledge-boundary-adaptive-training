@@ -1,5 +1,11 @@
 # KBAT 科研代码导读
 
+## 五法统一候选阅读入口
+
+以下 18 章保留正式对照的定位。独立候选从 [命令行](../scripts/candidate.py) 到 [launch.train](../src/kbat/unified/launch.py)，经冻结配置、设备检查与适用的压力测试，进入 [Trainer.run 与 batch](../src/kbat/unified/trainer.py)。[Device](../src/kbat/unified/device.py) 负责模型、历史文件、采样、判分和传输，[workers](../src/kbat/unified/workers.py) 只返回当前批结果。学生版本、轨迹命名指纹和适配器文件 SHA 各有用途。
+
+[Routing.bind](../src/kbat/science/batch.py) 后进入 [Update.apply](../src/kbat/unified/update.py)。Frozen 走原逐回答损失，Adaptive 先由全局熵均值归一 SDPO 分支。一次裁剪后按有效批推进 AdamW、可选 EMA 和学习率。四个采样进程确认新版本后，[Journal](../src/kbat/unified/state.py) 发布事务，[replica](../src/kbat/unified/replica.py) 更新第二目录。训练满 64 批且有更新后交接，[独立外评](../src/kbat/unified/evaluation.py) 使用同一模型身份编译两级请求。I-SDPO 的 Level 2 只属于候选交接层，原生 Level 1 约束仍在。设备数值、性能与远程恢复均未验收。
+
 先读 [30 分钟路线](READ_CODE_FIRST.md)，再按问题查阅[审计结论](RESEARCH_AUDIT.md)、[版本管理](DEVELOPMENT_WORKFLOW.md)和[新增方法](integration/HOW_TO_ADD_NEW_METHOD.md)。这里的 GPU 证据来自四轮累计受限验收，完整训练与跨机 GPU 恢复仍需独立验证。
 
 **如何定位源码**　常规路径相对仓库根目录。下文用 `W/` 表示 `portable/isd_assets.py:xdir(tree)` 下的 `worktree/src/kbat/`，完整相对位置是 `runs/research/qwen1024-isdpo-bikl-g8-8k-level1-v1/worktree/src/kbat/`。它由离线源码还原，不随外层仓库分发。此次只读核对 `bec386bd9788baa42a89adc07d25fe13f279adf0`，将其 `src/kbat` 导出到独立临时目录，分别执行与受限验收同版的 `research/isdpo/build.py:compose` 并检查产物。`W/runtime.py` 行号指生成正式循环前的母本，`stage0d_formal.py` 用函数名定位。两棵树同名文件不能互换。
