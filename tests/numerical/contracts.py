@@ -95,6 +95,29 @@ def compare(recipe, plan, tmp):
     arm = "M1-1024"
     base = src / "worktree/runs/train" / (src.name + "-" + arm)
     net, opt, cursor = initial(cfg)
+    # Exercise the sealed state validator after a consumed but inactive batch.
+    packet = dict(
+        run="synthetic",
+        config=cfg,
+        version="v1",
+        step=2,
+        cursor=2,
+        sampler=2,
+        updates=1,
+        schedule=state.schedule(cfg, 1),
+        method=dict(presentations=32),
+    )
+    torch.save(packet, tmp / "legacy.pt")
+    restored = torch.load(tmp / "legacy.pt", map_location="cpu", weights_only=True)
+    state.verify_state(restored, "synthetic", cfg, 2, "v1")
+    try:
+        state.verify_state(
+            restored, "synthetic", cfg | dict(method_id="wrong"), 2, "v1"
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("cross-method legacy resume")
     summary = []
     for n in (1, 2):
         sim = Simulation(recipe, plan)
@@ -174,6 +197,16 @@ if __name__ == "__main__":
     assert __debug__ and os.environ["CUDA_VISIBLE_DEVICES"] == ""
     torch.manual_seed(42)
     torch.set_num_threads(1)
+    # Independent log-softmax alignment check; the original CUDA RPC stays offline.
+    z = torch.randn(6, 17, requires_grad=True)
+
+    def logits(seq):
+        assert not torch.is_grad_enabled() and seq == [4, 7, 1, 5, 11, 6]
+        return z
+
+    assert inputs.prefill_logprobs([4, 7, 1], [5, 11, 6, 3], logits) == [
+        z.detach()[i].log_softmax(-1)[y].item() for i, y in enumerate([5, 11, 6, 3], 2)
+    ]
     report = {}
     for method in I_METHODS:
         with tempfile.TemporaryDirectory() as tmp:
