@@ -98,6 +98,7 @@ class Update:
         self.recipe, self.cfg = recipe, plan["recipe"]
         self.net, self.opt, self.state = net, opt, state
         self.route, self.tags, self.lp, self.sources = route, tags, lp, sources
+        self.parts = route.partitions(4)
         self.ps = parameters(net)
         self.stops = plan["model_config"]["eval"]["engine"]["eos"]
         self.policy = strategy(recipe)
@@ -133,9 +134,7 @@ class Update:
         )
         self.opt.zero_grad(set_to_none=True)
         rows = sorted(
-            execute(
-                self.route.partitions(4), lambda i, p: self.policy.calculate(self, p)
-            ),
+            execute(self.parts, lambda i, p: self.policy.calculate(self, p)),
             key=lambda r: r["j"],
         )
         check([r["j"] for r in rows] == list(self.route.denominators), "rank coverage")

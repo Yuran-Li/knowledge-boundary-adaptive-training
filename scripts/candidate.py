@@ -29,6 +29,9 @@ def main():
         if action in ("train", "eval"):
             p.add_argument("--execute", action="store_true", required=True)
         if action in ("plan", "train"):
+            from src.kbat.unified.balance import POLICIES
+
+            p.add_argument("--placement", choices=POLICIES, default="original")
             p.add_argument("--host", action="store_true")
             p.add_argument("--pipeline", action="store_true")
             p.add_argument(

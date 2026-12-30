@@ -183,6 +183,17 @@ class Trainer:
             sources,
             getattr(svc, "buffer", None),
         )
+        policy = svc.profile.get("placement", "original")
+        if policy != "original":
+            from .balance import place, estimates
+
+            costs = estimates(route.jobs, delivery.answers, self.recipe)
+            op.parts = place(route.jobs, costs, policy)
+            tm.event(
+                "placement",
+                policy=policy,
+                groups=[[v[0] for v in part] for part in op.parts],
+            )
         report, _ = op.apply(
             (
                 (lambda parts, calc: svc.execute(op, parts, calc))

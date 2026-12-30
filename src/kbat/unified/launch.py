@@ -29,6 +29,7 @@ def profile(args):
         telemetry=args.telemetry,
         host=args.host,
         pipeline=args.pipeline,
+        placement=args.placement,
     )
 
 
