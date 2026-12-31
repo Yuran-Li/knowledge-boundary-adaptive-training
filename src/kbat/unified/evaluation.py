@@ -1,5 +1,6 @@
 """Candidate model handoff and read-only LoRA evaluation plans. Never generate or regrade."""
 
+from contextlib import contextmanager
 from ..common import check, digest
 from ..baseline import core
 from . import epochs
@@ -170,6 +171,78 @@ ISD_REVISIONS = {
     "isdpo": "a5259cd2418c3db4370d6c7c629156a396341b24",
     "isdpo-kbat": "215413a97649e593554deb3f3b2376f3df61ea15",
 }
+
+
+def archived_epoch(path, model, original):
+    """Resolve a Lab checkpoint view only through its verified publication index."""
+    from research import journal as j, unified_archive
+    from ..handoff import CONFIG, WEIGHT
+
+    folder = path.parent
+    vault = path.resolve(strict=True).parent.parent
+    point = j.pointer(vault)
+    check(
+        point and (folder.parent / "VERIFIED").resolve() == vault / "VERIFIED",
+        "missing Lab VERIFIED receipt",
+    )
+    ident, step = model["identity"], model["steps"]
+    receipt = j.get(vault / "verified-points" / point)
+    index = unified_archive.index(
+        dict(
+            run=ident["run_id"],
+            instance=folder.parents[1].name,
+            generation=folder.parent.name,
+            identity=receipt["identity"],
+        ),
+        vault,
+        point,
+    )
+    names = [f"epoch-{step // epochs.BATCHES:03}"]
+    if step == epochs.total(ident):
+        names.append("final")
+    check(
+        receipt["point"] == point
+        and receipt["batch"] == index["manifest"]["generation"]
+        and index["phase"] in ("trained", "archived")
+        and folder.name in names
+        and index["manifest"]["identity"] == ident,
+        "wrong Lab epoch or training identity",
+    )
+    files = index["files"]
+    prefix = epochs.model_dir(step) + "/"
+    sources = {}
+    for name in ("model.json", CONFIG, WEIGHT):
+        key = files[prefix + name]
+        obj = j.file(j.obj(vault, key))
+        check(
+            (folder / name).resolve(strict=True) == obj
+            and key == (original if name == "model.json" else model["files"][name])
+            and obj.stat().st_size == index["sizes"][key],
+            "Lab epoch object mismatch",
+        )
+        sources[name] = obj
+    record = files[f"step-{step:03}/commit.json"]
+    data = j.raw(j.obj(vault, record))
+    check(
+        digest(data) == record and j.parse(data) == model["commit"],
+        "Lab epoch commit mismatch",
+    )
+    return sources
+
+
+@contextmanager
+def evaluation_storage(root):
+    """Keep the frozen SQLite and scoring writers in this standalone CLI's store."""
+    from ..baseline import live
+    from ..evaluation import cache
+    from ..common import local
+
+    previous = cache.ROOT, live.ROOT
+    try:
+        cache.ROOT = live.ROOT = local(root, "runtime")
+        yield
+    finally:
+        cache.ROOT, live.ROOT = previous
 
 
 def exported_student(path, doc, method, plan):

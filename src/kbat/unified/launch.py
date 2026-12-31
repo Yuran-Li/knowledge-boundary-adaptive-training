@@ -15,6 +15,8 @@ from .device import Device, immutable, seal, epoch_model, export_epoch
 from .state import Journal, State, identity
 from .trainer import Trainer
 from .evaluation import (
+    archived_epoch,
+    evaluation_storage,
     fixed_slots,
     exported_student,
     ISD_REVISIONS,
@@ -728,11 +730,20 @@ def external_student(args, source):
 
     path = args.model_manifest.absolute()
     check(
-        args.suite == "level2" and path.name == "model.json" and path.resolve() == path,
+        args.suite in core.SUITES and path.name == "model.json",
         "original Student model.json required",
     )
-    original = sha(path)
-    raw = read(path)
+    objects = None
+    if path.is_symlink():
+        from research import journal
+
+        data = journal.raw(path.resolve(strict=True))
+        original, raw = digest(data), journal.parse(data)
+        check(raw.get("source") == "unified_epoch", "not a Lab epoch")
+        objects = archived_epoch(path, raw, original)
+    else:
+        check(path.resolve() == path, "indirect Student manifest")
+        original, raw = sha(path), read(path)
     unified = raw.get("source") in ("unified_cuda", "unified_epoch")
     count = 1
     if unified:
@@ -741,6 +752,8 @@ def external_student(args, source):
             producer
             in (
                 source,
+                "3008252575d44e3c7e51344185ef755c2543571f",
+                "fd38dfb5bc89d191359afa6e3ee945136a540e2d",
                 "d623cdacaaf01001658aca0a5c046c4821901080",
                 "da16f2ffb4b74779cc8c8aaa808c1040c083fc19",
             ),
@@ -762,7 +775,14 @@ def external_student(args, source):
                 and raw == epoch_model(path.parent, parent, raw["commit"]),
                 "unverified epoch export",
             )
-            model = dict(raw, adapter_path=str(path.parent))
+            adapter = path.parent
+            if objects and args.action == "eval":
+                from .replica import copy
+
+                adapter = local(args.store, "student")
+                for name in (CONFIG, WEIGHT):
+                    copy(objects[name], local(adapter, name), raw["files"][name])
+            model = dict(raw, adapter_path=str(adapter))
         else:
             model = verify(path.parent, producer, read_only=True)
         method = model["identity"]["method"]
@@ -795,8 +815,9 @@ def external_student(args, source):
     )
     if count > 1:
         runtime["epochs"] = count
-    prefix = "level2-"
+    prefix = args.suite + "-"
     if getattr(args, "g3_fixed", False):
+        check(args.suite == "level2", "G3 requires Level 2")
         runtime["purpose"] = "acceptance-g3-fixed-v1"
         prefix = "g3-fixed-"
     if count > 1:
@@ -826,16 +847,23 @@ def evaluate(args, source):
     check(args.store.is_dir() and args.store.resolve() == args.store, "evaluation root")
     if getattr(args, "model_manifest", None):
         origin = args.model_manifest.resolve().parent
-        raw = read(args.model_manifest)
-        if raw.get("source") == "unified_epoch" and origin.parent.name == "online":
-            origin = origin.parent.parent
-        elif raw.get("schema") == "kbat.model/1":
+        view = None
+        if args.model_manifest.is_symlink():
             origin = origin.parent
+            view = args.model_manifest.parent.resolve().parent
+        else:
+            raw = read(args.model_manifest)
+            if raw.get("source") == "unified_epoch" and origin.parent.name == "online":
+                origin = origin.parent.parent
+            elif raw.get("schema") == "kbat.model/1":
+                origin = origin.parent
         for folder in (args.store, args.backup, args.ledger):
             local_volume(folder)
+            if view:
+                check(not folder.is_relative_to(view), "read-only Lab view")
             check(
                 not folder.is_relative_to(origin) and not origin.is_relative_to(folder),
-                "use independent Level 2 directories",
+                "use independent evaluation directories",
             )
         check(
             not (args.store / "recovery.json").exists()
@@ -924,6 +952,9 @@ def run_evaluation(args, source):
         complete = (root / "evaluation/manifest.json").exists()
         if complete:
             receipt = verified_evaluation(root, doc)
+        elif external and (args.suite == "level1" or external.is_symlink()):
+            with evaluation_storage(root):
+                receipt = dispatch_evaluation(args, doc, ledger)
         else:
             receipt = dispatch_evaluation(args, doc, ledger)
         final = receipt.get("status") != "INCOMPLETE"

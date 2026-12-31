@@ -2,18 +2,21 @@
 
 [首页](../README.md) · [数据与查重](data.md) · [方法](baselines.md) · [Level 1](../configs/kbat1024/level1.json) · [Level 2](../configs/kbat1024/level2.json)
 
-## 五法 Student 的独立 Level 2 外评
+## 五法 Student 的独立 Level 1 和 Level 2 外评
 
-在干净的候选工作树设置 `KBAT_DATA_ROOT`。五法共用下表的六基准、解码、判分和统计。两种 I 方法保留原训练的 Level 1 交接约束，独立外评在训练完成后选 Level 2。不要改写训练清单。
+在干净的候选工作树设置 `KBAT_DATA_ROOT`。独立外评使用 `--suite level1` 或 `--suite level2`，共用下表的正式名册、解码、判分和统计。两种 I 方法保留原训练的 Level 1 交接约束。`--g3-fixed` 仅供 Level 2 工程验收。
+
+Lab 上可直接指定已签收的统一候选轮末清单 `ckpt/模型/方法/运行/实例/代次/epoch-001/model.json`。入口只读核对 VERIFIED、归档索引、提交记录和 LoRA。执行时将该轮 LoRA 校验后放在 `$OUT/student/`，用本地独立测评账本。各轮和各套件使用不同输出与备份目录，无需访问训练服务器或训练账本。
 
 `MODEL` 使用已封存 Student 的绝对路径。统一候选用训练根的 `model.json`，保留完整训练链和原锁文件。正式版 `7e53bc6` 的 I 方法按 `complete.json` 指向的 `checkpoint-64-*/model.json` 选取，恢复包内可用 `train/final/model.json`。原三法用 `final/model.json`。旧版需同目录的两份 LoRA 文件、上一级的 `complete.json`、`step-064.json`、`commit-064.json`，三基线另需 `final-files.json`。旧版私有代码版本与外层提交不同。单独的权重文件不足以证明训练来源。
 
 ```bash
 ./kbatctl candidate plan --suite level2
+./kbatctl candidate plan --suite level1 --model-manifest "$MODEL"
 ./kbatctl candidate plan --suite level2 --model-manifest "$MODEL"
 ```
 
-以上两条只读。获准运行后，按实际平台设置 `PLATFORM`，使用已分配的八张可见设备，`--eval-gpus` 选择其中 1–8 张。为每个模型准备独立的本地空输出目录、备份目录和可同盘的私有本地状态目录（权限 0700，可跨实验共享），均用绝对路径，禁止与训练目录重叠。显式设置实例、代次和超时秒数。
+以上计划只读。获准运行后，按实际平台设置 `PLATFORM`，使用已分配的八张可见设备，`--eval-gpus` 选择其中 1–8 张。为每个模型准备独立的本地空输出目录、备份目录和可同盘的私有本地状态目录（权限 0700，可跨实验共享），均用绝对路径，禁止与训练目录重叠。显式设置实例、代次和超时秒数。以下示例测 Level 2，测 Level 1 时将套件改为 `level1`。
 
 ```bash
 ./kbatctl candidate eval --suite level2 --model-manifest "$MODEL" \

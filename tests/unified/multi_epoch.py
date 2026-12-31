@@ -257,6 +257,7 @@ def exports(root):
     rt = dict(HYBRID, suite="level1", platform="vast", adapter="peft-vllm")
     ident = identity("fixture", plan, SOURCE, rt)
     ref = core.asset(core.Q + "/grpo/model.json").parent
+    compiled = evaluation.compile_inputs(core.Q)
     runs = set()
     for n in (64, 128):
         folder = root / epochs.model_dir(n)
@@ -292,18 +293,26 @@ def exports(root):
             suite="level2",
             model_manifest=folder / "model.json",
         )
-        doc = launch.external_student(args, SOURCE)
-        assert (
-            doc["steps"] == n
-            and doc["checkpoint"] == digest(rec)
-            and evaluation.requests(doc)
-        )
-        runs.add(doc["identity"]["run_id"])
+        for suite, count in (("level2", 24048), ("level1", 1480)):
+            args.suite = suite
+            args.platform = "lab" if suite == "level1" else "vast"
+            doc = launch.external_student(args, SOURCE)
+            tasks = evaluation.requests(doc, compiled)
+            assert doc["steps"] == n and doc["checkpoint"] == digest(rec)
+            assert len(tasks) == count and doc["suite"] == suite
+            if suite == "level1":
+                assert tasks == evaluation.requests(read(args.model_manifest), compiled)
+            runs.add(doc["identity"]["run_id"])
+        link = root / f"epoch-{n // epochs.BATCHES:03}" / "model.json"
+        link.parent.mkdir()
+        link.symlink_to(args.model_manifest)
+        unverified = NS(**(vars(args) | dict(model_manifest=link)))
+        reject(launch.external_student, unverified, SOURCE)
         write(args.model_manifest, read(args.model_manifest) | dict(updates=n))
         reject(launch.external_student, args, SOURCE)
-    assert len(runs) == 2
+    assert len(runs) == 4
     print(
-        "PASS independent Level 2 at both boundaries and tamper rejection", flush=True
+        "PASS both suites at both boundaries and tamper rejection", flush=True
     )
 
 

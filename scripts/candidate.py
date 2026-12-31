@@ -97,7 +97,7 @@ def main():
                 "--method", choices=launch.METHODS, required=action == "train"
             )
             p.add_argument("--run", required=action == "train", default="preview")
-            p.add_argument("--suite", choices=["level1", "level2"], default="level1")
+            p.add_argument("--suite", choices=launch.core.SUITES, default="level1")
             p.add_argument(
                 "--checkpoint-config",
                 type=Path,
@@ -124,10 +124,10 @@ def main():
             p.add_argument(
                 "--model-manifest",
                 type=Path,
-                help="sealed Student model.json for independent Level 2",
+                help="sealed Student model.json for independent Level 1 or Level 2",
             )
         if action == "eval":
-            p.add_argument("--suite", choices=["level2"])
+            p.add_argument("--suite", choices=launch.core.SUITES)
             p.add_argument("--platform", choices=("lab", "vast"), default="lab")
             p.add_argument("--backup", type=Path, required=True)
             p.add_argument("--through-slots", type=int)
@@ -209,7 +209,7 @@ def main():
     if a.action == "eval":
         check(
             bool(a.model_manifest) == bool(a.suite),
-            "use --model-manifest with --suite level2",
+            "use --model-manifest with --suite level1 or level2",
         )
     if getattr(a, "g3_fixed", False):
         check(
@@ -220,10 +220,7 @@ def main():
         )
     if a.action == "plan":
         if a.model_manifest:
-            check(
-                a.suite == "level2" and not a.method,
-                "Level 2 method comes from the manifest",
-            )
+            check(not a.method, "evaluation method comes from the manifest")
             doc = launch.external_student(a, source)
             tasks = launch.requests(doc)
             if a.g3_fixed:

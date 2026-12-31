@@ -1,4 +1,4 @@
-"""Offline only. Exercise Student handoff and full Level 2 requests without decoding."""
+"""Offline Student handoff and both independent suites without decoding."""
 
 import os, sys, tempfile, struct
 from pathlib import Path
@@ -93,7 +93,23 @@ def main():
             tasks = launch.requests(doc, compiled)
             assert len(tasks) == 24048 and doc["spec"] == core.cfg("level2")
             assert all(t["budgets"] == [4096, 8192] for t in tasks)
+            assert doc["identity"]["run_id"] == "level2-" + doc["weight_id"]
+            a.suite = "level1"
+            pilot = launch.external_student(a, "test")
+            first_level = launch.requests(pilot, compiled)
+            assert len(first_level) == 1480 and pilot["spec"] == core.cfg("level1")
+            assert pilot["identity"]["run_id"] == "level1-" + doc["weight_id"]
+            assert first_level == [
+                t for t in tasks if (t["id"], t["draw"]) in compiled[1]
+            ]
             a.g3_fixed = True
+            try:
+                launch.external_student(a, "test")
+            except ValueError as e:
+                assert "G3" in str(e)
+            else:
+                raise AssertionError("Level 1 cannot request G3")
+            a.suite = "level2"
             sample = launch.external_student(a, "test")
             assert sample["identity"]["run_id"] != doc["identity"]["run_id"]
             assert sample["weight_id"] == doc["weight_id"]
@@ -127,7 +143,7 @@ def main():
                 raise AssertionError("unbound Student")
             print(
                 method,
-                "24048 requests, 48096 views, corrupt receipt rejected",
+                "1480/24048 requests, G3 and corrupt receipt checks passed",
                 flush=True,
             )
 
