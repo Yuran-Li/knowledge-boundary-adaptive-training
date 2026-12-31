@@ -403,7 +403,10 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
     from ..baseline.protocol_guard import verify as verify_protocol
 
     root = args.store
-    prepare_attempt(args, ledger, args.platform)
+    independent = evaluation and getattr(args, "model_manifest", None) is not None
+    prepare_attempt(
+        args, ledger, args.platform, width=args.eval_gpus if independent else None
+    )
     context, base = admission_context(args, ledger, with_base=True)
     signature = digest(binding)
     folder = root / "preflight"
@@ -412,7 +415,7 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
         signature = digest([binding["weight_id"], binding["engine"], core.integrity()])
         context = digest(
             [
-                "evaluation-v1",
+                "independent-evaluation-v1" if independent else "evaluation-v1",
                 context,
                 signature,
                 args.eval_gpus,
@@ -423,6 +426,14 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
             ]
         )
     ticket = local(args.ledger, "model-" + context + ".json")
+    if independent:
+        from .dynamic import admit_student
+
+        verify_protocol(core.Q)
+        reused = admit_student(
+            args, binding, ledger.state["equipment"], folder, ticket, context, signature
+        )
+        return None, reused
     layer = args.isd_layer
     if not args.fresh_compile_cache and reusable(
         ticket,
@@ -752,6 +763,7 @@ def external_student(args, source):
             producer
             in (
                 source,
+                "ab668c3e9d962f58d61356a6a7e1404af0916993",
                 "3008252575d44e3c7e51344185ef755c2543571f",
                 "fd38dfb5bc89d191359afa6e3ee945136a540e2d",
                 "d623cdacaaf01001658aca0a5c046c4821901080",

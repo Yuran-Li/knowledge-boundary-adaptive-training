@@ -408,6 +408,122 @@ def admission(w):
         )
 
 
+def independent_devices(w):
+    """Only the chosen Student replicas may be probed, locked or admitted."""
+    from src.kbat.baseline import monitor
+    from src.kbat.common import commit
+
+    for n in range(1, 9):
+        with patch.dict(os.environ, CUDA_VISIBLE_DEVICES="7,6,5,4,3,2,1,0"):
+            assert dynamic.select_devices(n).split(",") == list("76543210")[:n]
+    for bad in ("", "4,4", "4,04", "4,", "4,5", "0,1,2,3,4,5,6,7,8"):
+        with patch.dict(os.environ, CUDA_VISIBLE_DEVICES=bad):
+            reject(dynamic.select_devices, 4 if bad == "4,5" else 1)
+
+    ids = list("4567")
+    args = NS(
+        store=w / "out",
+        ledger=w / "ledger",
+        eval_gpus=4,
+        execute=True,
+        fresh_compile_cache=False,
+        model_manifest=w / "model.json",
+    )
+    args.store.mkdir()
+    args.ledger.mkdir(mode=0o700)
+    ledger = ct.Ledger(w / "control")
+    ledger.state = {}
+    cfg = core.cfg(core.Q)
+    adapter = w / "student"
+    for name in (L.CONFIG, L.WEIGHT):
+        write(adapter / name, name)
+    files = {k: sha(adapter / k) for k in (L.CONFIG, L.WEIGHT)}
+    doc = dict(
+        identity=dict(source=commit(), runtime=dict(platform="lab")),
+        base=cfg["base"],
+        engine=cfg["eval"],
+        model=core.Q,
+        files=files,
+        weight_id=digest(dict(base=cfg["base"], adapter=files)),
+        adapter_path=str(adapter),
+        tokenizer="tok",
+        template="tpl",
+    )
+    busy = {"0", "1", "2", "3"}
+
+    def query(cmd, **kw):
+        assert cmd[0] == "nvidia-smi"
+        if "compute_cap" in " ".join(cmd):
+            assert "--id=4,5,6,7" in cmd
+            return "\n".join(
+                f"{i},gpu-{i},NVIDIA RTX 6000 Ada Generation,560.35.03,46068,8.9"
+                for i in ids
+            )
+        if "compute-apps" in " ".join(cmd):
+            return "\n".join(f"gpu-{i},100" for i in busy)
+        return "\n".join(f"{i},gpu-{i},0,46068,46068,0" for i in range(8))
+
+    def child(card, fn, device, path, fp, training):
+        assert card == device and card in ids and not training and path == adapter
+        os.environ["CUDA_VISIBLE_DEVICES"] = card
+        return NS(
+            receive=lambda: dict(
+                device=card,
+                adapter_sha=fp,
+                finite=True,
+                training=False,
+                max_seqs=32,
+                kv_tokens=32000,
+                window=cfg["eval"]["engine"]["maxlen"],
+            )
+        )
+
+    with patch.dict(
+        os.environ,
+        CUDA_VISIBLE_DEVICES="4,5,6,7",
+        KBAT_1024_MODEL=core.Q,
+        KBAT_DEVICE_LOCKS=str(w / "locks"),
+        NVIDIA_VISIBLE_DEVICES="all",
+        SLURM_JOB_GPUS="all",
+        SLURM_STEP_GPUS="all",
+    ), patch.object(subprocess, "check_output", side_effect=query), patch.object(
+        L, "admission_context", return_value=("fixture", "base")
+    ), patch.object(
+        L.execution, "prepare", side_effect=AssertionError("training gate")
+    ), patch.object(
+        dynamic, "Child", side_effect=child
+    ) as spawn, patch.object(
+        dynamic, "shutdown"
+    ) as stop, patch.object(
+        monitor, "Monitor"
+    ) as nv, patch.object(
+        time, "sleep"
+    ):
+        nv.return_value.__enter__.return_value.data = {
+            i: dict(uuid=f"gpu-{i}", min_free=5 * ct.GIB) for i in ids
+        }
+        reject(ct.hardware, "lab")  # Training still requires eight.
+        assert not L.admit_evaluation(args, ledger, doc)
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == "4,5,6,7"
+        assert [c.args[0] for c in spawn.call_args_list] == ids
+        assert stop.call_args.kwargs == dict(stop="release")
+        assert nv.call_args.args[-1] == ids
+        assert {f.stem for f in (w / "locks").glob("gpu-*.lock")} == {
+            "gpu-" + i for i in ids
+        }
+        assert L.admit_evaluation(args, ledger, doc) and spawn.call_count == 4
+        busy.add("6")
+        reject(L.admit_evaluation, args, ledger, doc)
+        busy.remove("6")
+        (ticket,) = args.ledger.glob("model-*.json")
+        record = read(ticket)
+        del record["body"]["engines"]["6"]
+        record["sha"] = digest(record["body"])
+        write(ticket, record)
+        reject(L.admit_evaluation, args, ledger, doc)
+    print("PASS selected GPU inventory, locks, Student gate, reuse and drift")
+
+
 def capacity(w):
     a, b = w / "train", w / "mirror"
     a.mkdir()
@@ -644,6 +760,7 @@ if __name__ == "__main__":
     assert __debug__ and os.environ["CUDA_VISIBLE_DEVICES"] == ""
     for fn in (
         admission,
+        independent_devices,
         stress_release,
         schedulers,
         requests,

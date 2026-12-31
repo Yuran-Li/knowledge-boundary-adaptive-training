@@ -234,11 +234,11 @@ class Child:
         return r[4]
 
 
-def shutdown(children):
+def shutdown(children, *, stop=None):
     failed = []
     for c in children:
         try:
-            c.pipe.send(None)
+            c.pipe.send(stop)
         except (BrokenPipeError, EOFError, ConnectionError):
             pass
         c.pipe.close()

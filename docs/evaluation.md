@@ -16,7 +16,9 @@ Lab 上可直接指定已签收的统一候选轮末清单 `ckpt/模型/方法/�
 ./kbatctl candidate plan --suite level2 --model-manifest "$MODEL"
 ```
 
-以上计划只读。获准运行后，按实际平台设置 `PLATFORM`，使用已分配的八张可见设备，`--eval-gpus` 选择其中 1–8 张。为每个模型准备独立的本地空输出目录、备份目录和可同盘的私有本地状态目录（权限 0700，可跨实验共享），均用绝对路径，禁止与训练目录重叠。显式设置实例、代次和超时秒数。以下示例测 Level 2，测 Level 1 时将套件改为 `level1`。
+以上计划只读。独立测评在 `CUDA_VISIBLE_DEVICES` 中列出 1–8 个已分配的 GPU 编号，`--eval-gpus N` 使用列表前 N 张卡预检和推理，默认一张。例如 `CUDA_VISIBLE_DEVICES=4,5,6,7` 配合 `--eval-gpus 4` 只使用 4–7 号卡。每卡最多并发 32 个请求。训练及原训练目录的交接测评仍要求八卡。
+
+获准运行后，按实际平台设置 `PLATFORM`。为每个模型准备独立的本地空输出目录、备份目录和可同盘的私有本地状态目录（权限 0700，可跨实验共享），均用绝对路径，禁止与训练目录重叠。显式设置实例、代次和超时秒数。以下示例测 Level 2，测 Level 1 时将套件改为 `level1`。
 
 ```bash
 ./kbatctl candidate eval --suite level2 --model-manifest "$MODEL" \

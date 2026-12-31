@@ -3,7 +3,7 @@
 import fcntl, os, secrets, shutil, warnings
 from contextlib import contextmanager
 from ..common import check, read, digest, local, sha
-from .state import publish, sync
+from .state import publish
 from .epochs import total
 from .replica import local_volume, published_paths, intact
 from . import telemetry as tm
@@ -362,14 +362,21 @@ def ownership(args, ident, head):
         yield ledger
 
 
-def hardware(platform):
+def hardware(platform, width=None):
     """Only called immediately before a requested device operation."""
     import subprocess
 
     ids = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
+    check(
+        len(ids) == len(set(ids)) == (8 if width is None else width)
+        and 1 <= len(ids) <= 8
+        and all(i.isascii() and i.isdigit() for i in ids),
+        "device assignment does not match requested width",
+    )
     rows = subprocess.check_output(
         [
             "nvidia-smi",
+            *(["--id=" + ",".join(ids)] if width is not None else []),
             "--query-gpu=index,uuid,name,driver_version,memory.total,compute_cap",
             "--format=csv,noheader,nounits",
         ],
@@ -394,16 +401,16 @@ def hardware(platform):
             )
             info[i] = [uuid, name, driver, total, cc]
     check(
-        len(set(ids)) == len(info) == len({v[0] for v in info.values()}) == 8
+        len(info) == len({v[0] for v in info.values()}) == len(ids)
         and len({tuple(v[1:3]) for v in info.values()}) == 1,
         "mixed device inventory",
     )
     return [info[i] for i in ids]
 
 
-def prepare_attempt(args, ledger, platform):
+def prepare_attempt(args, ledger, platform, *, width=None):
     """Keep compiler state private to this run. Never delete or auto-retry a failed job."""
-    env = hardware(platform)
+    env = hardware(platform, width)
     prior = ledger.state.get("equipment")
     check(
         prior is None or prior == env,

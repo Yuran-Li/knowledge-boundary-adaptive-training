@@ -131,7 +131,13 @@ def main():
             p.add_argument("--platform", choices=("lab", "vast"), default="lab")
             p.add_argument("--backup", type=Path, required=True)
             p.add_argument("--through-slots", type=int)
-            p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
+            p.add_argument(
+                "--eval-gpus",
+                type=int,
+                choices=range(1, 9),
+                default=1,
+                help="use the first N assigned GPUs, including independent Student preflight",
+            )
         if action == "train":
             p.add_argument("--work-root", type=Path)
             p.add_argument(
@@ -261,13 +267,17 @@ def main():
             a.backup, a.store, previous_if_corrupt=a.previous_if_corrupt, point=a.point
         )
     else:
-        ids = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")
-        check(
-            a.execute
-            and len(ids) == len(set(ids)) == 8
-            and all(s.isdigit() for s in ids),
-            "eight explicitly assigned GPUs",
-        )
+        check(a.execute, "explicit execution required")
+        if a.action == "eval" and a.model_manifest:
+            from src.kbat.unified.dynamic import select_devices
+
+            os.environ["CUDA_VISIBLE_DEVICES"] = select_devices(a.eval_gpus)
+        else:
+            ids = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")
+            check(
+                len(ids) == len(set(ids)) == 8 and all(s.isdigit() for s in ids),
+                "eight explicitly assigned GPUs",
+            )
         result = (
             launch.train(a, source)
             if a.action == "train"
