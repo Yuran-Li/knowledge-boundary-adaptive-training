@@ -240,7 +240,10 @@ class Data:
 
 
 class Engine(legacy.ZeroTrainer):
-    def __init__(self, data, net, store, *, fault=None):
+    def __init__(self, data, net, store, *, fault=None, team=None):
+        if team is not None:
+            check(team.net is net and team.ready and fault is None, "replica ownership")
+            self.team = team
         self.spec = parse(data.spec)
         self.probe_engine = getattr(data, "probe_engine", "reference")
         backend(self.probe_engine)
@@ -263,6 +266,10 @@ class Engine(legacy.ZeroTrainer):
                 "B0 identity",
             )
         super().__init__(data, net, store, fault=fault)
+        if team is not None:
+            self.ident.update(
+                logical_ranks=4, num_gpus=team.count, placement="length-minimax-v1"
+            )
         self.ident.update(
             term_cap=self.spec["term_cap"],
             policy=dig(self.spec),
@@ -294,6 +301,10 @@ class Engine(legacy.ZeroTrainer):
             "policy mismatch",
         )
         ans = f4.bind(legacy.ZeroTrainer.batch, backward=dispatch)(self, previous)
+        team = getattr(self, "team", None)
+        if team is not None:
+            triggered.update(team.triggered)
+            cand.update(team.candidates)
         h = self.state.history[-1]
         h.update(
             triggered_questions=len(triggered),

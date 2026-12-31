@@ -260,39 +260,50 @@ class ZeroTrainer(Trainer):
         if not self.synthetic:
             torch.cuda.reset_peak_memory_stats()
         start = time.monotonic()
-        try:
-            for rank, group in enumerate(parts):
-                net.zero_grad(set_to_none=True)
-                rng.set_rng_state(s.streams[rank])
-                for j, r in enumerate(group):
+        team = getattr(self, "team", None)
+        if team is not None:
+            grads, s.streams, records = team.compute(self, parts, n)
+            for result in records:
+                report.update(result)
+        else:
+            try:
+                for rank, group in enumerate(parts):
+                    net.zero_grad(set_to_none=True)
+                    rng.set_rng_state(s.streams[rank])
+                    for j, r in enumerate(group):
+                        check(
+                            r["arm"] == self.data.arm and r["N"] == sum(r["mask"]) > 0,
+                            "assignment",
+                        )
+                        result = backward(
+                            net,
+                            r,
+                            self.cfg["logits_chunk"],
+                            fault=self.fault == (n, rank, j),
+                        )
+                        report.update(result)
+                    s.streams[rank] = rng.get_rng_state()
                     check(
-                        r["arm"] == self.data.arm and r["N"] == sum(r["mask"]) > 0,
-                        "assignment",
+                        versions == [p._version for p in net.parameters()]
+                        and all(p.grad is not None for p in self.ps),
+                        "theta_pre",
                     )
-                    result = backward(
-                        net,
-                        r,
-                        self.cfg["logits_chunk"],
-                        fault=self.fault == (n, rank, j),
-                    )
-                    report.update(result)
-                s.streams[rank] = rng.get_rng_state()
-                check(
-                    versions == [p._version for p in net.parameters()]
-                    and all(p.grad is not None for p in self.ps),
-                    "theta_pre",
-                )
-                grads.append(flat([p.grad for p in self.ps]).cpu())
-        finally:
-            rng.set_rng_state(saved)
+                    grads.append(flat([p.grad for p in self.ps]).cpu())
+            finally:
+                rng.set_rng_state(saved)
         net.zero_grad(set_to_none=True)
+        reduction = time.monotonic()
         aggregate(grads, self.ps)
+        if team is not None:
+            team.reduced(reduction)
         norm = float(
             torch.nn.utils.clip_grad_norm_(
                 self.ps, self.cfg["clip_norm"], error_if_nonfinite=True
             )
         )
         Update.step_optimizer(self, batch, clock)
+        if team is not None:
+            team.install(self.ps, s.version)
         check(
             all(p.grad is None and p._version == v for p, v in self.frozen), "B0 drift"
         )
