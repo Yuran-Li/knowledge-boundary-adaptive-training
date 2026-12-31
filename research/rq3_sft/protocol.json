@@ -1,0 +1,16 @@
+{
+  "method": "rq3_expert_sft_v1",
+  "zero_runtime": "c243e1ce19d02b0b349d98a809baf1b5fb1162dde4ed4a432db59161392cbee9",
+  "objective": "mean over all expert tokens in the global pair including im_end",
+  "arms": {
+    "SFT": {"theta": 0.0, "tau": 0.5},
+    "ALS-SFT": {"theta": 0.005, "tau": 0.5}
+  },
+  "target": "F0 solution verbatim + im_end",
+  "eos": 151645,
+  "examples": 184,
+  "target_digest": "85c829bdfc557f842d374ce6abbf47bcfdee906fb1a36dde1d3df75fdb5cd2bb",
+  "order_digest": "8dbd51ca91ea4a34150e1fa525bcf857a007c1085ad0963a268cdd99de5175f3",
+  "targets": 117647,
+  "source": "ICML 2026 Zhou et al. Eq. 11, Appendix C Eqs. 29-32; differentiate through soft targets"
+}
