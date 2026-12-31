@@ -418,6 +418,7 @@ def after_commit(log, target, point):
 def reader_access(target, ident, scope, files):
     """Expose only published files in the dedicated chroot. No write ACL, no default inheritance."""
     import pwd, struct, stat
+    from .training_logs import allowed
 
     check(scope and r.config(ident).get("sftp_reader") == "kbatpull", "reader scope")
     run = j.name(ident["run_id"])
@@ -431,7 +432,8 @@ def reader_access(target, ident, scope, files):
     paths = dict.fromkeys([target.parent, target])
     for name in files:
         check(
-            name == "index.json" or replica.transferable(name), "not public to reader"
+            name == "index.json" or replica.transferable(name) or allowed(name),
+            "not public to reader",
         )
         p = j.file(local(target, name))
         paths.update(

@@ -92,6 +92,26 @@ class Window(unittest.TestCase):
             puller.pull(self.c, self.d, force=True)
         return doc["point"]
 
+    def test_log_sideband_does_not_retransfer_a_checkpoint(self):
+        from research import training_logs, views
+        self.start(mode="full", width=8)
+        self.ident["runtime"]["training_logs"] = 1
+        self.ident["runtime_identity"] = digest(self.ident["runtime"])
+        with patch.object(views, "init"), patch.dict(os.environ, KBAT_ARTIFACTS_ROOT=str(self.base / "assets")):
+            key = self.advance(lab=True)
+            self.assertEqual(j.pointer(self.d), key)
+            log = self.base / "train.log"
+            event = dict(start_ns=1, identity=self.ident, scope=self.scope)
+            for value in [b"first", b"first plus", b"first plus"]:
+                log.write_bytes(value)
+                training_logs.publish(self.target, self.c["identity"], {"train.log":log},event)
+                out = puller.pull(self.c,self.d)
+                self.assertEqual(j.pointer(self.d), key)
+                self.assertEqual(out["tensor_bytes"],0)
+                self.assertEqual(out["training_archive"],"PENDING")
+                self.assertEqual((self.d / "training-logs/files/train.log").read_bytes(),value)
+            self.assertEqual(out["log_sync"]["payload"],0)
+
     def test_rolling(self):
         self.start(local_only=True)
         for i in range(4):

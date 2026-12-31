@@ -485,7 +485,12 @@ def main():
     n = m["batch"]
     i = m["identity"]
     done = n == i["total"]
+    details = {}
+    if op == "verify" and a.config and "log/streams-0.txt" in files:
+        from research.training_logs import verify_local
+        details["training_archive"] = verify_local(c, d, k)
     return dict(
+        **details,
         point=k,
         review_fallback=bool(fallback),
         verified=True,

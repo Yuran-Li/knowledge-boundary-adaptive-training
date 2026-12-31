@@ -349,6 +349,7 @@ def pull(c, d, s, t, force, probe):
     s.update(
         observed_at=time.time(),
         observed=m["generation"],
+        training_logs=bool(m["identity"].get("runtime", {}).get("training_logs")),
         head=key,
         phase=doc["phase"],
         last_error=None,
@@ -431,7 +432,12 @@ def _recover(c, d, args):
     if args.action == "restore" and args.write:
         check(args.dest, "fresh destination required")
         replica.install(d, j.direct(args.dest), doc, objects=True)
+    details = {}
+    if args.action == "verify" and doc["manifest"]["identity"]["runtime"].get("training_logs"):
+        from .training_logs import verify_local
+        details["training_archive"] = verify_local(c, d, key)
     return dict(
+        **details,
         verified=True,
         point=key,
         phase=doc["phase"],

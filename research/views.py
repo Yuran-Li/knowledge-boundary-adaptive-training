@@ -50,13 +50,17 @@ def init(repo, assets):
             path.symlink_to(target, target_is_directory=True)
 
 
-def native(vault, key):
+def native(vault, key, *, training=False):
     check(j.pointer(vault) == j.h(key), "use the trusted VERIFIED point")
     files = {}
     top = j.loadpoint(vault, key)
     identity = top["identity"]
     check(
-        top["phase"] == "archived"
+        (
+            top["phase"] == "archived"
+            or training
+            and top["phase"] in ("trained", "evaluation")
+        )
         and identity["scope"] == "formal"
         and not top["inflight"],
         "formal archive only",
@@ -64,7 +68,9 @@ def native(vault, key):
     for k in j.chain(vault, key):
         m = j.loadpoint(vault, k)
         check(m["identity"] == identity, "mixed archive identity")
-        files.update(m["files"])
+        files.update(
+            {k: v for k, v in m["files"].items() if j.needed(identity, k, top["batch"])}
+        )
     return identity, files
 
 
@@ -76,7 +82,7 @@ def mapping(vault, files):
         yield k, p, h, size
 
 
-def expose(assets, vault, key, label):
+def expose(assets, vault, key, label, *, automatic=False):
     j.h(key)
     assets, vault = map(j.direct, (assets, vault))
     check(
@@ -96,7 +102,11 @@ def expose(assets, vault, key, label):
             doc,
             key,
         )
-        check(doc["phase"] == "archived", "incomplete archive")
+        phase = doc["phase"]
+        check(
+            phase == "archived" or automatic and phase == "trained",
+            "incomplete archive",
+        )
         run, method, model = i["run_id"], i["method"], "qwen3-4b"
         files = {k: [h, doc["sizes"][h]] for k, h in doc["files"].items()}
 
@@ -113,12 +123,16 @@ def expose(assets, vault, key, label):
         final = epochs.model_dir(end) + "/"
         state = f"step-{end:03}/state.pt"
     else:
-        i, files = native(vault, key)
+        i, files = native(vault, key, training=automatic)
+        phase = j.loadpoint(vault, key)["phase"]
         run, method, model = i["run"], i["method"], i["model"]
         rows = mapping(vault, files)
         final = "train/final/"
         state = f"train/state-{i['total']:03}.pt"
-    rel = Path(j.name(model), j.name(method), j.name(label) + "-" + j.name(run))
+    if automatic:
+        rel = relative(i, doc["scope"] if "run_id" in i else i)
+    else:
+        rel = Path(j.name(model), j.name(method), j.name(label) + "-" + j.name(run))
     links = {}
     out = io.StringIO()
     answers = io.StringIO()
@@ -154,6 +168,8 @@ def expose(assets, vault, key, label):
                 / f"epoch-{step//epochs.BATCHES:03}"
                 / parts[-1]
             ] = p
+        if automatic and k.startswith("step-") and k.endswith("/commit.json"):
+            links[assets / "views/results" / rel / "updates" / (parts[0] + ".json")] = p
         if k.startswith(("train/step-", "diagnostics-")):
             links[assets / "views/logs" / rel / "loss" / Path(k).name] = p
         if (
@@ -190,14 +206,33 @@ def expose(assets, vault, key, label):
     # The CSV maps individual responses without tens of thousands of symlinks.
     index = assets / "views/results" / rel / "objects.csv"
     info = assets / "views/logs" / rel / "identity.json"
+    if automatic and phase == "archived":
+        index = index.with_name("objects-archived.csv")
+        info = info.with_name("identity-archived.json")
     records = {
         index: out.getvalue().encode(),
         index.with_name("answers.csv"): answers.getvalue().encode(),
         info: j.encode(dict(point=key, identity=i, archive=str(vault))),
     }
+    if automatic and "run_id" in i:
+        # Reuse the verified CPU checkpoint, never instantiate a model.
+        import torch
+
+        pkt = torch.load(
+            j.file(j.obj(vault, files[state][0])),
+            weights_only=True,
+            mmap=True,
+            map_location="cpu",
+        )
+        check(
+            pkt["identity"] == i and len(pkt["history"]) == end,
+            "wrong training history",
+        )
+        records[info.with_name("history.json")] = j.encode(pkt["history"])
     for cat in ("ckpt", "logs", "results"):
         target = assets / "views" / cat / rel
-        links[target.parent / label] = target
+        if not automatic:
+            links[target.parent / label] = target
     for path, source in links.items():
         j.direct(path.parent)
         check(
@@ -222,6 +257,37 @@ def expose(assets, vault, key, label):
         if not path.exists():
             with path.open("xb") as f:
                 f.write(data)
+    return rel
+
+
+def relative(ident, scope):
+    return Path(
+        j.name(ident.get("model", "qwen3-4b")),
+        j.name(ident["method"]),
+        j.name(ident.get("run_id") or ident["run"]),
+        j.name(scope["instance"]),
+        j.name(scope["generation"]),
+    )
+
+
+def live(assets, vault, ident, scope, logs):
+    """Generation-specific links. Never replace an existing user entry."""
+    rel = relative(ident, scope)
+    for section in ("ckpt", "logs", "results"):
+        target = j.mkdir(assets / "views" / section / rel)
+        names = {"VERIFIED": vault / "VERIFIED"}
+        if section == "logs":
+            names["training"] = logs
+            if logs.name == "files" and logs.parent == vault / "training-logs":
+                names["training-index.json"] = logs.parent / "index.json"
+        if section == "results":
+            names["backup-status.json"] = vault / "status"
+        for name, src in names.items():
+            src = j.direct(src)
+            dst = target / name
+            if not os.path.lexists(dst):
+                dst.symlink_to(src)
+            check(dst.is_symlink() and os.readlink(dst) == str(src), "view conflict")
     return rel
 
 

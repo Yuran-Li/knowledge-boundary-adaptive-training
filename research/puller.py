@@ -223,6 +223,22 @@ def status(d, c=None, *, checked=None):
         a.append("NEW_UNVERIFIED_30M")
     if c and "receipt" in c and key and s.get("receipt_head") != key:
         a.append("RECEIPT_PENDING")
+    if s.get("training_logs"):
+        record = d / "training-logs" / "progress.json"
+        report = j.get(record) if record.exists() else {}
+        ready = (
+            key
+            and report.get("point") == key
+            and report.get("state") == "TRAINING_VERIFIED"
+        )
+        s["training_archive"] = "TRAINING_VERIFIED" if ready else "PENDING"
+        s["log_sync"] = report
+        if report.get("error") or (
+            m and m["phase"] in ("trained", "archived") and not ready
+        ):
+            a.append("TRAINING_LOGS_PENDING")
+        if report.get("view_error"):
+            a.append("NAVIGATION_CONFLICT")
     if heart:
         if now - heart["at"] > 150 and heart["state"] != "STOPPED":
             a.append("STALE_DAEMON")
@@ -351,6 +367,35 @@ def transfer(c, d, s, t, wanted, kinds, rebuilds, known, sources=None):
 
 
 def pull(c, d, force=False, probe=False):
+    try:
+        result = _pull(c, d, force, probe)
+    except Exception:
+        # A failure before the first commit can still leave diagnostic logs.
+        # Keep the original error and never manufacture a recovery receipt.
+        if not probe and not j.pointer(d):
+            from . import training_logs
+            with contextlib.suppress(Exception), j.locked(d / "log-sync.lock"):
+                training_logs.receive(c, d)
+        raise
+    if probe or not result.get("training_logs") or not result.get("point"):
+        return result
+    from . import training_logs
+
+    with j.locked(d / "log-sync.lock"):
+        key = j.pointer(d)
+        try:
+            report = training_logs.sync(c, d, key)
+        except Exception as exc:
+            report = dict(
+                state="PENDING", at=time.time(), point=key, error=str(exc)[:240]
+            )
+        j.put(d / "training-logs" / "progress.json", report)
+        return status(
+            d, c, checked=key if "ARCHIVE_DAMAGED" not in result["alerts"] else None
+        )
+
+
+def _pull(c, d, force=False, probe=False):
     with j.locked(d / "pull.lock"):
         t = time.time()
         s = j.get(d / "status") if (d / "status").exists() else {"first_seen": t}
@@ -389,6 +434,8 @@ def pull(c, d, force=False, probe=False):
             s.update(
                 observed_at=time.time(),
                 observed=m["batch"],
+                training_logs=s.get("training_logs", False)
+                or "log/streams-0.txt" in m["files"],
                 head=key,
                 phase=m["phase"],
                 last_error=None,

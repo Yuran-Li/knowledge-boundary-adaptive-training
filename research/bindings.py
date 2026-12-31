@@ -3,7 +3,7 @@
 import hashlib, json
 from pathlib import Path
 
-OPERATIONS = "3e144df0bbd70055090d7fc188d1fc056a5aa3d9d444a1bda0e70e6f041fb31d"
+OPERATIONS = "33dd16b53ba8e310d786f9d96e8a8caf982fd2f5d05f08101d193cf5f44cc8ba"
 RUNTIME = "312e9b21ad3e333d9354f8ab9e61510ea8ac3adab266d44fa847ba98fe4c7281"
 CONTINUITY = "c689120bbebc0d60ebcb510dd70bdcee96f39b592a793f19d4bad9ff6f848adb"
 PIN_LOCK = "ba07cdb27d566299357d4546386cdec0800782646bd9f05e838bb5698b9c2834"
@@ -62,12 +62,14 @@ def check_files(root):
     changed = {
         "kbatctl",
         "research/continuity.py",
+        "research/bridge.py",
         "research/puller.py",
         "research/journal.py",
         "research/split.py",
     }
     added = {
         "research/monitor.py",
+        "research/training_logs.py",
         "research/unified_archive.py",
         "research/views.py",
         "research/checkpoints.py",

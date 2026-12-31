@@ -49,6 +49,9 @@ def profile(args):
         pipeline=args.pipeline,
         placement=args.placement,
     )
+    if getattr(args, "scope", None):
+        # A scoped plan and its train command must agree even without --telemetry.
+        rt.update(training_logs=1, telemetry=True)
     if getattr(args, "epochs", 1) != 1:
         rt["epochs"] = args.epochs
     if getattr(args, "hybrid", False):
@@ -580,7 +583,9 @@ def train(args, source):
         )
         for claim in root.glob("online/*/*.claim"):
             check(claim.with_suffix(".json").is_file(), "unknown inflight generation")
-        tm.enable(root / "telemetry" if args.telemetry else None)
+        tm.enable(
+            root / "telemetry" if spec["identity"]["runtime"]["telemetry"] else None
+        )
         with Journal(root, spec["identity"]) as log:
             verifier = Device(args, [], args.isd_layer, profile(args))
             if spec["identity"]["backend_identity"] == "unified_cuda/1" and args.resume:
@@ -612,7 +617,12 @@ def train(args, source):
 
                 intact(args.backup, prior["files"])
                 intact(root, prior["files"])
-            with ownership(args, spec["identity"], log.parent) as ledger:
+            from research.training_logs import register
+
+            with (
+                ownership(args, spec["identity"], log.parent) as ledger,
+                register(args, spec),
+            ):
                 if args.resume:
                     done = resume_prefix(args, spec, log, pkt, ledger)
                     if done:

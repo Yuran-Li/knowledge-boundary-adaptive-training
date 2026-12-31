@@ -427,3 +427,22 @@ verify 核验现有恢复点。finalize 强制同步并核验最后发布点，�
 - 网络慢、Lab 离线、积压 8 或 16 批、SSH 短断、单次失败和过期监控心跳只增加丢失风险。真实事务错误、写盘失败、校验损坏、并发写者、未知生成、设备或评分失败、LoRA ACK 缺失、授权暂停、明确停止或监督超时可阻断启动、推进或恢复。旧正式部署入口仍受原策略约束，统一候选不依赖 Lab 在线。Stage 1 设备验收有自己的超时规则，不用于日常训练观察。
 - 云端实例闲置、等待同步、暂停后保留实例，以及磁盘、快照、网络流量、跨机复制、真实预检、训练与评估都可能产生费用。暂停训练不会自动释放租用资源。只读监控不会申请新实例或开启 GPU 工作。
 - 复核用 `CUDA_VISIBLE_DEVICES='' python -IB tests/server_operations.py`，仅在隔离的干净检出与核准 CPU 环境运行。测试使用本地临时目录和模拟断线。没有验证真实 SSH、SFTP 权限、云端容量、GPU 或真实六基准归档。
+
+
+## 日志与训练归档
+
+使用现有 Lab 只读拉取配置和标准训练入口。所有方法、Epoch 和拓扑共用这一流程。带实例及代次的统一训练计划和执行默认启用已有 telemetry，原 `--telemetry` 写法仍有效。原正式入口归档 console、已有监控采样和 journal 中的训练记录。旧版训练及拉取器继续使用原快照，不要中途更新。
+
+在 Lab 的主仓库执行以下命令。每个代次只启动一次已有拉取器，`C` 指向该代的私有 pull.json。
+
+```bash
+./kbatctl backup start --config "$C"
+./kbatctl backup status --config "$C"
+# 训练结束后可以离线复核已签收的最新恢复点和日志
+./kbatctl backup verify --config "$C"
+```
+
+- 训练 supervisor 在本地对 train.log、原始事件和 NVML 文件分块。使用示例中的专属日志路径及追加重定向。支持数字后缀轮转，轮转文件须保留至被采集。截短或更换文件时保留旧流并在 `training/rotations/` 记录新流。两次采集之间已被外部删除的字节无法补回。
+- 原 SFTP 读账号只增加同代 `training-logs/index.json` 和对应 SHA-256 分块的读权限。拉取器在 checkpoint 签收之后单独同步日志，断网后从已收分片继续。日志不计入 checkpoint 保留策略，不触发权重重传或自动暂停。缺失或损坏时核对 `log_sync.error`、训练端 stderr 和只读目录权限，保留源文件及分片，恢复连接后由原拉取器追赶。
+- 打开 `logs/模型/方法/RunID/实例/代次/`。统一训练的 `training-index.json` 记录配置、种子、源码、各次启动及退出状态。`training/telemetry/` 按 step 和 stage 查看 generation、scoring_wait、batch、lora_sync、export、optimizer 及 gpu 等实际事件。时段可能重叠。暂停或换代后保留各代原始记录。查看 `history.json` 中的逐批损失和裁剪，以及同路径 `results` 下的 graded、updates、answers.csv 和对象索引。原正式入口按实际产生的文件提供 timing、step、plan 和采样。
+- `training_archive=TRAINING_VERIFIED` 仅表示该训练点和日志核验完整。统一入口在未外评时保持 `phase=trained`、`terminal=ARCHIVE_PENDING`。后续外评单独授权，最终 `archived` 才能签发完整归档终态并按原规则退出。若有 `NAVIGATION_CONFLICT`，检查 Lab 忽略入口是否被其他目录占用，不覆盖用户文件。入口只用于浏览，恢复始终使用原始 vault 及正式命令。

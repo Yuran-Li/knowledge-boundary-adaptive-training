@@ -122,3 +122,5 @@ Lab 服务器 brandon 的工作区根为 `/data/yuranli/LLM/2026.11/`。按需�
 - Lab 用 kbat-main、kbat-dev、kbat-artifacts 三个入口。历史 kbat-runs 等原位保留。Vast 沿用部署根下的 runs、dev、validation、backup、logs、tmp。实验按 Run ID、恢复代及 attempt 隔离，重试不复制模型或环境。测试只回收自己创建的临时文件，保留失败证据。
 - 新实验提供 ckpt、results、logs 本地导航。它们是忽略的只读用途入口，不能用作授权或写入路径。实验标签包括模型、方法、规模、预算、种子和 Run 身份。
 - 每批提交与长期保留分开。滚动策略经独立验证并由负责人启用后，日常优先 rolling。需要完整轨迹时显式选 full。旧实验沿用原协议，禁止追溯淘汰。备份策略和回收授权分别确认。
+
+- 正式训练只要启用 Lab 备份，就默认由原 supervisor 和拉取器增量归档训练日志、telemetry 和已有 GPU 采样，并在 Lab 主仓库建立三类导航。不要求用户额外指定开关，不另开日志服务。收尾时分别核实训练点、`training_archive` 和外评归档终态。未外评的 `trained` 不能写成 `archived`，不得仅为获得终态启动外评。保持运行中快照、备份配置和已有签收不变。

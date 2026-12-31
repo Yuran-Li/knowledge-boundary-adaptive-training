@@ -37,6 +37,10 @@ CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 ./kbatctl candidate train \
 
 默认工作区为 `/workspace/k/runs/$RUN/$GEN/train`，本地镜像为 `/workspace/k/backup/runs/$RUN/$GEN`。需要 Lab 自动签收时按[Hybrid 与滚动备份](SERVER_OPERATIONS.md#hybrid-与滚动备份)生成私有配置并启动 Lab 拉取器，镜像改用既有 SFTP 只读区。默认 full 不清理。相同运行恢复时须复用原账本、目录和策略。
 
+所有采用标准 Lab 备份的正式实验默认增量归档训练日志。按原流程启动一次 `./kbatctl backup start --config "$C"` 即可，无需单独同步日志或再开服务。请在 Lab 主仓库用 `./kbatctl backup status --config "$C"` 查看 `training_archive`。训练交接和日志独立核验成功后显示 `TRAINING_VERIFIED`。尚未外评的运行仍为 `trained`，不会自动启动外评。
+
+三个入口的相对路径相同，例如 `qwen3-4b/grpo/$RUN/$INSTANCE/$GEN/`。训练完成后，`ckpt` 下查看各轮及最终 Student、`final/state.pt`，`results` 下查看 `answers.csv`、逐批判分及提交记录，`logs` 下查看 `training/train.log`、`training/telemetry/` 和统一入口的 `history.json`。详见[日志与训练归档](SERVER_OPERATIONS.md#日志与训练归档)。
+
 Hybrid 在相同八卡间切换生成和训练，依赖 vLLM 0.8.4 V1 的 KV 显存管理接口。训练分片和生成顺序会影响随机流及采样轨迹。续训必须保持原源码、拓扑与调度。八卡短测覆盖 M1 连续训练和恢复、I-SDPO-KBAT 封存首批更新，尚未验证 64 批稳定性或 I 系列后续在线批次。
 
 **原静态候选**　正式后端和原有锁不变。独立 [scientific.py](scripts/scientific.py) 可预览五法身份，并对两版 I-SDPO 执行一个合成 CPU 批次。候选未接入正式调度、旧检查点或 GPU。命令及前提见[运行手册](docs/OPERATIONS_GUIDE.md)。
@@ -61,7 +65,7 @@ Lab 的 `qwen3-4b` 支持五法，`gemma3-4b-it` 支持前三法。Vast 配置�
 
 ## 科研资产入口
 
-Lab 使用同级的 `kbat-main`、`kbat-dev`、`kbat-artifacts`。在稳定检出执行 `./kbatctl views --init` 后，通过 `ckpt/`、`results/`、`logs/` 访问已登记归档。映射和数据留在 Git 外。阅读[目录与归档视图](SERVER_OPERATIONS.md#目录与归档视图)及[checkpoint 策略](SERVER_OPERATIONS.md#统一候选的-checkpoint-保留策略)。新候选可显式选择 rolling、milestone 或 full。旧任务保留原有恢复与审计要求，不自动清理。
+Lab 使用同级的 `kbat-main`、`kbat-dev`、`kbat-artifacts`。启用 Lab 备份后，拉取器自动初始化 `ckpt/`、`results/`、`logs/`。旧归档可用 `./kbatctl views --init` 初始化入口。映射和数据留在 Git 外。阅读[目录与归档视图](SERVER_OPERATIONS.md#目录与归档视图)及[checkpoint 策略](SERVER_OPERATIONS.md#统一候选的-checkpoint-保留策略)。新候选可显式选择 rolling、milestone 或 full。旧任务保留原有恢复与审计要求，不自动清理。
 
 ## 从哪里启动，如何知道实际用了什么
 

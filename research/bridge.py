@@ -279,7 +279,7 @@ def seal(a, final=False):
     if last["environment"] != env:
         raise ValueError("changed observation within one attempt")
     log = export / "log-cursor"
-    cur = j.get(log) if log.exists() else {"at": 0, "offset": 0}
+    cur = j.get(log) if log.exists() else {"at": 0}
     trained = (d / "complete.json").exists() and n == 64
     if (
         not final
@@ -295,24 +295,11 @@ def seal(a, final=False):
             t = d / f"timing-{b:03}.json"
             if t.exists():
                 more["train/" + t.name] = t
-        console = a / "console.log"
-        offset = cur["offset"]
-        if console.exists():
-            with console.open("rb") as f:
-                f.seek(offset)
-                boundary = console.stat().st_size
-                while offset < boundary:
-                    data = f.read(min(8 << 20, boundary - offset))
-                    check(data, "log truncated")
-                    length = len(data) if final else data.rfind(b"\n") + 1
-                    if not length:
-                        break
-                    seg = tmp / f"part-{offset}"
-                    seg.write_bytes(data[:length])
-                    more[f"log/console-{offset}.txt"] = seg
-                    offset += length
-                    if not final:
-                        break
+        # The writer now exports the console via the same rotating stream
+        # as the unified CLI. Older chains retain their original log segments.
+        marker = tmp / "streams"
+        j.put(marker, dict(format="kbat.training-logs/1", run=i["run"]))
+        more["log/streams-0.txt"] = marker
         phase = "paused" if (a / "paused.json").exists() else "exit" if final else "log"
         if trained:
             other, unknown = report_files(d, x, o, a, tmp)
@@ -343,7 +330,7 @@ def seal(a, final=False):
                 phase,
                 pending,
             )
-        j.put(log, dict(at=time.time(), offset=offset))
+        j.put(log, dict(at=time.time()))
     return prev
 
 
@@ -351,6 +338,8 @@ def watch(a):
     import signal
 
     stopping = []
+    started = time.time_ns()
+    next_logs = 0
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
     while True:
         done = bool(stopping) or (a / "close-export").exists()
@@ -369,6 +358,14 @@ def watch(a):
             )
             if done:
                 raise
+        if done or time.monotonic() >= next_logs:
+            from .training_logs import native_snapshot
+
+            try:
+                native_snapshot(a, started, done)
+            except Exception as exc:
+                j.put(a / "log-error.json", dict(error=str(exc), at=time.time()))
+            next_logs = time.monotonic() + 60
         if done:
             return
         time.sleep(5)

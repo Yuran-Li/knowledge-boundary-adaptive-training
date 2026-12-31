@@ -18,7 +18,7 @@ def start(seconds):
     )
 
 
-def supervise(entry, seconds):
+def supervise(entry, seconds, ticket=None):
     # Reuse the portable supervisor's pidfd/descendant checks in this dedicated parent.
     original = sys.path[:]
     try:
@@ -43,9 +43,22 @@ def supervise(entry, seconds):
     if not pid:
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, signal.SIG_DFL)
+        if ticket is not None:
+            ticket = os.dup(ticket)
+            os.set_inheritable(ticket, True)
+            os.environ["KBAT_LOG_TICKET"] = str(ticket)
         os.setsid()
         entry()
         raise SystemExit(0)
+    if ticket is not None:
+        import threading
+        from research import training_logs
+
+        done = threading.Event()
+        writer = threading.Thread(
+            target=training_logs.observe, args=(ticket, done), daemon=True
+        )
+        writer.start()
     reason = None
     try:
         while True:
@@ -77,6 +90,10 @@ def supervise(entry, seconds):
         file=sys.stderr,
         flush=True,
     )
+    if ticket is not None:
+        done.set()
+        writer.join()
+        training_logs.flush(ticket, dict(exit=code, reason=reason, children_clean=True))
     return 124 if reason else (code if code >= 0 else 128 - code)
 
 
@@ -94,4 +111,11 @@ if __name__ == "__main__":
             [exe, "-IB", "-c", code, str(ROOT / "scripts/candidate.py"), *sys.argv[3:]],
         )
 
+    if sys.argv[3:4] == ["train"] and "--execute" in sys.argv[3:]:
+        # Anonymous, inherited only by the actual train command. Never send
+        # credentials or pass a mutable path through a public job registry.
+        import tempfile
+
+        with tempfile.TemporaryFile() as ticket:
+            raise SystemExit(supervise(worker, int(sys.argv[1]), ticket.fileno()))
     raise SystemExit(supervise(worker, int(sys.argv[1])))
