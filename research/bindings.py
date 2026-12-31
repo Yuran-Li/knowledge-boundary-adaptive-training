@@ -105,7 +105,7 @@ def check_files(root):
         and checker not in (overlay | runtime | ops["files"]),
         "Zero import review scope",
     )
-    zero = {checker: "afb06696ad9c665ae235a99f96c35316ff3c19d2a97e4dc623e5d53870fdd1d8"}
+    zero = {checker: "61fa0ea7a0f7e7bf8797cd8e596774fca2c7d47c764a1d1232f438085d8db887"}
     for name, h in (v | overlay | runtime | ops["files"] | zero).items():
         f = root / name
         require(
