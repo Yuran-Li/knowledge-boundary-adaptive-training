@@ -5,6 +5,7 @@ from pathlib import Path
 from src.kbat.common import check, ROOT, sha, read, digest, write
 from .records import CFG
 
+ZERO_PROTOCOL = "0e9983f4e4517614d573c8ccf978a0c12fc82032c1d7b410d908d447da467dde"
 OLD_KIT = "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
 CLEAN_KIT = "36f04434afb899e2499cc131349d14ac70935bb015faa9289ea33bda25d1d0c3"
 ADA_KIT = "e1d6efc0c3b600d44f23cf61b5664bcf88c84719038859312f1a51f29e7e394c"
@@ -46,7 +47,24 @@ def inspect(repo=ROOT):
         )
     for name, expected in read(repo / "configs/kbat1024/locks.json").items():
         check(sha(repo / name) == expected, "frozen implementation drift: " + name)
-    for name in git(repo, "ls-files", "-z").decode().split("\0"):
+    tracked = set(git(repo, "ls-files", "-z").decode().split("\0"))
+    # The portable Zero runtime imports its signed-off siblings as top-level
+    # modules. Only recognize files pinned inside that exact execution root.
+    zero = repo / "research/rq3_zero/code"
+    siblings = set()
+    if "research/rq3_zero/code/protocol.json" in tracked:
+        lock = zero / "protocol.json"
+        check(lock.resolve() == lock and sha(lock) == ZERO_PROTOCOL, "Zero protocol drift")
+        for leaf, expected in read(lock)["source"].items():
+            path = zero / leaf
+            check(
+                path.parent == zero and path.resolve() == path
+                and str(path.relative_to(repo)) in tracked and sha(path) == expected,
+                "Zero source drift: " + leaf,
+            )
+            if path.suffix == ".py":
+                siblings.add(path.stem)
+    for name in sorted(tracked):
         if not name:
             continue
         if name == "configs/paths.example.env":
@@ -82,6 +100,8 @@ def inspect(repo=ROOT):
         if f.suffix == ".py":
             s = f.read_text()
             deps = imports(s)
+            if f.parent == zero and f.stem in siblings:
+                deps -= siblings
             check(
                 deps <= set(allowed["imports"]) | sys.stdlib_module_names,
                 "new dependency review: "

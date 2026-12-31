@@ -97,7 +97,16 @@ def check_files(root):
         and added.isdisjoint(overlay),
         "operations overlay scope",
     )
-    for name, h in (v | overlay | runtime | ops["files"]).items():
+    # Keep the original v2 trust root. The only new overlay is the audited
+    # source checker for the portable Zero module, never a scientific file.
+    checker = "research/source.py"
+    require(
+        v[checker] == "47b93b62513b27574d44683806949090bd695ed2ff613a45ed5bf1e4987d90d3"
+        and checker not in (overlay | runtime | ops["files"]),
+        "Zero import review scope",
+    )
+    zero = {checker: "f02960e95a203e682d0feb936ad610fc43f9d5531e46a8c2f310d002b3682744"}
+    for name, h in (v | overlay | runtime | ops["files"] | zero).items():
         f = root / name
         require(
             f.is_file()
