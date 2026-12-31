@@ -488,7 +488,8 @@ def synthetic_probe(plan, folder):
                 assert input_ids.shape[1] == 1
                 tokens = torch.cat([past_key_values, input_ids], 1)
             else:
-                tokens = input_ids.masked_fill(attention_mask == 0, 4)
+                assert attention_mask is position_ids is None
+                tokens = input_ids
                 assert (tokens[:, 0] == 4).all()
             h = super().model(tokens, False).last_hidden_state
             return SimpleNamespace(

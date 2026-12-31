@@ -27,30 +27,38 @@ def cached(net, u, y, jobs, stats):
     width = max(map(len, prefixes))
     limit = getattr(getattr(base, "config", None), "max_position_embeddings", None)
     sizes = torch.tensor(list(map(len, prefixes)), device=dev)
-    ids = torch.tensor([[0] * (width - len(p)) + p for p in prefixes], device=dev)
+    ids = torch.tensor([p + [0] * (width - len(p)) for p in prefixes], device=dev)
     physical = torch.arange(width, device=dev)
-    mask = (physical[None, :] >= width - sizes[:, None]).long()
-    positions = (mask.cumsum(1) - 1).clamp_min_(0)
+    # Reference prefill is causal and right padded. Only incremental
+    # queries need the mask to exclude the gap after each shorter prefix.
+    mask = (physical[None, :] < sizes[:, None]).long()
+    last = torch.tensor([(i, len(p) - 1) for i, p in enumerate(prefixes)], device=dev)
+    positions = None
     kv = out = None
     try:
         for step in range(7):
             check(limit is None or width + step <= limit, "KV context overflow")
-            extra = {"cache_position": physical} if explicit else {}
-            out = base(
-                input_ids=ids,
-                attention_mask=mask,
-                position_ids=positions,
-                use_cache=True,
-                past_key_values=kv,
-                **extra,
-            )
+            if step == 0:
+                # Match objective.logits exactly except for requesting the cache.
+                out = base(input_ids=ids, use_cache=True)
+            else:
+                extra = {"cache_position": physical} if explicit else {}
+                out = base(
+                    input_ids=ids,
+                    attention_mask=mask,
+                    position_ids=positions,
+                    use_cache=True,
+                    past_key_values=kv,
+                    **extra
+                )
             kv = out.past_key_values
             check(kv is not None, "KV requested but missing")
             if hasattr(kv, "get_seq_length"):
                 check(kv.get_seq_length() == width + step, "KV length drift")
-            logits = finite(
-                net.get_output_embeddings()(out.last_hidden_state[:, -1]).float()
-            )
+            h = out.last_hidden_state
+            hidden = h[:, -1] if step else h[last[:, 0], last[:, 1]]
+            logits = finite(net.get_output_embeddings()(hidden).float())
+            del h, hidden
             nxt = logits.argmax(-1).tolist()
             del logits
             out = None

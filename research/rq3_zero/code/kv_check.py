@@ -172,6 +172,11 @@ class EOSFixture:
         if not use_cache:
             return SimpleNamespace(last_hidden_state=input_ids[..., None])
         assert not torch.is_grad_enabled()
+        if past_key_values is None:
+            assert attention_mask is position_ids is cache_position is None
+            attention_mask = input_ids.new_ones(input_ids.shape)
+            position_ids = attention_mask.cumsum(1) - 1
+            cache_position = torch.arange(input_ids.shape[1])
         start = 0 if past_key_values is None else past_key_values.width
         assert cache_position.tolist() == list(range(start, attention_mask.shape[1])), (
             start,
@@ -211,8 +216,31 @@ def branches(net):
         real = net.get_base_model().model
         refs = []
         calls = []
+        prefill_reference = []
 
         def hook(m, args, kw, output):
+            # Match the complete right-padded prefill tensor and every
+            # last-valid hidden vector. The shorter rows include real ID 0.
+            if len(calls) < 14:
+                ids = kw["input_ids"]
+                lengths = [2, 3, 5, 7]
+                if ids.shape == (4, 7):
+                    assert set(kw) == {"input_ids", "use_cache"}
+                    selected = output.last_hidden_state[
+                        range(4), [x - 1 for x in lengths]
+                    ]
+                    if not kw["use_cache"]:
+                        prefill_reference.extend([ids.clone(), selected.clone()])
+                    else:
+                        assert same(prefill_reference, [ids, selected])
+                elif kw["use_cache"]:
+                    step = len(calls) % 7
+                    assert kw["attention_mask"].tolist() == [
+                        [1] * x + [0] * (7 - x) + [1] * step for x in lengths
+                    ]
+                    assert kw["position_ids"].tolist() == [
+                        [x + step - 1] for x in lengths
+                    ]
             if kw.get("use_cache"):
                 refs.append(weakref.ref(output.past_key_values))
                 calls.append(tuple(kw["input_ids"].shape))

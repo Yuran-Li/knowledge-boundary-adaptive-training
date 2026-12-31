@@ -40,6 +40,6 @@ data = zero.Data(plan, arm)
 engine = zero.Engine(data, net, store)
 ```
 
-F0–F2 不执行短续写。F3、F4、F3-Clip 与 G0 对照共用 probe_kv.cached。缓存只属于当前教师分组，学生保留一次性后缀评分。后端记入提交身份和 zero_update 事件。恢复须使用同一协议和模式。回退到 reference 需使用独立运行目录。旧调度器固定了协议和原路径回执标签，不能直接部署新包或沿用旧任务的回执。
+F0–F2 不执行短续写。F3、F4、F3-Clip 与 G0 对照共用 probe_kv.cached。缓存只属于当前教师分组，学生保留一次性后缀评分。首次前向与 reference 使用相同分组、右填充和末有效位置读取，同时获取缓存。后续增量查询屏蔽右填充间隙，按有效长度编码位置。BF16 增量计算仍可能改变近并列处的贪心选择。后端记入提交身份和 zero_update 事件。恢复须使用同一协议和模式。回退到 reference 需使用独立运行目录。旧调度器固定了协议和原路径回执标签，不能直接部署新包或沿用旧任务的回执。
 
 仅在后续明确授权时，可在全新目标目录执行单卡 `probe-check`。沿用 G0 的目标、模型指纹和 1800 秒上限，授权参数改为 `--authorize PROBE_KV_PAIRED_STEP1`。它按逻辑 rank 选取前三步输入，在共同初态比较探针，并对同一个 F4 首步分别做一次内存更新。检查 paired_probes.json、paired_step.json 及 release.json。进程成功退出只说明测量完成，差异须单独审核。旧版 G0 授权仅允许零更新。
