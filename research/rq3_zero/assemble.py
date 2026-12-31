@@ -81,7 +81,13 @@ def main():
     path = args.root or args.archive
     check(path.is_absolute() and path.resolve() == path and path.parent.is_dir()
           and not path.exists() and not path.is_symlink(), "need a fresh absolute path")
-    check(not any((p / ".git").exists() for p in path.parents), "outside Git only")
+    # A sandbox may mount empty .git placeholders above the private artifact
+    # area. Reject actual checkouts, linked worktrees and Git metadata paths.
+    for parent in path.parents:
+        marker = parent / ".git"
+        check(parent != REPO and parent.name != ".git" and not marker.is_file()
+              and not marker.is_symlink() and not (marker / "HEAD").exists(),
+              "outside Git only")
     check(bool(args.root) == bool(args.data), "use --data only with --root")
     files = export(args.commit)
     if args.archive:
