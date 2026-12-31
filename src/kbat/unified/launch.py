@@ -584,7 +584,7 @@ def train(args, source):
         for claim in root.glob("online/*/*.claim"):
             check(claim.with_suffix(".json").is_file(), "unknown inflight generation")
         tm.enable(
-            root / "telemetry" if spec["identity"]["runtime"]["telemetry"] else None
+            root / "telemetry" if spec["identity"]["runtime"].get("telemetry", args.telemetry) else None
         )
         with Journal(root, spec["identity"]) as log:
             verifier = Device(args, [], args.isd_layer, profile(args))

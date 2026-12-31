@@ -173,7 +173,7 @@ def controls(tmp):
     j.put(store / "binding.json", dict(identity=trainer.ident, history="None"))
     j.put(store / "graded-4k-001.json", {})
     with patch.object(
-        launch, "plan", return_value=dict(identity=trainer.ident, stress=False)
+        launch, "plan", return_value=dict(identity=trainer.ident, config=trainer.cfg, stress=False)
     ), patch.object(launch.Device, "verify_evidence") as verify, patch.object(
         launch, "sha", return_value=trainer.state.version
     ), patch.object(
