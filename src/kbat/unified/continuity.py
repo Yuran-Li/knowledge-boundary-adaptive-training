@@ -362,21 +362,16 @@ def ownership(args, ident, head):
         yield ledger
 
 
-def hardware(platform, width=None):
+def hardware(platform, width=8):
     """Only called immediately before a requested device operation."""
     import subprocess
 
     ids = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
-    check(
-        len(ids) == len(set(ids)) == (8 if width is None else width)
-        and 1 <= len(ids) <= 8
-        and all(i.isascii() and i.isdigit() for i in ids),
-        "device assignment does not match requested width",
-    )
+    check(len(ids) == width and 1 <= width <= 8, "device assignment width")
     rows = subprocess.check_output(
         [
             "nvidia-smi",
-            *(["--id=" + ",".join(ids)] if width is not None else []),
+            *(["--id=" + ",".join(ids)] if width < 8 else []),
             "--query-gpu=index,uuid,name,driver_version,memory.total,compute_cap",
             "--format=csv,noheader,nounits",
         ],
@@ -401,14 +396,14 @@ def hardware(platform, width=None):
             )
             info[i] = [uuid, name, driver, total, cc]
     check(
-        len(info) == len({v[0] for v in info.values()}) == len(ids)
+        len(set(ids)) == len(info) == len({v[0] for v in info.values()}) == width
         and len({tuple(v[1:3]) for v in info.values()}) == 1,
         "mixed device inventory",
     )
     return [info[i] for i in ids]
 
 
-def prepare_attempt(args, ledger, platform, *, width=None):
+def prepare_attempt(args, ledger, platform, *, width=8):
     """Keep compiler state private to this run. Never delete or auto-retry a failed job."""
     env = hardware(platform, width)
     prior = ledger.state.get("equipment")

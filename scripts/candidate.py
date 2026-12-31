@@ -131,13 +131,7 @@ def main():
             p.add_argument("--platform", choices=("lab", "vast"), default="lab")
             p.add_argument("--backup", type=Path, required=True)
             p.add_argument("--through-slots", type=int)
-            p.add_argument(
-                "--eval-gpus",
-                type=int,
-                choices=range(1, 9),
-                default=1,
-                help="use the first N assigned GPUs, including independent Student preflight",
-            )
+            p.add_argument("--eval-gpus", type=int, choices=range(1, 9), default=1)
         if action == "train":
             p.add_argument("--work-root", type=Path)
             p.add_argument(
@@ -267,17 +261,21 @@ def main():
             a.backup, a.store, previous_if_corrupt=a.previous_if_corrupt, point=a.point
         )
     else:
-        check(a.execute, "explicit execution required")
-        if a.action == "eval" and a.model_manifest:
-            from src.kbat.unified.dynamic import select_devices
-
-            os.environ["CUDA_VISIBLE_DEVICES"] = select_devices(a.eval_gpus)
-        else:
-            ids = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")
-            check(
-                len(ids) == len(set(ids)) == 8 and all(s.isdigit() for s in ids),
-                "eight explicitly assigned GPUs",
-            )
+        ids = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")
+        independent = a.action == "eval" and a.model_manifest
+        width = a.eval_gpus if independent else 8
+        check(
+            a.execute
+            and width <= len(ids) == len(set(ids)) <= 8
+            and all(i.isascii() and i.isdecimal() and str(int(i)) == i for i in ids),
+            (
+                "assign 1-8 distinct GPU indices covering --eval-gpus"
+                if independent
+                else "eight explicitly assigned GPUs"
+            ),
+        )
+        if independent:
+            os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(ids[:width])
         result = (
             launch.train(a, source)
             if a.action == "train"

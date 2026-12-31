@@ -399,14 +399,13 @@ def admit_evaluation(args, ledger, doc):
 
 
 def admit(args, ledger, binding, spec, *, evaluation=False):
-    from research.runtime_policy import publish
+    from research.runtime_policy import guarded, publish
     from ..baseline.protocol_guard import verify as verify_protocol
 
     root = args.store
     independent = evaluation and getattr(args, "model_manifest", None) is not None
-    prepare_attempt(
-        args, ledger, args.platform, width=args.eval_gpus if independent else None
-    )
+    width = args.eval_gpus if independent else 8
+    prepare_attempt(args, ledger, args.platform, width=width)
     context, base = admission_context(args, ledger, with_base=True)
     signature = digest(binding)
     folder = root / "preflight"
@@ -427,13 +426,18 @@ def admit(args, ledger, binding, spec, *, evaluation=False):
         )
     ticket = local(args.ledger, "model-" + context + ".json")
     if independent:
-        from .dynamic import admit_student
+        from .dynamic import probe_student
 
         verify_protocol(core.Q)
-        reused = admit_student(
-            args, binding, ledger.state["equipment"], folder, ticket, context, signature
-        )
-        return None, reused
+        passed = dict(status="PASS", context=context)
+        # Dispatch always checks live availability and takes device locks.
+        if not args.fresh_compile_cache and ticket.exists() and guarded(ticket) == passed:
+            return None, True
+        publish(ticket, dict(status="RECHECK_REQUIRED"))
+        with reserve(width) as cards, tm.span("admission"):
+            probe_student(folder, cards, binding, ledger.state["equipment"])
+        publish(ticket, passed)
+        return None, False
     layer = args.isd_layer
     if not args.fresh_compile_cache and reusable(
         ticket,
