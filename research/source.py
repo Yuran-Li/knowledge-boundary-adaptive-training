@@ -5,7 +5,7 @@ from pathlib import Path
 from src.kbat.common import check, ROOT, sha, read, digest, write
 from .records import CFG
 
-ZERO_PROTOCOL = "0e9983f4e4517614d573c8ccf978a0c12fc82032c1d7b410d908d447da467dde"
+ZERO_PROTOCOL = "53dd143f3631c74bbe3731a097de5a09d17dfd3a5a7ce79959db264c1e69d442"
 OLD_KIT = "61ce502c8b5c1c6c6ace8e55c3b7e2ec5800a05ecc1b59f592418720d1b1524c"
 CLEAN_KIT = "36f04434afb899e2499cc131349d14ac70935bb015faa9289ea33bda25d1d0c3"
 ADA_KIT = "e1d6efc0c3b600d44f23cf61b5664bcf88c84719038859312f1a51f29e7e394c"

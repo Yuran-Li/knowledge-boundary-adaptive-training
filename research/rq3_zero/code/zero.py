@@ -2,6 +2,7 @@
 
 from tools import *
 import f4, objective as op, legacy, telemetry
+from probe_kv import cached
 from portable import checked, load as strict_load
 
 HERE = Path(__file__).resolve().parent
@@ -48,6 +49,11 @@ def terms(z, t, cfg):
     return op.finite(bounded_kl(op.finite(z), op.finite(t), True, k=128, cap=cap))
 
 
+def backend(engine):
+    check(engine in ("reference", "kv"), "unknown probe engine")
+    return cached if engine == "kv" else op.decode
+
+
 class CostProbe(f4.Probe):
     def timed(self, method, key, net, *args):
         if not next(net.parameters()).is_cuda:
@@ -65,19 +71,29 @@ class CostProbe(f4.Probe):
         return self.timed(super().score, "student_probe_s", net, *args)
 
 
-def prepare(net, row, chunk, batch_size, cfg, observed=None):
+def prepare(
+    net, row, chunk, batch_size, cfg, observed=None, *, probe_engine="reference"
+):
     check(row["arm"] == cfg["arm"], "arm mismatch")
+    decoder = backend(probe_engine)
     if cfg["weight"] == "unit":
         return op.prepare(net, row, chunk, batch_size)
     # One probe pass also measures the shadow on both weighting policies.
     r = dict(row, arm="F4")
-    probe = CostProbe(r, chunk)
+    probe = CostProbe(r, chunk, decoder=decoder)
     start = time.perf_counter()
     t, w4, stats = probe.prepare(net, r, chunk, batch_size)
     if next(net.parameters()).is_cuda:
         torch.cuda.synchronize()
     if observed is not None:
         observed.append(probe)
+    if probe_engine == "kv":
+        check(
+            stats["kv_prefills"]
+            == stats["positive"] + stats["negative"] - stats["empty_anchor_eos"]
+            and stats["kv_incremental"] + stats["kv_prefills"] == stats["decoded"],
+            "incomplete KV coverage",
+        )
     stats["probe_pipeline_calls"] = 1
     if next(net.parameters()).is_cuda:
         stats["probe_pipeline_s"] = time.perf_counter() - start
@@ -102,7 +118,7 @@ def prepare(net, row, chunk, batch_size, cfg, observed=None):
     return t, w, stats
 
 
-def backward(net, row, chunk, cfg, *, fault=False):
+def backward(net, row, chunk, cfg, *, fault=False, probe_engine="reference"):
     cfg = parse(cfg)
     check(
         row["arm"] == cfg["arm"]
@@ -114,7 +130,7 @@ def backward(net, row, chunk, cfg, *, fault=False):
     observed = []
 
     def pre(net, r, c, b):
-        return prepare(net, r, c, b, cfg, observed)
+        return prepare(net, r, c, b, cfg, observed, probe_engine=probe_engine)
 
     def objective(z, t):
         ell = terms(z, t, cfg)
@@ -140,7 +156,9 @@ def backward(net, row, chunk, cfg, *, fault=False):
 
 
 class Plan:
-    def __init__(self, root):
+    def __init__(self, root, *, probe_engine="reference"):
+        backend(probe_engine)
+        self.probe_engine = probe_engine
         self.root = root
         info = strict_load(HERE / "protocol.json")
         checked(root / "plan.json", info["data"])
@@ -192,6 +210,9 @@ class Data:
         self.plan = plan
         self.arm = arm
         self.spec = parse(plan.arms[arm])
+        self.probe_engine = (
+            plan.probe_engine if self.spec["weight"] != "unit" else "reference"
+        )
         self.lock = plan.lock
         self.cfg = dict(self.lock["config"], **self.spec)
         self.pin = dig([plan.id, self.cfg])
@@ -221,6 +242,12 @@ class Data:
 class Engine(legacy.ZeroTrainer):
     def __init__(self, data, net, store, *, fault=None):
         self.spec = parse(data.spec)
+        self.probe_engine = getattr(data, "probe_engine", "reference")
+        backend(self.probe_engine)
+        check(
+            self.spec["weight"] != "unit" or self.probe_engine == "reference",
+            "unit arms never run KV",
+        )
         check(
             self.spec["arm"] == data.arm
             and data.cfg["clip_norm"] == 0.1
@@ -237,7 +264,10 @@ class Engine(legacy.ZeroTrainer):
             )
         super().__init__(data, net, store, fault=fault)
         self.ident.update(
-            term_cap=self.spec["term_cap"], policy=dig(self.spec), clip_norm=0.1
+            term_cap=self.spec["term_cap"],
+            policy=dig(self.spec),
+            clip_norm=0.1,
+            probe_engine=self.probe_engine,
         )
 
     def batch(self, previous):
@@ -245,7 +275,9 @@ class Engine(legacy.ZeroTrainer):
         cand = set()
 
         def dispatch(net, row, chunk, *, fault):
-            st = backward(net, row, chunk, self.spec, fault=fault)
+            st = backward(
+                net, row, chunk, self.spec, fault=fault, probe_engine=self.probe_engine
+            )
             if st["triggered_response"]:
                 triggered.add(row["qid"])
             if st["candidate_response"]:
@@ -255,6 +287,9 @@ class Engine(legacy.ZeroTrainer):
         check(
             parse(self.spec) == self.data.spec
             and self.ident["policy"] == dig(self.spec)
+            and self.ident["probe_engine"]
+            == self.probe_engine
+            == getattr(self.data, "probe_engine", "reference")
             and self.cfg["clip_norm"] == 0.1,
             "policy mismatch",
         )
@@ -270,5 +305,7 @@ class Engine(legacy.ZeroTrainer):
         h["clip_frequency"] = sum(x["clipped"] for x in self.state.history) / len(
             self.state.history
         )
-        telemetry.event("zero_update", arm=self.data.arm, **h)
+        telemetry.event(
+            "zero_update", arm=self.data.arm, probe_engine=self.probe_engine, **h
+        )
         return ans

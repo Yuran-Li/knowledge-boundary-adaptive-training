@@ -5,6 +5,7 @@ from portable import dump
 from metrics import local, decide, summarize
 import objective as op
 import f4
+from probe_kv import cached
 from contextlib import nullcontext
 
 
@@ -151,33 +152,6 @@ def full(net, row, points):
             heads_and_metrics_s=stamp(dev) - s2,
         ),
     )
-
-
-def cached(net, u, y, jobs, stats):
-    # Per-probe teacher KV only. One new cache at each t, never crosses students or jobs.
-    dev = next(net.parameters()).device
-    for t, a, b, z in jobs:
-        ids = u + y[:t] + [a]
-        kv = None
-        for _ in range(7):
-            out = net.get_base_model().model(
-                input_ids=torch.tensor([ids], device=dev),
-                use_cache=True,
-                past_key_values=kv,
-            )
-            kv = out.past_key_values
-            check(kv is not None, "no KV")
-            s = op.finite(
-                net.get_output_embeddings()(out.last_hidden_state[0, -1:]).float()
-            )
-            tok = int(s.argmax(-1).item())
-            stats.update(greedy_forwards=1, decoded=1, teacher_tokens=len(ids))
-            if tok in EOS:
-                stats.update(stop_token=1)
-                break
-            z.append(tok)
-            ids = [tok]
-        del kv, out
 
 
 def probe(net, row, signals, ids, selection, kv=False):

@@ -476,7 +476,8 @@ def synthetic_probe(plan, folder):
     import g0
 
     class CachedNetwork(Network):
-        def model(self, input_ids, use_cache=False, past_key_values=None):
+        def model(self, input_ids, use_cache=False, past_key_values=None,
+                  attention_mask=None, position_ids=None):
             if not use_cache:
                 assert past_key_values is None
                 return super().model(input_ids, False)
@@ -487,8 +488,8 @@ def synthetic_probe(plan, folder):
                 assert input_ids.shape[1] == 1
                 tokens = torch.cat([past_key_values, input_ids], 1)
             else:
-                assert input_ids[0, 0].item() == 4
-                tokens = input_ids
+                tokens = input_ids.masked_fill(attention_mask == 0, 4)
+                assert (tokens[:, 0] == 4).all()
             h = super().model(tokens, False).last_hidden_state
             return SimpleNamespace(
                 last_hidden_state=h[:, -input_ids.shape[1] :],

@@ -116,7 +116,8 @@ def choose(valid, g, n, a, y, qa, pa, py, L, w3):
 class Probe:
     """One response, ephemeral scalar measurements only. Never accept a saved probe."""
 
-    def __init__(self, row, chunk):
+    def __init__(self, row, chunk, *, decoder=op.decode):
+        self.decoder = decoder
         check(
             row["arm"] == "F4"
             and len(row["mask"]) == len(row["y"])
@@ -155,6 +156,7 @@ class Probe:
         self.signals = {}
         self.scores = {}
         self.steps = {}
+        self.suffixes = {}
 
     def full(self, z, ids):
         # Same FP32 order as objective.full. Share each normalizer between y and a.
@@ -182,13 +184,14 @@ class Probe:
         return logy
 
     def decode(self, net, u, y, jobs, stats):
-        op.decode(net, u, y, jobs, stats)
+        self.decoder(net, u, y, jobs, stats)
         for t, anchor, beta, z in jobs:
             check(
                 t not in self.steps and len(z) <= 7 and not op.EOS.intersection(z),
                 "invalid decoded job",
             )
             self.steps[t] = (anchor, beta, len(z))
+            self.suffixes[t] = tuple(z)
 
     def score(self, net, x, y, jobs, w, stats):
         # Capture the original double mean before strength. Never recover L from w.

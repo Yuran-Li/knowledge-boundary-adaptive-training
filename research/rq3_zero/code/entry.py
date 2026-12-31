@@ -1,4 +1,4 @@
-"""Offline only by default. No training CLI. Explicit target-bound G0 is a separate child."""
+"""Offline only by default. No training CLI. Device diagnostics require an explicit target and authorization."""
 
 import argparse, os, sys, platform, json, hashlib, socket, subprocess, time, tempfile, importlib.metadata as md
 from pathlib import Path
@@ -129,6 +129,11 @@ def worker(args, dest, model, pin):
             torch=torch.__version__,
         ),
     )
+    if args.mode == "_probe_worker":
+        import probe_bench
+
+        probe_bench.run(net, HERE.parent / "data", dest)
+        return
     g0.run(
         net,
         samples,
@@ -154,6 +159,9 @@ def run():
             "g0-synthetic",
             "g0-real",
             "_worker",
+            "kv-check",
+            "probe-check",
+            "_probe_worker",
         ],
         default="preflight",
         nargs="?",
@@ -162,21 +170,28 @@ def run():
         p.add_argument("--" + field)
     p.add_argument("--seconds", type=int)
     p.add_argument("--benchmark-kv", action="store_true")
+    p.add_argument("--probe-engine", choices=("reference", "kv"))
     a = p.parse_args()
+    require(not a.probe_engine or a.mode == "dry-run", "engine choice requires dry-run")
+    require(not a.benchmark_kv or a.mode in ("g0-real", "_worker"), "G0 only")
     root = safe(a.root or HERE.parent)
     mode = a.mode
-    if mode in ("g0-real", "_worker") and not (
+    paired = mode in ("probe-check", "_probe_worker")
+    child = mode in ("_worker", "_probe_worker")
+    real = paired or mode in ("g0-real", "_worker")
+    approval = "PROBE_KV_PAIRED_STEP1" if paired else "G0_ONE_GPU_NO_UPDATE"
+    if real and not (
         a.root
         and a.host
         and a.platform
         and a.model
         and a.pin
-        and a.authorize == "G0_ONE_GPU_NO_UPDATE"
+        and a.authorize == approval
         and a.seconds
     ):
-        print("G0 not authorized or incomplete target. Offline preflight only.")
+        print("Incomplete target or missing authorization. Offline preflight only.")
         mode = "preflight"
-    if mode != "_worker":
+    if not child or mode == "preflight":
         os.environ.update(CUDA_VISIBLE_DEVICES="", NVIDIA_VISIBLE_DEVICES="void")
     pin = inspect_package(root, a.pin)
     if mode == "preflight":
@@ -189,17 +204,18 @@ def run():
             "model hashes matched" if bound else "external model PENDING",
         )
         return
-    if mode in ("g0-real", "_worker"):
-        require(0 < a.seconds <= 1800, "G0 limit")
-        if mode == "_worker":
+    if real:
+        require(0 < a.seconds <= 1800, "diagnostic limit")
+        if child:
             require(
                 os.environ.get("ZERO_G0_PARENT") == str(os.getppid()) and a.output,
-                "managed G0 only",
+                "managed diagnostic only",
             )
             dest = safe(a.output)
             require(
                 dest.parent == root / "runs"
-                and load(dest / "request.json")["pid"] == os.getppid(),
+                and load(dest / "request.json")["pid"] == os.getppid()
+                and load(dest / "request.json")["authorization"] == approval,
                 "parent receipt",
             )
             model = target(a, root, pin)
@@ -218,10 +234,17 @@ def run():
             "one assigned visible GPU",
         )
         require(a.output is None, "output automatically allocated")
-        dest = new_run(root, "g0-real")
+        dest = new_run(root, mode)
         dump(
             dest / "request.json",
-            dict(pid=os.getpid(), host=a.host, pin=pin, seconds=a.seconds, updates=0),
+            dict(
+                pid=os.getpid(),
+                host=a.host,
+                pin=pin,
+                seconds=a.seconds,
+                authorization=approval,
+                **({"max_updates": 2} if paired else {"updates": 0}),
+            ),
         )
         child_env = dict(
             os.environ,
@@ -235,7 +258,7 @@ def run():
             sys.executable,
             "-IB",
             str(HERE / "entry.py"),
-            "_worker",
+            "_probe_worker" if paired else "_worker",
             *sys.argv[2:],
             "--output",
             str(dest),
@@ -258,13 +281,14 @@ def run():
                     exit=proc.returncode,
                     exited=proc.poll() is not None,
                     wall_s=time.monotonic() - start,
-                    updates=0,
+                    updates=(2 if rc == 0 else None) if paired else 0,
                     finished=rc == 0,
                 ),
             )
-        require(rc == 0, "G0 child failed; see receipt")
+        require(rc == 0, "Diagnostic child failed; see receipt")
         print(
-            "G0 child released; inspect equivalence before any further decision", dest
+            "Diagnostic child released; inspect equivalence before any further decision",
+            dest,
         )
         return
     dest = new_run(root, mode)
@@ -274,7 +298,19 @@ def run():
     from zero import Plan, ARMS
     from verify import static, numerics, recovery, synthetic_probe
 
-    plan = Plan(root / "data")
+    plan = Plan(root / "data", probe_engine=a.probe_engine or "reference")
+    if mode == "kv-check":
+        from kv_check import validate
+
+        with tempfile.TemporaryDirectory(dir=dest) as scratch:
+            dump(dest / "kv-check.json", validate(plan, Path(scratch)))
+        print("CPU paired KV check PASS")
+    if mode == "dry-run":
+        from zero import Data
+
+        dump(
+            dest / "execution.json", {arm: Data(plan, arm).probe_engine for arm in ARMS}
+        )
     assert not torch.cuda.is_initialized()
     if mode in ("dry-run", "self-test"):
         report = static(plan)

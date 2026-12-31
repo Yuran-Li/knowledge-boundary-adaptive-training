@@ -1,6 +1,6 @@
 # RQ3 Zero v2
 
-在 `research/rq3-zero` 维护唯一运行源码 [code](code)。六臂复用已验证的统一训练循环投影和固定轨迹。F0 至 F4 使用教师 Top-128 Forward KL，F3-Clip 单独对有符号词项设 0.06 上限。全局梯度裁剪均为 0.1。教师披露范围和位置权重见 [协议](code/protocol.json)。KV 仅用于显式 G0 对照。默认入口只做离线预检，不启动训练。
+在 `research/rq3-zero` 维护唯一运行源码 [code](code)。六臂复用已验证的统一训练循环投影和固定轨迹。F0 至 F4 使用教师 Top-128 Forward KL，F3-Clip 单独对有符号词项设 0.06 上限。全局梯度裁剪均为 0.1。教师披露范围和位置权重见 [协议](code/protocol.json)。短续写默认使用 reference，可在新计划中显式选择教师 KV。默认入口只做离线预检，不启动训练。
 
 ## 在干净提交装配
 
@@ -29,3 +29,17 @@ python -IB research/rq3_zero/assemble.py --commit "$SHA" --archive "$ARCHIVE"
 python -IB "$R/code/return_index.py" index "$VIEW" "$MANIFEST"
 python -IB "$R/code/return_index.py" verify "$VIEW" "$MANIFEST" "$RETURN_SHA"
 ```
+
+## 短续写后端
+
+`entry.py dry-run --probe-engine kv` 在 execution.json 列出六臂的有效模式。运行 `python -IB "$R/code/entry.py" kv-check --pin "$PIN"` 做 CPU 合成配对验证。实际训练由外部受管入口调用以下接口，沿用原来的 Engine 生命周期。
+
+```python
+plan = zero.Plan(R / "data", probe_engine="kv")
+data = zero.Data(plan, arm)
+engine = zero.Engine(data, net, store)
+```
+
+F0–F2 不执行短续写。F3、F4、F3-Clip 与 G0 对照共用 probe_kv.cached。缓存只属于当前教师分组，学生保留一次性后缀评分。后端记入提交身份和 zero_update 事件。恢复须使用同一协议和模式。回退到 reference 需使用独立运行目录。旧调度器固定了协议和原路径回执标签，不能直接部署新包或沿用旧任务的回执。
+
+仅在后续明确授权时，可在全新目标目录执行单卡 `probe-check`。沿用 G0 的目标、模型指纹和 1800 秒上限，授权参数改为 `--authorize PROBE_KV_PAIRED_STEP1`。它按逻辑 rank 选取前三步输入，在共同初态比较探针，并对同一个 F4 首步分别做一次内存更新。检查 paired_probes.json、paired_step.json 及 release.json。进程成功退出只说明测量完成，差异须单独审核。旧版 G0 授权仅允许零更新。

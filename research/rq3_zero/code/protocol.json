@@ -68,7 +68,7 @@
   "probes": {
     "default": "reference",
     "g0_max": 256,
-    "kv": "diagnostic_only",
+    "kv": "opt_in_batched_teacher",
     "seed": 42,
     "training": "all"
   },
@@ -90,15 +90,18 @@
   },
   "source": {
     "dependencies.json": "fbd3d4bd017921a0d61fd191b13acf80c1501e4b08c396a8fd92dcda1bbc0f8f",
-    "entry.py": "0ac78a92f2941d3bfaeff03d29b1cacefa26a6b794a2c44892efe89c292520e6",
-    "f4.py": "1a5c119da81ec1db7a4d4f5524eaad6be1c921be7323798c9a5303e4a3de4287",
-    "g0.py": "822e94c7d15fe64817709dad39543a28df95ac059582037d604f50010e0b5df0",
+    "entry.py": "ab0ef22e190ad7107d33588d991f85064e12c339f0f394ddd774b2f29f61f682",
+    "f4.py": "e2274211ac6c5e51c70ee83d75ec39e5118ea3ac57d9dd1e77c5887e829bcb85",
+    "g0.py": "29bff4f462b96b9a7dae782ea78c45fb8ac61abbed16417ccbd7f06b9251da03",
     "gate_tests.py": "fdefb07fa800bb0d889e2f5fbcaba665b95e74385f36478213eefbf8e5659d76",
+    "kv_check.py": "24c592aea9f978176fe83b9704b71ec1ba1c29034757498a68a3a5990dbaaaec",
     "legacy.py": "84c579c24afc555872c519e2c09de08d69c8e32a160cf272aa428af29a7523c1",
     "metrics.py": "b8e105ac364e55a4fd1e2c46d874e45dd231c5ad1d9365dfe83fbc1d55413045",
     "model.json": "45552fe278089d395173391eb26a056817701b38aff534f2e630340a5b71c4e7",
     "objective.py": "4839154cad529a2c5f27160a4b9d0b17939a0639358f3edd338637e736ff05d8",
     "portable.py": "198c16dcc61f2e365d8790ac9fd45e1a250a873438cde50a8c87d29e84b344aa",
+    "probe_bench.py": "e04e6c08ff158f53a03dc72ce4fa3e47932c7b3afb5d217796d5752ead680cb3",
+    "probe_kv.py": "818fc3f73f41bb857c32317ac2c48d56716ed1293f333b1d2fb5147a482001b5",
     "provenance.json": "84a5043d304e22d879f9a46de21683e868b3dee37a427f2b178e22c0ceff3b26",
     "reference.py": "e2fcf8010c0cd43cca59c394ffce6be1e4ba27de65c38dc6f63f804b4a2911a3",
     "return_index.py": "6aeadc290367b669dc244e7a13cb21eb973951e8f24067c8e6bdd24b5f4f0b75",
@@ -106,8 +109,8 @@
     "telemetry.py": "4c4cf6e60c9565deb90d1427435d21449c1ab9a0e8e306642d4eaaa8afee1a5f",
     "tiny.py": "270b344fed192007bab6cc97758f19f5d0845d3bea66529017ba6dd97f783fe7",
     "tools.py": "30bfb6a0334890fc08889c9bfe9b2b4d2d7a34a71a5f145b9b97356d6300d1ef",
-    "verify.py": "d43649dadb446649ebecc365711eaa3cbe9987290b50f8dc5da7e50b3692a6c0",
-    "zero.py": "e0a189825818dd1e31174012e733e294b05ee0a66acb04d8e8e560e42d5ec623"
+    "verify.py": "d411bb3a970459915aa82f517d3b7ebbe25b6a7b4e83d8197bbfbbf57e20670e",
+    "zero.py": "e4ec17973a532b34cb7b69426ae501441be3412a41fa8d1f8658a8bbe8415a07"
   },
   "version": 2
 }
