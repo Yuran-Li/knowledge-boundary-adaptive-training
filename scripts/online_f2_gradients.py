@@ -14,8 +14,8 @@ import torch
 from src.kbat.baseline import core
 from src.kbat.baseline.loss import update_question
 from src.kbat.common import read, sha, write
-from src.kbat.devices import reserve
 from src.kbat.online_f2.batch_replay import METHODS, Archive
+from src.kbat.online_f2.diagnostic_device import diagnostic_device
 from src.kbat.online_f2.interaction import coefficients
 from src.kbat.online_f2.loss import forward_slot
 
@@ -140,13 +140,27 @@ def diagnose(arc, runtime, net, ps, initial, row, idx, fixture=False):
                 losses[mode] += loss / den
             if fixture:
                 torch.cuda.set_rng_state(seed)
+                repeated, again, rng = gradient(
+                    net, ps, x, list(prompt), y, w, den, runtime.STOPS
+                )
+                assert torch.equal(now, rng)
+                repeat = dist(repeated, v)
+                del repeated
+                torch.cuda.set_rng_state(seed)
                 os.environ["KBAT_CHUNK"] = "32"
                 alt, lv, state = gradient(
                     net, ps, x, list(prompt), y, w, den, runtime.STOPS
                 )
                 assert torch.equal(now, state)
                 cases.append(
-                    dict(modes=modes, loss=loss, loss_diff=lv - loss, **dist(alt, v))
+                    dict(
+                        modes=modes,
+                        loss=loss,
+                        loss_diff=lv - loss,
+                        repeat=repeat,
+                        repeat_loss_diff=again - loss,
+                        **dist(alt, v),
+                    )
                 )
                 del alt
             del v
@@ -274,10 +288,22 @@ def main():
     p.add_argument("--root", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--approved-no-update", action="store_true", required=True)
+    p.add_argument("--shared-lease", type=Path)
     p.add_argument("--secondary", action="store_true")
     args = p.parse_args()
     out = args.out
-    assert __debug__ and read(out / "smoke.json")["updates"] == 0
+    evidence = (
+        out / "recheck/smoke.json"
+        if (out / "recheck/smoke.json").exists()
+        else out / "smoke.json"
+    )
+    smoke = read(evidence)
+    assert (
+        __debug__
+        and smoke["updates"] == 0
+        and abs(smoke["cosine"]) <= 1 + 1e-12
+        and math.isfinite(smoke["relative_l2"])
+    )
     a = Archive(args.root, out)
     ev = read(out / "state_audit.json")
     assert ev["selection"] == sha(out / "selection.json") and len(ev["batches"]) == 24
@@ -292,7 +318,7 @@ def main():
     if not tasks:
         return
     os.environ["KBAT_1024_MODEL"] = core.Q
-    with reserve(1):
+    with diagnostic_device(args.shared_lease):
         from src.kbat.baseline import runtime
 
         net, ps, _, _ = runtime.setup()

@@ -169,7 +169,7 @@ def smoke(args):
     import torch
 
     from src.kbat.baseline.loss import frozen_teacher
-    from src.kbat.devices import reserve
+    from src.kbat.online_f2.diagnostic_device import diagnostic_device
     from src.kbat.objectives import hidden
     from src.kbat.online_f2.loss import forward_slot
 
@@ -188,7 +188,7 @@ def smoke(args):
         "fixture identity",
     )
     os.environ["KBAT_1024_MODEL"] = core.Q
-    with reserve(1):
+    with diagnostic_device(args.shared_lease):
         from src.kbat.baseline import runtime
 
         start = time.monotonic()
@@ -226,14 +226,38 @@ def smoke(args):
             and expected.norm() > 0,
             "nonfinite/empty gradients",
         )
+
+        # Long FP32 vector norm reductions lose precision on the CPU. Preserve the
+        # softmax reference, then isolate its rounding from the native exp(log_p).
+        def compare(a, b):
+            a, b = a.double(), b.double()
+            return (
+                float(torch.dot(a, b) / (a.norm() * b.norm())),
+                float((a - b).norm() / b.norm()),
+            )
+
+        cos, relative = compare(got, expected)
+        net.zero_grad(set_to_none=True)
+        torch.cuda.set_rng_state(rng)
+        net.train()
+        same = head(hidden(net, x, y)).gather(1, ii).float()
+        logt = t.log_softmax(-1)
+        paired = (logt.exp() * (logt - same.log_softmax(-1))).sum(-1).mean()
+        (paired / 16).backward()
+        paired_cos, paired_l2 = compare(got, grad())
+        check(abs(cos) <= 1 + 1e-12 and abs(paired_cos) <= 1 + 1e-12, "invalid cosine")
         report = dict(
             positions=len(y),
             input_sha=sha(f),
             updates=0,
             loss=value,
             reference=ref.item(),
-            cosine=torch.cosine_similarity(got, expected, dim=0).item(),
-            relative_l2=float((got - expected).norm() / expected.norm()),
+            cosine=cos,
+            relative_l2=relative,
+            matched_cos=paired_cos,
+            matched_l2=paired_l2,
+            matched_loss=float(paired.detach()),
+            device=torch.cuda.get_device_name(),
             peak_bytes=torch.cuda.max_memory_allocated(),
             seconds=time.monotonic() - start,
         )
@@ -260,6 +284,7 @@ def main():
             )
             p.add_argument("--client-root", type=Path)
         if action == "gpu-smoke":
+            p.add_argument("--shared-lease", type=Path)
             p.add_argument("--approved", action="store_true", required=True)
         if action == "replay":
             for name in ("judge", "legacy", "grpo", "luna"):
