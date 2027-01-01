@@ -166,7 +166,14 @@ def parse(result, j):
         ans = [data["answers"]["s" + str(i)] for i in range(8)]
     labels = {}
     for row, res in zip(items, ans, strict=True):
-        lab = res["labels"]
+        # The frozen single-trajectory prompt explicitly permits a target-keyed object.
+        # Only unwrap an exact one-key envelope. Do not coerce, fill or drop answers.
+        check(isinstance(res, dict), "object")
+        lab = res["labels"] if set(res) == {"labels"} else res
+        check(
+            isinstance(lab, dict) and all(isinstance(x, str) for x in lab.values()),
+            "label mapping",
+        )
         check(
             set(lab) == set(j["nodes"])
             and set(lab.values()) <= {"YES", "PARTIAL", "NO", "UNKNOWN"},
@@ -205,7 +212,7 @@ def run(root, old, prior, rq2, send):
         try:
             labels = parse(reply, j)
             status = "OK"
-        except (ValueError, LookupError, TypeError):
+        except (ValueError, LookupError, TypeError, AttributeError):
             labels = {}
             status = "INVALID" if reply else "UNSETTLED"
         record = dict(
@@ -231,6 +238,59 @@ def run(root, old, prior, rq2, send):
         else:
             pending.append(j)
 
+    def retries():
+        # Only definitive incomplete responses or the pinned client's non-success exception.
+        # Retain the first attempt and its entire cost/reserve. Never replay a missing receipt.
+        extra = {}
+        for k, j in jobs.items():
+            if not path("receipt", j).exists() or paid[k]["status"] == "OK":
+                continue
+            result = read(path("receipt", j))
+            r = result.get("reply", {})
+            truncated = r.get("model") == MODEL and any(
+                c.get("finish_reason") == "length" for c in r.get("choices", [])
+            )
+            if not truncated and result.get("error") != "Stop":
+                continue
+            req = json.loads(j["body"])
+            if truncated:
+                req["max_completion_tokens"] *= 2
+            body = js(req).encode()
+            uid = digest(["retry-once-v1", k, digest(body)])
+            n = len(body) + 1024
+            cap = req["max_completion_tokens"]
+            check(n + cap <= 1050000, "retry context")
+            reserved = n * (100 if n <= 272000 else 200) + cap * (
+                500 if n <= 272000 else 750
+            )
+            item = dict(
+                j,
+                uid=uid,
+                parent=k,
+                body=body,
+                reserved=reserved,
+                input_hash=digest(body),
+            )
+            extra[uid] = {a: b for a, b in item.items() if a != "body"}
+            if path("receipt", item).exists():
+                paid[uid] = settle(item)
+            elif path("attempt", item).exists():
+                paid[uid] = dict(cost=reserved, status="UNSETTLED")
+            else:
+                pending.append(item)
+        if extra:
+            if (root / "repairs.json").exists():
+                check(
+                    all(
+                        extra.get(k) == v
+                        for k, v in read(root / "repairs.json").items()
+                    ),
+                    "retry drift",
+                )
+            write(root / "repairs.json", extra)
+
+    retries()
+
     def status():
         s = dict(
             states=dict(Counter(r["status"] for r in paid.values())),
@@ -254,6 +314,12 @@ def run(root, old, prior, rq2, send):
             data = dict(reply=api["post"](dest, key, j["body"]))
         except Exception as e:
             data = dict(error=type(e).__name__)
+            if isinstance(e, api["Stop"]):
+                import re
+
+                code = re.search(r"HTTP (\d{3})", str(e))
+                if code:
+                    data["http"] = int(code[1])
         write(
             path("receipt", j),
             dict(
@@ -270,6 +336,7 @@ def run(root, old, prior, rq2, send):
     with ThreadPoolExecutor(max_workers=8) as pool:
         active = {}
         stop = False
+        # Dispatch at most one repair per failed logical request, including new truncations.
         while pending or active:
             while not stop and pending and len(active) < 8:
                 j = pending[0]
@@ -308,6 +375,8 @@ def run(root, old, prior, rq2, send):
                     or not r["fee"].get("estimated_usd")
                 ):
                     stop = True
+            if not active and not pending and not stop:
+                retries()
             if len(paid) % 8 == 0 or stop:
                 status()
     status()

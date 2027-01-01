@@ -73,14 +73,24 @@ def audit(out, prior, rq2):
     tally = defaultdict(list)
     billing = []
     requests = defaultdict(set)
-    for uid, j in manifest.items():
+    extra = read(p / "repairs.json") if (p / "repairs.json").exists() else {}
+    for uid, j in list(manifest.items()) + list(extra.items()):
         mode = j["mode"]
         ids = [v["request"] for v in j["items"]]
-        assert uid == digest([mode, j["input_hash"], ids]) and len(ids) == (
-            1 if mode == "single" else 8
-        )
-        assert not requests[mode].intersection(ids)
-        requests[mode].update(ids)
+        if uid in extra:
+            parent = j["parent"]
+            assert uid == digest(["retry-once-v1", parent, j["input_hash"]])
+            assert (
+                j["items"] == manifest[parent]["items"]
+                and j["nodes"] == manifest[parent]["nodes"]
+            )
+            assert read(p / "settled" / (parent + ".json"))["status"] != "OK"
+        else:
+            assert uid == digest([mode, j["input_hash"], ids]) and len(ids) == (
+                1 if mode == "single" else 8
+            )
+            assert not requests[mode].intersection(ids)
+            requests[mode].update(ids)
         assert len({records[i]["qid"] for i in ids}) == 1
         f = p / "settled" / (uid + ".json")
         if not f.exists():
@@ -99,9 +109,8 @@ def audit(out, prior, rq2):
             )
             decoded = json.loads(reply["choices"][0]["message"]["content"])
             for k, id_ in enumerate(ids):
-                lab = (decoded if mode == "single" else decoded["answers"][f"s{k}"])[
-                    "labels"
-                ]
+                obj = decoded if mode == "single" else decoded["answers"][f"s{k}"]
+                lab = obj if set(obj) == set(j["nodes"]) else obj["labels"]
                 assert lab == rec["labels"][id_] and set(lab) == set(j["nodes"])
                 pred[mode][id_] = lab
         if fee.get("estimated_usd") is not None:
@@ -116,6 +125,7 @@ def audit(out, prior, rq2):
         tally[mode].append(
             dict(
                 status=rec["status"],
+                retry=int(uid in extra),
                 seconds=rec["seconds"],
                 start=receipt["start"],
                 cost=rec["cost"] / 1e9,
@@ -128,10 +138,17 @@ def audit(out, prior, rq2):
         wall = max(x["start"] + x["seconds"] for x in seq) - min(
             x["start"] for x in seq
         )
+        active_time = 0.0
+        last = 0.0
+        for x in sorted(seq, key=lambda a: a["start"]):
+            end = x["start"] + x["seconds"]
+            active_time += max(0.0, end - max(last, x["start"]))
+            last = max(last, end)
         billing.append(
             dict(
                 mode=mode,
                 requests=len(seq),
+                retries=sum(x["retry"] for x in seq),
                 ok=sum(x["status"] == "OK" for x in seq),
                 inputs=sum(x["i"] for x in seq),
                 outputs=sum(x["o"] for x in seq),
@@ -140,6 +157,12 @@ def audit(out, prior, rq2):
                 p95=np.quantile([x["seconds"] for x in seq], 0.95),
                 wall=wall,
                 qps=len(seq) / wall,
+                active_time=active_time,
+                active_qps=len(seq) / active_time,
+                failures=sum(x["status"] != "OK" for x in seq),
+                unbilled=sum(x["i"] == 0 for x in seq),
+                usage_usd=sum(x["cost"] for x in seq if x["i"]),
+                unknown_reserved=sum(x["cost"] for x in seq if not x["i"]),
             )
         )
     table(out / "pilot_fees.csv", billing)
@@ -314,6 +337,34 @@ def audit(out, prior, rq2):
                     high=hi,
                 )
             )
+    # Separate diagnosis of changes within the same target and the same question.
+    labels = {(r["mode"], r["request"], r["node"]): r for r in tags}
+    paired = []
+    for q in sorted(data):
+        c = Counter()
+        slots_q = [k for k, v in records.items() if v["qid"] == q]
+        for rid in slots_q:
+            for node in graphs[q].order:
+                x = labels.get(("single", rid, node))
+                y = labels.get(("group", rid, node))
+                if not x or not y:
+                    continue
+                assert x["gold"] == y["gold"]
+                c["n"] += 1
+                c["change"] += x["pred"] != y["pred"]
+                c["lost"] += x["pred"] == x["gold"] != y["pred"]
+                c["gained"] += y["pred"] == y["gold"] != x["pred"]
+        if c["n"]:
+            paired.append(
+                dict(
+                    qid=q,
+                    n=c["n"],
+                    change=c["change"],
+                    lost=c["lost"],
+                    gained=c["gained"],
+                )
+            )
+    table(out / "paired_nodes.csv", paired)
     table(out / "pilot_pairs.csv", pairs)
     table(out / "pilot_metrics.csv", metrics)
     table(out / "pilot_confusion.csv", conf)
@@ -401,7 +452,7 @@ def costs(out, prior, rq2):
                         usd=float(v["usd_or_reserve"])
                         * 349
                         * mult
-                        / int(v["requests"]),
+                        / (int(v["requests"]) - int(v["retries"])),
                     )
                 )
         table(out / "online_cost.csv", ans)
