@@ -45,9 +45,15 @@ class Frozen:
             ctx.net.zero_grad(set_to_none=True)
             div = ctx.route.denominators[j]
             stats = {}
-            loss = update_question(
-                ctx.net, x, h, y, True, div, w, diagnostics=stats, stops=ctx.stops
-            )
+            if isinstance(w, dict):
+                from ..online_f2.loss import forward_slot
+
+                check("online_f2" in ctx.cfg and ctx.cfg["cap"] is None, "online loss")
+                loss = forward_slot(ctx.net, x, h, y, div, w, stats, ctx.stops)
+            else:
+                loss = update_question(
+                    ctx.net, x, h, y, True, div, w, diagnostics=stats, stops=ctx.stops
+                )
             check(
                 math.isfinite(loss) and all(p.grad is not None for p in ctx.ps),
                 "baseline gradient",

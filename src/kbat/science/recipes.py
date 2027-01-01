@@ -98,16 +98,18 @@ class Recipe:
             ORIGINAL_I: "I-SDPO",
             MATCHED_I: "I-SDPO",
         }.get(self.method)
+        teacher = {"SKIP_ZERO": "none", "OPSD": "B0+solution", "SDPO": "EMA+solution"}.get(self.zero)
+        if self.method == "m1-f" and self.method_id.startswith("online-f2/"):
+            mode = self.method_id.split("/")[1].split("-")[0]
+            if mode in ("full_dag", "shared_static", "adaptive_f2", "shared_matched"):
+                teacher = "B0+" + mode
         check(
             expected
             and self.policy == expected
             and self.zero in ("SKIP_ZERO", "OPSD", "SDPO")
             and (self.zero, self.direction) == POLICIES[expected][:2]
             and self.mixed == (ORIGINAL if self.method == ORIGINAL_I else STANDARD)
-            and self.teacher
-            == {"SKIP_ZERO": "none", "OPSD": "B0+solution", "SDPO": "EMA+solution"}[
-                self.zero
-            ],
+            and self.teacher == teacher,
             "unregistered training strategy",
         )
 
@@ -121,16 +123,19 @@ class Recipe:
     def describe(self, cfg):
         sd = self.method in I_METHODS
         distill = self.zero in ("OPSD", "SDPO")
+        teacher_input = "problem + wrapper + verified_solution" if distill else None
+        if "online_f2" in cfg and distill and self.teacher != "B0+solution":
+            teacher_input = "problem + wrapper + " + cfg["online_f2"]["mode"]
         return dict(
             **vars(self),
-            teacher_input="problem + wrapper + verified_solution" if distill else None,
+            teacher_input=teacher_input,
             support=cfg["loss_k"] if distill else None,
             term_cap=cfg["cap"] if distill else None,
             ema=cfg.get("ema_new"),
             entropy_beta=cfg.get("entropy_beta"),
             is_max=cfg.get("is_max"),
             reference="frozen B0" if self.mixed == STANDARD else None,
-            reduction=cfg["normalization"],
+            reduction=cfg.get("online_f2", cfg)["normalization"],
             sdpo_global_token_normalization=sd,
             models=["qwen3-4b"] if sd else ["qwen3-4b", "gemma3-4b-it"],
             suites=["level1"] if sd else ["level1", "level2"],

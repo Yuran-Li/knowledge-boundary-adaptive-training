@@ -89,6 +89,10 @@ def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
     tags = receipt["rewards"]
     route = tm.call("router", Routing.bind, recipe, pairs, delivery.answers, tags)
     route.verify(receipt)
+    online = getattr(svc, "online_f2", None)
+    if online is not None:
+        check(cfg["online_f2"] == online.spec, "online policy binding")
+        route, disclosure = online.transform(batch, route, keys, delivery.answers, cfg)
     width = svc.profile.get("logical", cfg["train_devices"])
     lp, sources = inputs.old_probabilities(
         route.jobs, items, delivery, step, svc.prefill, width=width
@@ -127,6 +131,8 @@ def consume(recipe, plan, net, opt, s, svc: Runtime, adapter):
         if hasattr(svc, "diagnostics")
         else {}
     )
+    if online is not None:
+        extra["online_f2"] = disclosure
     return report, dict(
         **extra,
         request=digest(request),

@@ -77,6 +77,7 @@ def main():
         if action in ("plan", "train"):
             from src.kbat.unified.balance import POLICIES, ROLLOUT_ORDERS
 
+            p.add_argument("--online-f2-config", type=Path)
             p.add_argument("--platform", choices=("lab", "vast"), default="lab")
             p.add_argument(
                 "--hybrid",
@@ -168,6 +169,11 @@ def main():
     os.umask(0o077)
     check(__debug__, "assertions required")
     source = inspect(ROOT)["commit"]
+    if getattr(a, "online_f2_config", None):
+        from src.kbat.online_f2.branch import from_file
+
+        check(a.method and not getattr(a, "model_manifest", None), "online training plan")
+        from_file(a, a.online_f2_config)
     if a.action in ("plan", "train", "eval"):
         a.scope = replica.publication(a.instance, a.generation)
         if a.action == "eval":

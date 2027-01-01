@@ -67,7 +67,17 @@ def profile(args):
         from .retention import policy
 
         rt["checkpoint"] = policy(args.checkpoint)
+    if getattr(args, "online_f2", None) is not None:
+        rt["online_f2"] = args.online_f2.spec
     return rt
+
+
+def _restore_online(plan, ident):
+    if "online_f2" in ident["runtime"]:
+        from ..online_f2.branch import derive
+
+        return derive(plan, ident["runtime"]["online_f2"])
+    return plan
 
 
 def plan(args, source, method):
@@ -78,6 +88,8 @@ def plan(args, source, method):
         epochs=getattr(args, "epochs", 1),
     )
     rt = profile(args)
+    if "online_f2" in rt:
+        recipe, p = args.online_f2.configure(p, rt)
     ident = identity(args.run, p, source, dict(**rt, suite=args.suite))
     return dict(
         identity=ident,
@@ -323,6 +335,7 @@ def resume_prefix(args, spec, log, pkt, ledger):
             platform=ident["runtime"].get("platform", "lab"),
             epochs=ident["runtime"].get("epochs", 1),
         )
+        plan = _restore_online(plan, ident)
         export_epoch(root, plan, ident, log.n)
     if log.n == end and pkt["optimizer_updates"]:
         state = SimpleNamespace(
@@ -612,6 +625,8 @@ def train(args, source):
                     platform=args.platform,
                     epochs=spec["config"]["epochs"],
                 )
+                if getattr(args, "online_f2", None) is not None:
+                    recipe, p = args.online_f2.configure(p, profile(args))
                 verifier.inputs(p, recipe)
             pkt = tm.call(
                 "restore_check",
@@ -680,6 +695,7 @@ def train(args, source):
                     1
                 ) as host:
                     service = Device(args, cards, raw, profile(args))
+                    service.online_f2 = getattr(args, "online_f2", None)
                     service.executor = host
                     service.ledger = ledger
                     try:
@@ -710,6 +726,7 @@ def verify(root, source, *, read_only=False):
         platform=ident["runtime"]["platform"],
         epochs=ident["runtime"].get("epochs", 1),
     )
+    p = _restore_online(p, ident)
     check(
         ident == identity(ident["run_id"], p, source, ident["runtime"])
         and ident["backend_identity"] == "unified_cuda/1",
@@ -784,6 +801,7 @@ def external_student(args, source):
                 platform=train_id["runtime"]["platform"],
                 epochs=count,
             )
+            parent = _restore_online(parent, train_id)
             check(
                 train_id
                 == identity(train_id["run_id"], parent, producer, train_id["runtime"])
@@ -819,6 +837,8 @@ def external_student(args, source):
         )
     check(method in METHODS, "unknown Student method")
     _, p = resolve(method, platform=args.platform, epochs=count)
+    if unified:
+        p = _restore_online(p, train_id)
     if not unified:
         updates, head, adapter = exported_student(path, raw, method, p)
     check(sha(path) == original, "manifest changed during verification")

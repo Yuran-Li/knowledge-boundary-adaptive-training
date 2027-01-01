@@ -25,6 +25,8 @@ def schedule(cfg, updates):
         steps == batches(cfg.get("epochs", 1)) and 0 <= updates <= steps,
         "schedule cursor",
     )
+    if "online_f2" in cfg:
+        steps = cfg["online_f2"]["decay_steps"]
     lr = cfg["lr"] if updates == 0 else cfg["lr"] * (steps - updates) / steps
     return dict(step=updates, kind="linear", lr=lr)
 

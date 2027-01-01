@@ -23,6 +23,9 @@ class Trainer:
             platform=service.profile.get("platform", "lab"),
             epochs=service.profile.get("epochs", 1),
         )
+        online = getattr(service, "online_f2", None)
+        if online is not None:
+            self.recipe, self.plan = online.configure(self.plan, service.profile)
         self.cfg = self.plan["recipe"]
         self.service = service
         self.root, self.suite = root, suite
