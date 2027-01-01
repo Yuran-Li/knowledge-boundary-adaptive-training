@@ -58,6 +58,12 @@ def moment_step(x, g, m, v, n, group):
 
 
 def dot(x, y):
+    # Avoid allocating a full 1 GiB FP64 reduction buffer for each projection.
+    if x.ndim == 1 and x.numel() > 2**19:
+        return math.fsum(
+            float((a * b).sum(dtype=torch.float64))
+            for a, b in zip(x.split(2**19), y.split(2**19), strict=True)
+        )
     return float((x * y).sum(dtype=torch.float64))
 
 
@@ -102,6 +108,8 @@ def compare(gs, ps, m, v, step, group, row, grid, effective_lora=True):
     _, sg = clip(ref, ps)
     base = simulate(ref, ps, m, v, step, group)
     bn = norm(base)
+    base_g = dot(base, G)
+    ref_sq = dot(ref, ref)
     assert gg > 0 and bn > 0
     baseline = effective(base, ps, 2.0) if effective_lora else None
     geometry_rows = []
@@ -109,6 +117,7 @@ def compare(gs, ps, m, v, step, group, row, grid, effective_lora=True):
     for method, D in gs.items():
         if method == "G":
             continue
+        base_d = dot(base, D)
         dd = dot(D, D)
         gd = dot(G, D)
         cos = gd / math.sqrt(gg * dd)
@@ -165,6 +174,8 @@ def compare(gs, ps, m, v, step, group, row, grid, effective_lora=True):
                         if effective_lora and lam == 1.0 and not equal
                         else None
                     )
+                    shared_dot = dot(delta, base)
+                    delta_g = dot(delta, G)
                     stats.append(
                         dict(
                             **tag,
@@ -179,20 +190,18 @@ def compare(gs, ps, m, v, step, group, row, grid, effective_lora=True):
                             clipped_norm=norm(g),
                             clip_R_G=dot(g, G) / gg,
                             clip_R_D=dot(g, D) / dd,
-                            clip_rel_G=dot(g, ref) / dot(ref, ref),
+                            clip_rel_G=dot(g, ref) / ref_sq,
                             clip_distance=norm(g - ref),
                             adam_norm=dn,
                             adam_ratio=dn / bn,
-                            adam_cos=dot(delta, base) / (dn * bn),
+                            adam_cos=shared_dot / (dn * bn),
                             adam_distance=norm(delta - base),
-                            adam_R_G=dot(delta, base) / bn**2,
-                            adam_dG=dot(delta, G),
+                            adam_R_G=shared_dot / bn**2,
+                            adam_dG=delta_g,
                             adam_dD=dot(delta, D),
-                            base_dG=dot(base, G),
-                            base_dD=dot(base, D),
-                            adam_retention=dot(delta, G) / dot(base, G)
-                            if dot(base, G)
-                            else None,
+                            base_dG=base_g,
+                            base_dD=base_d,
+                            adam_retention=delta_g / base_g if base_g else None,
                             effective_lora=lora,
                             base_effective=baseline,
                         )
