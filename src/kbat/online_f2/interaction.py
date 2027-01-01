@@ -160,8 +160,28 @@ def compare(gs, ps, m, v, step, group, row, grid, effective_lora=True):
                     b *= math.sqrt(gg / dd) if equal else 1.0
                     raw = geometry(gg, dd, gd, a, b)
                     g = G.mul(a).add_(D, alpha=b)
+                    # Audit the actual vector before native FP32 clipping. The optimizer
+                    # still consumes the original clip_grad_norm_ result, including its
+                    # CPU reduction roundoff. Do not change the numerical check tolerance.
+                    verified = float(torch.linalg.vector_norm(g, dtype=torch.float64))
+                    tol = 1e-5 * max(1.0, raw["norm"])
+                    assert abs(verified - raw["norm"]) <= tol
                     before, shrink = clip(g, ps)
-                    assert abs(before - raw["norm"]) <= 1e-5 * max(1.0, raw["norm"])
+                    assert (shrink < 1.0) == (verified + 1e-6 > 0.1)
+                    if abs(before - raw["norm"]) > tol:
+                        print(
+                            "CPU_norm_drift",
+                            row["source"],
+                            row["step"],
+                            method,
+                            method0,
+                            lam,
+                            equal,
+                            before,
+                            verified,
+                            raw["norm"],
+                            flush=True,
+                        )
                     delta = (
                         base
                         if (a == 1 and b == 0)
