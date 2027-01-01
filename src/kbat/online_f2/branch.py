@@ -41,7 +41,7 @@ class Config:
         )
         check(
             type(self.hybrid) is bool
-            and self.normalization in ("native_joint", "separate")
+            and self.normalization in ("native_joint", "separate", "preserve_grpo")
             and self.coefficient > 0
             and isfinite(self.coefficient),
             "loss policy",
@@ -223,7 +223,9 @@ class Branch:
                 )
             else:
                 check(action == "GRPO" and h == x, "mixed leak")
-            if c.normalization == "separate":
+            if c.normalization == "separate" or (
+                c.normalization == "preserve_grpo" and action == "GRPO"
+            ):
                 den[j] = counts[action] * sum(route.plans[i].mask)
             jobs.append((j, x, h, y, w))
         return replace(route, jobs=jobs, denominators=den), dict(
