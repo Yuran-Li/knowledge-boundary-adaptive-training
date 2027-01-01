@@ -165,6 +165,47 @@ def audit(out, prior, rq2):
                 unknown_reserved=sum(x["cost"] for x in seq if not x["i"]),
             )
         )
+    # Reuse each logical request's measured service time including its technical retry.
+    # Assumes iid latency, no overlap between training steps, no terminal/key wait.
+    estimates = []
+    for mode in ["single", "group"]:
+        requests0 = {i: 0.0 for i, v in manifest.items() if v["mode"] == mode}
+        ok = set()
+        for i, v in {**manifest, **extra}.items():
+            q = p / "settled" / (i + ".json")
+            if v["mode"] != mode or not q.exists():
+                continue
+            h = read(q)
+            target = v.get("parent", i)
+            requests0[target] += h["seconds"]
+            if h["status"] == "OK":
+                ok.add(target)
+        if set(requests0) != ok:
+            continue
+        rng = np.random.Generator(np.random.PCG64(42))
+        for capacity in [8, 32, 48]:
+            elapsed = np.zeros(2000)
+            for batch in rows(out / "coefficients.csv"):
+                n = int(batch["Z"]) * (8 if mode == "single" else 1)
+                if not n:
+                    continue
+                samples = rng.choice(list(requests0.values()), (len(elapsed), n))
+                load = np.zeros((len(elapsed), min(capacity, n)))
+                ix = np.arange(len(load))
+                for j in range(n):
+                    load[ix, load.argmin(1)] += samples[:, j]
+                elapsed += load.max(1)
+            estimates.append(
+                dict(
+                    mode=mode,
+                    concurrency=capacity,
+                    mean_s=elapsed.mean(),
+                    p10_s=np.quantile(elapsed, 0.1),
+                    p90_s=np.quantile(elapsed, 0.9),
+                    idle_usd=elapsed.mean() * 6.009 / 3600,
+                )
+            )
+    table(out / "judge_latency_scenarios.csv", estimates)
     table(out / "pilot_fees.csv", billing)
     qwen = defaultdict(dict)
     for r in rows(prior / "judgments.csv"):

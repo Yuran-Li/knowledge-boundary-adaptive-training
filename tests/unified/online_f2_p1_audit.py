@@ -2,6 +2,7 @@
 
 import ast
 import csv
+import json
 import os
 import sys
 from collections import Counter, defaultdict
@@ -230,6 +231,82 @@ def run(old, out, grpo, rq2, data, legacy):
                 assert int(r["r_exact"]) == (goal == reach) and int(r["f_exact"]) == (
                     edge == front
                 )
+    # Audit raw receipts independently of the queue parser and fee helper.
+    ledger = out / "luna"
+    extra = read(ledger / "repairs.json") if (ledger / "repairs.json").exists() else {}
+    paid = reserve = 0
+    passed = set()
+    calls = Counter()
+    for uid, item in {**pin, **extra}.items():
+        file = ledger / "receipt" / (uid + ".json")
+        if not file.exists():
+            if (ledger / "attempt" / file.name).exists():
+                reserve += item["reserved"]
+            continue
+        calls[item["mode"]] += 1
+        receipt = read(file)
+        assert (
+            receipt["input_hash"] == item["input_hash"]
+            and read(ledger / "attempt" / file.name)["reserved"] == item["reserved"]
+        )
+        reply = receipt.get("reply", {})
+        if "usage" not in reply:
+            reserve += item["reserved"]
+            continue
+        usage = reply["usage"]
+        cache = (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
+        assert reply["model"] == "gpt-6-luna" and usage["prompt_tokens"] <= 272000
+        fee = (
+            usage["prompt_tokens"] * 100 - cache * 90 + usage["completion_tokens"] * 500
+        )
+        assert 0 <= fee <= item["reserved"]
+        paid += fee
+        c = reply["choices"][0]
+        if c["finish_reason"] != "stop":
+            continue
+        obj = json.loads(c["message"]["content"])
+        for idx, x in enumerate(item["items"]):
+            if item["mode"] == "group":
+                packet = obj["answers"]["s" + str(idx)]
+            else:
+                packet = obj
+            answer = packet.get("labels", packet)
+            assert set(answer) == set(item["nodes"])
+            q = x["qid"]
+            v = panel[q]
+            dependencies = {t["id"]: set(t["parents"]) for t in v["dag"]["nodes"]}
+            rr, fr = visible({k for k, t in answer.items() if t == "YES"})
+            key = (item["mode"], x["request"])
+            assert key not in passed
+            passed.add(key)
+            if "UNKNOWN" not in answer.values():
+                assert rr | fr == set(ast.literal_eval(observed[key]["pred"]))
+    assert paid + reserve <= 10**9
+    assert (
+        abs(
+            (paid + reserve) / 1e9
+            - read(ledger / "status.json")["usd_including_unknown"]
+        )
+        < 1e-10
+    )
+    if len(passed) == 256:
+        assert all(
+            (mode, rid) in passed for mode in ("single", "group") for rid in gold
+        )
+        assert set(extra.keys()).isdisjoint(pin.keys())
+        for r in rows(out / "pilot_pairs.csv"):
+            l, rhs = r["first"], r["second"]
+            dif = defaultdict(list)
+            for rid, x in gold.items():
+                if (l, rid) in observed and (rhs, rid) in observed:
+                    dif[x["qid"]].append(
+                        int(observed[l, rid]["exact"])
+                        - int(observed[rhs, rid]["exact"])
+                    )
+            assert (
+                abs(np.mean([np.mean(v) for v in dif.values()]) - float(r["delta"]))
+                < 1e-12
+            )
     qm = next(v for v in rows(out / "pilot_metrics.csv") if v["mode"] == "qwen")
     assert tuple(int(qm[k]) for k in ("tp", "fp", "fn", "tn")) == tuple(
         bins[b] for b in ((1, 1), (0, 1), (1, 0), (0, 0))
@@ -332,7 +409,11 @@ def run(old, out, grpo, rq2, data, legacy):
         slots=n,
         affected=changed_pos,
         pilot_identity="PASS",
-        pilot_attempts=completions["attempt"],
+        pilot_attempts=sum(calls.values()),
+        queries_by_mode=dict(calls),
+        valid_responses=len(passed),
+        usage_usd=paid / 1e9,
+        unknown_reserved=reserve / 1e9,
         reserved_usd=sum(v["reserved"] for v in pin.values()) / 1e9,
         states=24,
     )
