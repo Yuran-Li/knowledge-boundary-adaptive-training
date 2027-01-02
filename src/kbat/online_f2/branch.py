@@ -166,6 +166,9 @@ class Branch:
             and batch.get("epoch", epoch) == epoch <= c.epochs,
             "batch mapping",
         )
+        wait_record = None
+        if hasattr(self.store, "prepare"):
+            wait_record = self.store.prepare(batch, route, keys, answers, self.bank)
         counts = Counter(p.action for p in route.plans)
         jobs = []
         den = dict(route.denominators)
@@ -229,7 +232,10 @@ class Branch:
                 den[j] = counts[action] * sum(route.plans[i].mask)
             jobs.append((j, x, h, y, w))
         return replace(route, jobs=jobs, denominators=den), dict(
-            questions=audit, denominators=sorted(den.items()), mode=c.mode
+            questions=audit,
+            denominators=sorted(den.items()),
+            mode=c.mode,
+            **({"judge": wait_record} if wait_record is not None else {}),
         )
 
 
@@ -314,6 +320,7 @@ def from_file(args, path):
             "exchange",
             "judge_version",
             "protocol",
+            "live_bank_sha256",
         },
         "unknown online configuration",
     )
@@ -328,7 +335,22 @@ def from_file(args, path):
             digest(INSTRUCTIONS.encode()),
             Inbox(root, core.tokenizer(core.Q)),
         )
-        store = Store(root / "cache", model)
+        if "live_bank_sha256" in doc:
+            from ..common import sha
+            from .live import Live, judge_id
+
+            check(
+                c == Config("adaptive_f2", 1, 5e-6, 64, 1.0, "preserve_grpo", True)
+                and model.identity() == judge_id()
+                and sha(Path(doc["manifest"])) == doc["live_bank_sha256"]
+                and args.run
+                and Path(args.run).name == args.run
+                and args.run not in (".", ".."),
+                "frozen live F2 identity",
+            )
+            store = Live(root, args.run, doc["live_bank_sha256"], args)
+        else:
+            store = Store(root / "cache", model)
     return attach(
         args,
         c,

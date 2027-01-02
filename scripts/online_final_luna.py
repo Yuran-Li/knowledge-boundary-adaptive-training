@@ -87,11 +87,12 @@ def parse_graph(row, answer):
             and set(parents) <= ancestors.keys(),
             "bad edges",
         )
-        check(
-            not any(a in ancestors[b] for a in parents for b in parents),
-            "redundant ancestor",
-        )
+        # RQ2 allows only direct necessary edges. Drop transitive duplicates
+        # without changing the partial order or any prerequisite closure.
+        closure = set(parents).union(*(ancestors[x] for x in parents))
+        parents = [a for a in parents if not any(a in ancestors[b] for b in parents)]
         ancestors[k] = set(parents).union(*(ancestors[x] for x in parents))
+        check(ancestors[k] == closure, "prerequisite drift")
         loc = item["lines"]
         check(
             isinstance(loc, list)
@@ -234,6 +235,25 @@ class Queue:
             model=MODEL,
         )
         locked(folder / "binding.json", binding)
+        saved = folder / "result.json"
+        if saved.exists():
+            entry = read(saved)
+            check(entry["binding"] == digest(binding), "foreign cache")
+            matches = [
+                f for f in folder.glob("*.receipt.json") if sha(f) == entry["receipt"]
+            ]
+            check(len(matches) == 1, "missing raw receipt")
+            raw = read(matches[0])
+            arg = matches[0].with_name(
+                matches[0].name.replace(".receipt.", ".request.")
+            )
+            check(
+                sha(arg) == raw["request"]
+                and read(arg)["binding"] == digest(binding)
+                and parse(raw["reply"]) == entry["result"],
+                "cache identity",
+            )
+            return "OK"
         for n in range(3):
             if self.stop or (self.w / "STOP").exists():
                 return "STOP"
@@ -351,6 +371,30 @@ def expenses(root):
     )
 
 
+REVIEW = """
+这是对同一道未能构图题的必要定点复核。保留原题和核准解，不得补造错误的依据。额外返回 kind，限下列标签。
+REGULAR：若原解有有效的中间推导，按原规则构图。若前次疑点属于误读，在 review 简短澄清。
+SYMBOLIC：仅在原解正确、题目确为单步且无法抽出普通非终答节点时，可用唯一的未代值数学关系。以有意义的变量名说明一般数学关系及适用条件，不能代入题目具体数值，不能用算出结果或等价终答作节点。该关系须由实际解答体现，排除纯方法名或泛泛提示。
+VALID_PREFIX：若解答后段不成立，但依据原题、原解仍可确定正确非终答数学关系，保留所有可核实且不依赖错误步骤的中间结论。明确指出未采用的错误步骤及有效范围。
+若没有正确的非终答关系可由原解支持，仍返回 UNRESOLVED 和依据。不要自行换一道题、编造完整解或凑节点。"""
+
+
+def repair(row, answer):
+    obj = parse_graph(row, answer)
+    data = json.loads(answer["choices"][0]["message"]["content"])
+    kind = data["kind"]
+    check(kind in ("REGULAR", "SYMBOLIC", "VALID_PREFIX"), "review class")
+    if kind == "SYMBOLIC":
+        check(len(obj["dag"]["nodes"]) == 1, "one relation")
+    obj["review_class"] = kind
+    return obj
+
+
+def dag_fees(out):
+    groups = [expenses(out / k) for k in ("calls", "review")]
+    return {k: round(sum(x[k] for x in groups), 9) for k in groups[0]}
+
+
 def build(w, rel, queue):
     rows, new, prompt, idx = prepare(w, rel)
     out = w / "dag"
@@ -361,6 +405,27 @@ def build(w, rel, queue):
         state = queue.call(
             folder, q, dag_input(row), prompt, lambda r: parse_graph(row, r), "dag"
         )
+        if state in {"UNRESOLVED", "EXHAUSTED"}:
+            # Only material without a usable graph may receive a focused repair.
+            prior = sorted(folder.glob("*.receipt.json"))
+            check(prior and not (folder / "result.json").exists(), "not a gap")
+            err = read(prior[-1])
+            if "reply" not in err:
+                return state
+            note = "校验未通过，请核对直接父节点与原文行号。"
+            if state == "UNRESOLVED":
+                note = json.loads(err["reply"]["choices"][0]["message"]["content"])[
+                    "reason"
+                ]
+            folder = out / "review" / q
+            state = queue.call(
+                folder,
+                q,
+                dict(dag_input(row), prior_issue=note),
+                prompt + REVIEW,
+                lambda r: repair(row, r),
+                "dag",
+            )
         if state == "OK":
             obj = read(folder / "result.json")["result"]
             file = out / "graphs" / (q + ".json")
@@ -390,7 +455,7 @@ def build(w, rel, queue):
             remaining=1024 - len(idx["graphs"]),
             active=queue.inflight,
             issues=bad,
-            **expenses(out / "calls"),
+            **dag_fees(out),
         )
         write(w / "worker.json", state)
         print(
@@ -411,6 +476,8 @@ def build(w, rel, queue):
                 status()
                 last = time.time()
             limit = rel["dag_workers"] if len(idx["graphs"]) >= 188 else 4
+            if read(w / "luna-release.json") != rel:
+                queue.stop = True
             while not queue.stop and not (w / "STOP").exists() and len(running) < limit:
                 q = next(todo, None)
                 if not q:
@@ -429,6 +496,10 @@ def build(w, rel, queue):
                 queue.stop = True
     status()
     if bad or len(idx["graphs"]) != 1024:
+        write(
+            out / "unresolved.json",
+            dict(resolved=len(idx["graphs"]), issues=bad, cost=dag_fees(out)),
+        )
         raise RuntimeError("incomplete bank")
     locked(out / "bank.json", idx)
     bank = load_bank(rows, out / "bank.json", graph_root=out / "graphs")
@@ -439,7 +510,7 @@ def build(w, rel, queue):
             nodes=sum(len(g.order) for g in bank.values()),
             freeze=sha(out / "freeze.json"),
             graphs=len(bank),
-            cost=expenses(out / "calls"),
+            cost=dag_fees(out),
         ),
     )
 
@@ -449,9 +520,236 @@ def serve(w, key, rel):
     queue = Queue(w, key, rel)
     if not (w / "dag/seal.json").exists():
         build(w, rel, queue)
+    if rel.get("bank"):
+        return listen(w, rel, queue)
     while not (w / "STOP").exists() and read(w / "luna-release.json") == rel:
         write(
             w / "worker.json",
             dict(pid=os.getpid(), time=time.time(), phase="AWAIT_JUDGE", graphs=1024),
         )
         time.sleep(5)
+
+
+class BatchJudge:
+    """Validate the whole identity and Zero mask before a single paid dispatch."""
+
+    def __init__(self, root, run, seal, bank, order, cfg, tok, queue, workers):
+        self.root, self.run, self.seal = root, run, seal
+        self.bank, self.order, self.cfg, self.tok = bank, order, cfg, tok
+        self.queue, self.workers = queue, workers
+
+    def validate(self, req):
+        from src.kbat.online_f2.live import judge_id, identity
+        from src.kbat.baseline.state import trajectory_key
+        from src.kbat.baseline import core
+        from src.kbat.router_b import classify
+
+        step = req["step"]
+        check(
+            type(step) is int
+            and 1 <= step <= 64
+            and req["run"] == self.run
+            and req["bank"] == self.seal
+            and req["judge"] == judge_id(),
+            "scope",
+        )
+        check(
+            re.fullmatch("[a-f0-9]{64}", req["version"])
+            and (step != 1 or req["version"] == self.cfg["initial"]),
+            "policy",
+        )
+        tags = req["tags"]
+        check(len(tags) == 128, "tags")
+        expected = [
+            j
+            for i in range(0, 128, 8)
+            if classify(tags[i : i + 8])[0] == "ZERO"
+            for j in range(i, i + 8)
+        ]
+        check(
+            expected and [r["j"] for r in req["rows"]] == expected,
+            "actual Zero coverage",
+        )
+        vocab = self.tok.get_vocab_size()
+        for r in req["rows"]:
+            j = r["j"]
+            graph = self.bank[r["qid"]]
+            y = r["tokens"]
+            check(
+                0 < len(y) <= 8192
+                and all(type(t) is int and 0 <= t < vocab for t in y),
+                "token bounds",
+            )
+            x = core.encode(self.tok, core.Q, graph.question)
+            check(
+                self.order[step - 1]["ids"][j // 8] == graph.qid
+                and r["key"]
+                == trajectory_key(None, self.cfg, step, req["version"], j, x)
+                and r["uid"] == identity(graph, y, step, j % 8, r["key"]),
+                "slot, trajectory or graph mismatch",
+            )
+
+    def one(self, r):
+        from src.kbat.online_f2.judge import INSTRUCTIONS, packet
+
+        g = self.bank[r["qid"]]
+        uid = r["uid"]
+        folder = self.root / "calls" / uid
+        data = packet(
+            g.question,
+            [
+                {
+                    k: n[k]
+                    for k in ("id", "claim", "parents", "criterion", "equivalence")
+                }
+                for n in g.nodes
+            ],
+            self.tok.decode(r["tokens"], skip_special_tokens=True),
+        )
+
+        def parse(raw):
+            labels = PILOT["parse"](
+                raw, dict(mode="single", items=[{"request": uid}], nodes=list(g.order))
+            )[uid]
+            if "UNKNOWN" in labels.values():
+                raise Unresolved()
+            g.reveal(labels)
+            return labels
+
+        state = self.queue.call(
+            folder, uid, data, INSTRUCTIONS + " Only output JSON.", parse, "judge"
+        )
+        if state != "OK":
+            return state
+        labels = read(folder / "result.json")["result"]
+        g.reveal(labels)
+        return labels
+
+    def process(self, req):
+        from src.kbat.online_f2.live import judge_id
+
+        if req == dict(ping=self.run, bank=self.seal, judge=judge_id()):
+            return dict(status="OK", request=digest(req))
+        self.validate(req)
+        step = req["step"]
+        path = self.root / f"step-{step:03d}"
+        locked(path / "request.json", req)
+        dest = path / "receipt.json"
+        if dest.exists():
+            prior = read(dest)
+            check(
+                prior["request"] == digest(req)
+                and prior["checksum"] == digest(prior["labels"]),
+                "cache identity",
+            )
+            return prior
+        t = time.monotonic()
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            results = dict(
+                zip(
+                    [x["uid"] for x in req["rows"]],
+                    pool.map(self.one, req["rows"]),
+                    strict=True,
+                )
+            )
+        failures = {k: v for k, v in results.items() if isinstance(v, str)}
+        write(
+            path / f"attempt-{time.time_ns()}.json",
+            dict(seconds=time.monotonic() - t, failed=failures, count=len(results)),
+        )
+        if failures:
+            return dict(status="PENDING", request=digest(req))
+        reply = dict(
+            request=digest(req), status="OK", labels=results, checksum=digest(results)
+        )
+        locked(dest, reply)
+        return reply
+
+
+def listen(w, rel, queue):
+    import socket
+    from research.scientific_config import resolve
+    from src.kbat.baseline import core, loader
+    from src.kbat.online_f2.live import receive, send
+
+    root = w.parent / "exchange"
+    root.mkdir(mode=0o700, exist_ok=True)
+    check(
+        root.resolve() == root
+        and root.stat().st_uid == os.getuid()
+        and not (root.stat().st_mode & 0o077),
+        "private exchange",
+    )
+    cfg = resolve("m1-f", platform="vast")[1]["recipe"]
+    rows, order, _ = loader.dataset(cfg)
+    seal = read(w / "dag/seal.json")
+    bank = load_bank(rows, w / "dag/bank.json", graph_root=w / "dag/graphs")
+    check(sha(w / "dag/bank.json") == seal["bank"] == rel["bank"], "sealed bank drift")
+    worker = BatchJudge(
+        root,
+        rel["run"],
+        seal["bank"],
+        bank,
+        order,
+        cfg,
+        core.tokenizer(core.Q),
+        queue,
+        rel["judge_workers"],
+    )
+    path = root / "judge.sock"
+    if path.is_socket() and path.stat().st_uid == os.getuid():
+        path.unlink()
+    check(len(os.fsencode(path)) < 108 and not path.exists(), "socket path")
+    status = dict(
+        pid=os.getpid(),
+        phase="JUDGE",
+        bank=seal["bank"],
+        run=worker.run,
+        graphs=len(bank),
+        workers=worker.workers,
+    )
+
+    def publish(state, **extra):
+        write(w / "worker.json", dict(status, time=time.time(), state=state, **extra))
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(path))
+        os.chmod(path, 0o600)
+        server.listen(5)
+        server.settimeout(5)
+        try:
+            while not (w / "STOP").exists() and read(w / "luna-release.json") == rel:
+                publish("READY")
+                try:
+                    conn, _ = server.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    conn.settimeout(25)
+                    try:
+                        req = receive(conn)
+                        publish(
+                            "WORKING",
+                            step=req.get("step"),
+                            count=len(req.get("rows", [])),
+                        )
+                        result = worker.process(req)
+                        if "step" in req:
+                            write(
+                                root / "cost.json",
+                                dict(
+                                    time=time.time(),
+                                    step=req["step"],
+                                    status=result["status"],
+                                    **expenses(root / "calls"),
+                                ),
+                            )
+                        send(conn, result)
+                    except Exception as e:
+                        write(
+                            root / f"error-{time.time_ns()}.json",
+                            dict(error=type(e).__name__, time=time.time()),
+                        )
+                        print(time.time(), "exchange", type(e).__name__, flush=True)
+        finally:
+            path.unlink(missing_ok=True)

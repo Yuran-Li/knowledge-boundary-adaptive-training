@@ -66,6 +66,13 @@ def test(w):
         assert d["dag"]["nodes"][0]["ref"] == [[0, 3, "one"], [4, 7, "two"]]
         assert agent["expenses"](w / "calls")["usage_usd"] == 0.002
         (p / "1.receipt.json").unlink()
+        try:
+            go()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("missing raw response")
+        (p / "result.json").unlink()
         assert go() == "UNSETTLED" and len(events) == 2
         try:
             q.call(p, "wrong", {}, "fixture", lambda x: x, "dag")
