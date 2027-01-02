@@ -1,15 +1,17 @@
 """Single-pass candidate checks using the existing synthetic service and real order."""
 
 import random
-import sys
+import runpy
+from types import SimpleNamespace
 import tempfile
 from pathlib import Path
 
 import numpy as np
 import torch
 
-sys.path.insert(0, str(Path(__file__).parent))
-import online_f2 as fixture
+fixture = SimpleNamespace(
+    **runpy.run_path(str(Path(__file__).with_name("online_f2.py")))
+)
 from src.kbat.common import read
 from src.kbat.unified.epochs import schedule
 from src.kbat.unified.launch import _restore_online
